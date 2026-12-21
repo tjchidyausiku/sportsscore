@@ -7,8 +7,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { tenantPrisma, type OrgType, type Role, type TenantPrismaClient } from '@ss/db';
+import type { OrgType, Role, TenantPrismaClient } from '@ss/db';
 import type { AuthedRequest } from '../auth/current-user.decorator';
+import { PrismaService } from '../prisma.service';
 import { ROLES_KEY } from './roles.decorator';
 
 export const ORG_NOT_FOUND = { message: 'orgs.notFound' };
@@ -32,12 +33,15 @@ export type OrgRequest = AuthedRequest & { org?: OrgContext; db?: TenantPrismaCl
  * - no membership in :orgId (or no such org) -> 404 orgs.notFound, identical
  *   either way so other tenants' org ids are not revealed;
  * - member without an allowed role -> 403;
- * - otherwise sets `req.org` and `req.db = tenantPrisma(orgId)`. Handlers must
+ * - otherwise sets `req.org` and `req.db = prisma.forOrg(orgId)` (PrismaService's pool). Handlers must
  *   reach tenant models only through `req.db` (see @OrgDb()).
  */
 @Injectable()
 export class OrgAccessGuard implements CanActivate {
-  constructor(private readonly reflector: Reflector) {}
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly prisma: PrismaService,
+  ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<OrgRequest>();
@@ -47,7 +51,7 @@ export class OrgAccessGuard implements CanActivate {
       throw new NotFoundException(ORG_NOT_FOUND);
     }
 
-    const db = tenantPrisma(orgId);
+    const db = this.prisma.forOrg(orgId);
     const memberships = await db.membership.findMany({
       where: { userId: req.user.id },
       select: {

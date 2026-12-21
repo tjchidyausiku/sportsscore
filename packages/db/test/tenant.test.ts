@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Prisma, prisma, tenantPrisma, TENANT_MODELS, TenantScopeError } from '../src';
+import {
+  Prisma,
+  prisma,
+  PrismaClient,
+  tenantPrisma,
+  tenantScoped,
+  TENANT_MODELS,
+  TenantScopeError,
+} from '../src';
 
 const run = randomUUID().slice(0, 8);
 
@@ -461,5 +469,38 @@ describe('tenantPrisma', () => {
       where: { id: { in: [orgA, orgB] } },
     });
     expect(orgs).toHaveLength(2);
+  });
+});
+
+describe('tenantScoped on a separately constructed client', () => {
+  const own = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+
+  afterAll(async () => {
+    await own.$disconnect();
+  });
+
+  it('scopes reads exactly like tenantPrisma', async () => {
+    const scoped = tenantScoped(own, orgA);
+    const viaOwn = await scoped.membership.findMany({ orderBy: { id: 'asc' } });
+    const viaShared = await tenantPrisma(orgA).membership.findMany({ orderBy: { id: 'asc' } });
+    expect(viaOwn.map((m) => m.id)).toEqual(viaShared.map((m) => m.id));
+    expect(viaOwn.every((m) => m.organisationId === orgA)).toBe(true);
+    expect(await scoped.membership.findUnique({ where: { id: memB } })).toBeNull();
+  });
+
+  it('pins writes and rejects nested writes', async () => {
+    const scoped = tenantScoped(own, orgA);
+    const res = await scoped.membership.updateMany({ where: { id: memB }, data: { role: 'FAN' } });
+    expect(res.count).toBe(0);
+    await expect(
+      scoped.membership.update({
+        where: { id: memA },
+        data: { user: { update: { displayName: 'pwned' } } },
+      }),
+    ).rejects.toBeInstanceOf(TenantScopeError);
+  });
+
+  it('rejects an empty organisationId', () => {
+    expect(() => tenantScoped(own, '')).toThrow(TenantScopeError);
   });
 });

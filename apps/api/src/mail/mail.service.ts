@@ -2,8 +2,6 @@ import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { createTransport, type Transporter } from 'nodemailer';
 import { CONFIG, type AppConfig } from '../config';
 
-export const MAIL_FROM = 'Sports Score <no-reply@sportsscore.local>';
-
 export interface MailMessage {
   to: string;
   subject: string;
@@ -14,8 +12,10 @@ export interface MailMessage {
 @Injectable()
 export class MailService implements OnModuleDestroy {
   private readonly transport: Transporter;
+  private readonly from: string;
 
   constructor(@Inject(CONFIG) config: AppConfig) {
+    this.from = config.MAIL_FROM;
     this.transport = createTransport(config.SMTP_URL, {
       connectionTimeout: 10_000,
       greetingTimeout: 10_000,
@@ -24,7 +24,7 @@ export class MailService implements OnModuleDestroy {
   }
 
   async send(msg: MailMessage): Promise<void> {
-    await this.transport.sendMail({ from: MAIL_FROM, ...msg });
+    await this.transport.sendMail({ ...msg, from: this.from });
   }
 
   onModuleDestroy(): void {

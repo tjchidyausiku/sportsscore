@@ -8,6 +8,7 @@
     "JWT_ACCESS_SECRET",
     "JWT_REFRESH_SECRET",
     "SMTP_URL",
+    "MAIL_FROM",
     "WEB_ORIGIN",
     "PORT"
   ],

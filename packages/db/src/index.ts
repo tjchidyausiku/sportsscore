@@ -255,7 +255,8 @@ export function scopeTenantArgs(
 }
 
 /**
- * A client whose queries on TENANT_MODELS are confined to one organisation.
+ * Extend `base` so its queries on TENANT_MODELS are confined to one organisation.
+ * The result shares base's connection pool.
  *
  * Scoped (tenant models only):
  * - every read, count, aggregate, groupBy, update and delete gets
@@ -280,9 +281,9 @@ export function scopeTenantArgs(
  * (`$queryRaw`, `$executeRaw`) is never scoped. Reach tenant data only through
  * tenant-model delegates.
  */
-export function tenantPrisma(organisationId: string) {
+export function tenantScoped(base: PrismaClient, organisationId: string) {
   if (!organisationId) throw new TenantScopeError('organisationId is required');
-  return prisma.$extends({
+  return base.$extends({
     name: 'tenant-scope',
     query: {
       $allModels: {
@@ -295,4 +296,14 @@ export function tenantPrisma(organisationId: string) {
   });
 }
 
-export type TenantPrismaClient = ReturnType<typeof tenantPrisma>;
+/**
+ * tenantScoped() on the shared process-wide `prisma` client. Apps that own
+ * their own PrismaClient (e.g. the API's PrismaService) should call
+ * tenantScoped(theirClient, orgId) instead, so there is one pool and one
+ * config source.
+ */
+export function tenantPrisma(organisationId: string) {
+  return tenantScoped(prisma, organisationId);
+}
+
+export type TenantPrismaClient = ReturnType<typeof tenantScoped>;

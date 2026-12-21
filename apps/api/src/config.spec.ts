@@ -23,6 +23,13 @@ describe('loadConfig', () => {
     expect(cfg.WEB_ORIGIN).toBe('http://localhost:3000');
   });
 
+  it('defaults MAIL_FROM and accepts an override', () => {
+    expect(loadConfig(valid).MAIL_FROM).toBe('no-reply@sportsscore.local');
+    expect(loadConfig({ ...valid, MAIL_FROM: 'Club <club@example.com>' }).MAIL_FROM).toBe(
+      'Club <club@example.com>',
+    );
+  });
+
   it('coerces PORT and rejects invalid values', () => {
     expect(loadConfig({ ...valid, PORT: '5000' }).PORT).toBe(5000);
     expect(() => loadConfig({ ...valid, PORT: 'abc' })).toThrow(/PORT/);

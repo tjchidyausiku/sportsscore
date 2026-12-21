@@ -7,6 +7,7 @@ const schema = z.object({
   JWT_REFRESH_SECRET: z.string().min(32),
   SMTP_URL: z.string().min(1),
   WEB_ORIGIN: z.string().url(),
+  MAIL_FROM: z.string().min(3).default('no-reply@sportsscore.local'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
 });
 

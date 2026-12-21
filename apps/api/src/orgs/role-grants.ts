@@ -1,4 +1,4 @@
-import type { Role } from '@ss/db';
+import type { OrgType, Role } from '@ss/db';
 
 /** Roles that may send invitations into an organisation. */
 export const INVITER_ROLES = [
@@ -27,4 +27,16 @@ export function canGrantRole(held: readonly Role[], role: Role): boolean {
   if (!held.some((r) => (INVITER_ROLES as readonly Role[]).includes(r))) return false;
   const top = Math.max(...held.map((r) => RANK[r]));
   return RANK[role] <= top;
+}
+
+/** Admin roles only make sense in some org types; every other role fits any org. */
+const ROLE_ORG_TYPES: Partial<Record<Role, readonly OrgType[]>> = {
+  LEAGUE_ADMIN: ['LEAGUE', 'FEDERATION'],
+  CLUB_ADMIN: ['CLUB'],
+};
+
+/** Whether `role` may be held in an org of type `orgType`. */
+export function roleFitsOrgType(role: Role, orgType: OrgType): boolean {
+  const allowed = ROLE_ORG_TYPES[role];
+  return allowed === undefined || allowed.includes(orgType);
 }

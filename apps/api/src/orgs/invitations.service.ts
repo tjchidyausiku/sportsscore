@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  BadRequestException,
   ForbiddenException,
   GoneException,
   Inject,
@@ -7,7 +8,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { tenantPrisma, type Role, type TenantPrismaClient } from '@ss/db';
+import type { Role, TenantPrismaClient } from '@ss/db';
 import { createTranslator, isLocale, DEFAULT_LOCALE } from '@ss/i18n';
 import { createHash, randomBytes } from 'node:crypto';
 import { normaliseEmail } from '../auth/email';
@@ -16,7 +17,7 @@ import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma.service';
 import type { CreateInvitationDto } from './dto';
 import type { OrgContext } from './org-access.guard';
-import { canGrantRole } from './role-grants';
+import { canGrantRole, roleFitsOrgType } from './role-grants';
 
 export const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -74,13 +75,16 @@ export class InvitationsService {
     inviterId: string,
     dto: CreateInvitationDto,
   ): Promise<InvitationView> {
+    if (!roleFitsOrgType(dto.role, org.type)) {
+      throw new BadRequestException({ message: 'orgs.roleNotAllowedForOrgType' });
+    }
     if (!canGrantRole(org.roles, dto.role)) {
       throw new ForbiddenException({ message: 'orgs.roleNotGrantable' });
     }
     const token = randomBytes(32).toString('base64url');
     const invitation = await db.invitation.create({
       data: {
-        organisationId: org.id, // pinned by tenantPrisma regardless
+        organisationId: org.id, // pinned by the tenant client regardless
         email: normaliseEmail(dto.email),
         role: dto.role,
         tokenHash: hashInvitationToken(token),
@@ -146,7 +150,7 @@ export class InvitationsService {
       throw new GoneException({ message: 'invitations.expired' });
     }
 
-    const db = tenantPrisma(invitation.organisationId);
+    const db = this.prisma.forOrg(invitation.organisationId);
     try {
       await db.$transaction(async (tx) => {
         const now = new Date();

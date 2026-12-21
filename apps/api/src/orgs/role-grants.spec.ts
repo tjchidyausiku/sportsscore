@@ -1,4 +1,5 @@
-import { canGrantRole } from './role-grants';
+import type { OrgType, Role } from '@ss/db';
+import { canGrantRole, roleFitsOrgType } from './role-grants';
 
 describe('canGrantRole', () => {
   it('lets an OWNER grant any role, including OWNER', () => {
@@ -29,5 +30,22 @@ describe('canGrantRole', () => {
     expect(canGrantRole(['SCORER'], 'FAN')).toBe(false);
     expect(canGrantRole(['TEAM_MANAGER'], 'PLAYER')).toBe(false);
     expect(canGrantRole([], 'FAN')).toBe(false);
+  });
+});
+
+describe('roleFitsOrgType', () => {
+  it.each<[Role, OrgType, boolean]>([
+    ['LEAGUE_ADMIN', 'LEAGUE', true],
+    ['LEAGUE_ADMIN', 'FEDERATION', true],
+    ['LEAGUE_ADMIN', 'CLUB', false],
+    ['CLUB_ADMIN', 'CLUB', true],
+    ['CLUB_ADMIN', 'LEAGUE', false],
+    ['CLUB_ADMIN', 'FEDERATION', false],
+    ['OWNER', 'CLUB', true],
+    ['OWNER', 'FEDERATION', true],
+    ['SCORER', 'LEAGUE', true],
+    ['FAN', 'CLUB', true],
+  ])('%s in a %s -> %s', (role, type, expected) => {
+    expect(roleFitsOrgType(role, type)).toBe(expected);
   });
 });

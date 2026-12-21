@@ -12,17 +12,21 @@ import {
 import { normaliseEmail } from '../auth/email';
 import { normaliseSlug } from './slug';
 
-const trimIfString = ({ value }: { value: unknown }): unknown =>
-  typeof value === 'string' ? value.trim() : value;
+/** No C0/C1 control characters (incl. \\r \\n \\t) anywhere. */
+const NO_CONTROL_CHARS = /^[^\p{Cc}]*$/u;
 
 export class CreateOrgDto {
   @IsEnum(OrgType)
   type!: OrgType;
 
-  @Transform(trimIfString)
+  // Trim spaces only, so a leading/trailing \n or \t still fails the check below.
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.replace(/^ +| +$/g, '') : value,
+  )
   @IsString()
   @MinLength(1)
   @MaxLength(120)
+  @Matches(NO_CONTROL_CHARS, { message: 'name must not contain control characters' })
   name!: string;
 
   /** Normalised here; the rules (pattern + reserved words) are checked by validateSlug. */

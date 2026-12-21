@@ -289,6 +289,19 @@ describe('Organisations & invitations', () => {
         .expect(400);
     });
 
+    it.each([
+      ['newline', 'Harare\nLeague'],
+      ['carriage return', 'Harare\r\nBcc: x'],
+      ['tab', 'Harare\tLeague'],
+      ['leading newline', '\nHarare'],
+      ['trailing tab', 'Harare\t'],
+      ['NUL', 'Harare\u0000'],
+      ['C1 control', 'Harare\u0085'],
+    ])('rejects a name containing a %s (400)', async (_label, name) => {
+      const owner = await registerUser(app);
+      await createOrg(owner, { name }, 400);
+    });
+
     it('requires authentication', async () => {
       await http()
         .post('/v1/orgs')
@@ -461,7 +474,7 @@ describe('Organisations & invitations', () => {
       const owner = await registerUser(app);
       const org = await createOrg(owner);
       const email = uniqueEmail('target');
-      await invite(owner, org.id, email, 'CLUB_ADMIN');
+      await invite(owner, org.id, email, 'LEAGUE_ADMIN');
       const token = await inviteTokenFor(email, config.WEB_ORIGIN);
       const hijacker = await registerUser(app);
       await accept(token, hijacker).expect(403);
@@ -499,7 +512,7 @@ describe('Organisations & invitations', () => {
       await invite(scorer, org.id, uniqueEmail(), 'FAN', 403);
     });
 
-    it('returns 403 when a CLUB_ADMIN tries to grant OWNER or LEAGUE_ADMIN', async () => {
+    it('returns 403 when an admin tries to grant a role above their own', async () => {
       const owner = await registerUser(app);
       const admin = await registerUser(app);
       const league = await createOrg(owner);
@@ -507,9 +520,36 @@ describe('Organisations & invitations', () => {
       await addMember(admin.user.id, club.id, 'CLUB_ADMIN');
       const res = await invite(admin, club.id, uniqueEmail(), 'OWNER', 403);
       expect(res.body).toEqual({ message: 'orgs.roleNotGrantable' });
-      await invite(admin, club.id, uniqueEmail(), 'LEAGUE_ADMIN', 403);
       await invite(admin, club.id, uniqueEmail(), 'SCORER', 201);
+      await invite(admin, club.id, uniqueEmail(), 'CLUB_ADMIN', 201);
       await invite(owner, club.id, uniqueEmail(), 'OWNER', 201);
+
+      // a LEAGUE_ADMIN of a league may not mint another OWNER there
+      const leagueAdmin = await registerUser(app);
+      await addMember(leagueAdmin.user.id, league.id, 'LEAGUE_ADMIN');
+      await invite(leagueAdmin, league.id, uniqueEmail(), 'OWNER', 403);
+      await invite(leagueAdmin, league.id, uniqueEmail(), 'LEAGUE_ADMIN', 201);
+    });
+
+    it('returns 400 for a role that does not fit the org type', async () => {
+      const owner = await registerUser(app);
+      const fed = await createOrg(owner, { type: 'FEDERATION' });
+      const league = await createOrg(owner, { type: 'LEAGUE', parentId: fed.id });
+      const club = await createOrg(owner, { type: 'CLUB', parentId: league.id });
+
+      const res = await invite(owner, club.id, uniqueEmail(), 'LEAGUE_ADMIN', 400);
+      expect(res.body).toEqual({ message: 'orgs.roleNotAllowedForOrgType' });
+      await invite(owner, league.id, uniqueEmail(), 'CLUB_ADMIN', 400);
+      await invite(owner, fed.id, uniqueEmail(), 'CLUB_ADMIN', 400);
+
+      await invite(owner, league.id, uniqueEmail(), 'LEAGUE_ADMIN', 201);
+      await invite(owner, fed.id, uniqueEmail(), 'LEAGUE_ADMIN', 201);
+      await invite(owner, club.id, uniqueEmail(), 'CLUB_ADMIN', 201);
+      expect(
+        await db.invitation.count({
+          where: { organisationId: club.id, role: 'LEAGUE_ADMIN' },
+        }),
+      ).toBe(0);
     });
 
     it('returns 404 when a member of org A invites into org B', async () => {
