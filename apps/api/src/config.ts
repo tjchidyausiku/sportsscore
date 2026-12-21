@@ -1,0 +1,25 @@
+import { z } from 'zod';
+
+const schema = z.object({
+  DATABASE_URL: z.string().min(1),
+  REDIS_URL: z.string().min(1),
+  JWT_ACCESS_SECRET: z.string().min(1),
+  JWT_REFRESH_SECRET: z.string().min(1),
+  SMTP_URL: z.string().min(1),
+  WEB_ORIGIN: z.string().url(),
+  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+});
+
+export type AppConfig = z.infer<typeof schema>;
+
+export const CONFIG = Symbol('CONFIG');
+
+/** Validate environment into a typed config; throws listing every bad key. */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const result = schema.safeParse(env);
+  if (!result.success) {
+    const problems = result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    throw new Error(`Invalid environment configuration: ${problems}`);
+  }
+  return result.data;
+}
