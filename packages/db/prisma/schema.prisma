@@ -1,0 +1,147 @@
+// Core Phase 1 schema. Every tenant-owned model carries `organisationId` and
+// MUST be listed in TENANT_MODELS (src/index.ts) so tenantPrisma() scopes it.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrgType {
+  FEDERATION
+  LEAGUE
+  CLUB
+}
+
+enum Role {
+  OWNER
+  LEAGUE_ADMIN
+  CLUB_ADMIN
+  TEAM_MANAGER
+  SCORER
+  REFEREE
+  PLAYER
+  FAN
+}
+
+model Country {
+  code            String         @id // ISO 3166-1 alpha-2
+  name            String
+  currencies      String[]
+  defaultCurrency String
+  locales         String[]
+  timezone        String
+  phonePrefix     String
+  featureFlags    Json           @default("{}")
+  createdAt       DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime       @updatedAt @db.Timestamptz(3)
+  organisations   Organisation[]
+  users           User[]
+}
+
+model Organisation {
+  id            String         @id @default(cuid())
+  type          OrgType
+  name          String
+  slug          String         @unique
+  countryCode   String
+  country       Country        @relation(fields: [countryCode], references: [code])
+  // club -> league -> federation
+  parentId      String?
+  parent        Organisation?  @relation("OrgHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children      Organisation[] @relation("OrgHierarchy")
+  logoUrl       String?
+  primaryColor  String?
+  defaultLocale String         @default("en")
+  createdAt     DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime       @updatedAt @db.Timestamptz(3)
+  memberships   Membership[]
+  invitations   Invitation[]
+  auditLogs     AuditLog[]
+
+  @@index([countryCode])
+  @@index([parentId])
+}
+
+model User {
+  id            String         @id @default(cuid())
+  // Stored lowercased + trimmed; normalisation is enforced by the API.
+  email         String         @unique
+  passwordHash  String
+  displayName   String
+  locale        String         @default("en")
+  phone         String?
+  countryCode   String?
+  country       Country?       @relation(fields: [countryCode], references: [code])
+  createdAt     DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime       @updatedAt @db.Timestamptz(3)
+  memberships   Membership[]
+  refreshTokens RefreshToken[]
+  auditLogs     AuditLog[]
+}
+
+model Membership {
+  id             String       @id @default(cuid())
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  role           Role
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, organisationId, role])
+  @@index([organisationId])
+}
+
+model Invitation {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  email          String
+  role           Role
+  tokenHash      String       @unique
+  expiresAt      DateTime     @db.Timestamptz(3)
+  acceptedAt     DateTime?    @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@index([organisationId])
+  @@index([email])
+}
+
+model RefreshToken {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  familyId     String
+  tokenHash    String    @unique
+  expiresAt    DateTime  @db.Timestamptz(3)
+  revokedAt    DateTime? @db.Timestamptz(3)
+  replacedById String?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+model AuditLog {
+  id             String        @id @default(cuid())
+  organisationId String?
+  organisation   Organisation? @relation(fields: [organisationId], references: [id], onDelete: SetNull)
+  actorUserId    String?
+  actor          User?         @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  action         String
+  entity         String
+  entityId       String
+  data           Json          @default("{}")
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
+
+  @@index([organisationId, createdAt])
+  @@index([entity, entityId])
+}
