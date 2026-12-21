@@ -8,6 +8,12 @@ import { resolve } from 'node:path';
 export default function setup(): void {
   const url = process.env.DATABASE_URL_TEST;
   if (!url) throw new Error('DATABASE_URL_TEST must be set');
+  const dbName = new URL(url).pathname.replace(/^\//, '');
+  if (!dbName.includes('test')) {
+    throw new Error(
+      `Refusing to reset database "${dbName}": DATABASE_URL_TEST must name a test database`,
+    );
+  }
   const pkgRoot = resolve(__dirname, '..');
   execFileSync(
     resolve(pkgRoot, 'node_modules/.bin/prisma'),

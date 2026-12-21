@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Prisma, prisma, tenantPrisma, TENANT_MODELS } from '../src';
+import { Prisma, prisma, tenantPrisma, TENANT_MODELS, TenantScopeError } from '../src';
 
 const run = randomUUID().slice(0, 8);
 
@@ -10,6 +10,7 @@ let userA: string;
 let userB: string;
 let memA: string;
 let memB: string;
+let memAinB: string; // userA also belongs to org B
 
 function expectP2025(err: unknown): void {
   expect(err).toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
@@ -39,6 +40,15 @@ beforeAll(async () => {
   memB = (
     await prisma.membership.create({ data: { userId: userB, organisationId: orgB, role: 'OWNER' } })
   ).id;
+});
+
+beforeAll(async () => {
+  memAinB = (
+    await prisma.membership.create({ data: { userId: userA, organisationId: orgB, role: 'FAN' } })
+  ).id;
+  await prisma.refreshToken.create({
+    data: { userId: userA, familyId: run, tokenHash: `rt-${run}`, expiresAt: new Date() },
+  });
 });
 
 afterAll(async () => {
@@ -171,7 +181,7 @@ describe('tenantPrisma', () => {
     expect(rows.every((r) => r.organisationId === orgA)).toBe(true);
   });
 
-  it('upsert on a foreign unique key creates in the scoped org instead of updating', async () => {
+  it('upsert on a foreign unique key rejects and leaves the foreign row untouched', async () => {
     const tokenHash = `tok-${run}-2`;
     await prisma.invitation.create({
       data: {
@@ -229,6 +239,181 @@ describe('tenantPrisma', () => {
     });
     expect(updated.id).toBe(created.id);
     expect(updated.email).toBe('two@example.com');
+  });
+
+  describe('nested relation writes', () => {
+    const expectScopeError = async (p: Promise<unknown>) =>
+      expect(p).rejects.toBeInstanceOf(TenantScopeError);
+
+    it("rejects deleteMany of the user's memberships in other orgs", async () => {
+      await expectScopeError(
+        tenantPrisma(orgA).membership.update({
+          where: { id: memA },
+          data: { user: { update: { memberships: { deleteMany: {} } } } } as never,
+        }),
+      );
+      expect(await prisma.membership.findUnique({ where: { id: memAinB } })).not.toBeNull();
+    });
+
+    it('rejects role escalation via nested updateMany', async () => {
+      await expectScopeError(
+        tenantPrisma(orgA).membership.update({
+          where: { id: memA },
+          data: {
+            user: {
+              update: { memberships: { updateMany: { where: {}, data: { role: 'OWNER' } } } },
+            },
+          } as never,
+        }),
+      );
+      expect((await prisma.membership.findUniqueOrThrow({ where: { id: memAinB } })).role).toBe(
+        'FAN',
+      );
+    });
+
+    it('rejects type-valid nested writes that escape the tenant', async () => {
+      await expectScopeError(
+        tenantPrisma(orgA).membership.update({
+          where: { id: memA },
+          data: { user: { update: { refreshTokens: { deleteMany: {} } } } },
+        }),
+      );
+      await expectScopeError(
+        tenantPrisma(orgA).membership.update({
+          where: { id: memA },
+          data: {
+            user: {
+              update: {
+                country: {
+                  update: { organisations: { updateMany: { where: {}, data: { name: 'pwned' } } } },
+                },
+              },
+            },
+          },
+        }),
+      );
+      expect(await prisma.refreshToken.count({ where: { familyId: run } })).toBe(1);
+      expect((await prisma.organisation.findUniqueOrThrow({ where: { id: orgB } })).name).toBe(
+        'League B',
+      );
+    });
+
+    it('rejects nested create and connectOrCreate', async () => {
+      await expectScopeError(
+        tenantPrisma(orgA).membership.create({
+          data: {
+            role: 'FAN',
+            organisation: { connect: { id: orgA } },
+            user: {
+              create: { email: `n-${run}@example.com`, passwordHash: 'x', displayName: 'N' },
+            },
+          },
+        }),
+      );
+      await expectScopeError(
+        tenantPrisma(orgA).auditLog.create({
+          data: {
+            action: 'a',
+            entity: 'X',
+            entityId: run,
+            actor: {
+              connectOrCreate: {
+                where: { id: userB },
+                create: { email: `m-${run}@example.com`, passwordHash: 'x', displayName: 'M' },
+              },
+            },
+          },
+        }),
+      );
+    });
+
+    it('allows a to-one connect and still pins the org', async () => {
+      const m = await tenantPrisma(orgA).membership.create({
+        data: {
+          role: 'PLAYER',
+          user: { connect: { id: userB } },
+          organisation: { connect: { id: orgB } },
+        },
+      });
+      expect(m.organisationId).toBe(orgA);
+      await prisma.membership.delete({ where: { id: m.id } });
+    });
+
+    it('update with organisation connect to a foreign org stays in the scoped org', async () => {
+      const m = await tenantPrisma(orgA).membership.update({
+        where: { id: memA },
+        data: { organisation: { connect: { id: orgB } } },
+      });
+      expect(m.organisationId).toBe(orgA);
+    });
+
+    it('updateMany with a foreign organisationId does not move rows', async () => {
+      const res = await tenantPrisma(orgA).membership.updateMany({
+        where: { id: memA },
+        data: { organisationId: orgB },
+      });
+      expect(res.count).toBe(1);
+      expect(
+        (await prisma.membership.findUniqueOrThrow({ where: { id: memA } })).organisationId,
+      ).toBe(orgA);
+    });
+  });
+
+  describe('nested reads', () => {
+    it('allows including a relation one level deep', async () => {
+      const rows = await tenantPrisma(orgA).membership.findMany({ include: { user: true } });
+      expect(rows.map((r) => r.user.id)).toEqual([userA]);
+    });
+
+    it('rejects includes deeper than one level', async () => {
+      await expect(
+        tenantPrisma(orgA).membership.findMany({
+          include: { user: { include: { memberships: true, refreshTokens: true } } },
+        }),
+      ).rejects.toBeInstanceOf(TenantScopeError);
+      await expect(
+        tenantPrisma(orgA).membership.findMany({
+          select: { id: true, user: { select: { email: true, memberships: true } } },
+        }),
+      ).rejects.toBeInstanceOf(TenantScopeError);
+      await expect(
+        tenantPrisma(orgA).membership.findMany({
+          include: { user: { select: { _count: true } } },
+        }),
+      ).rejects.toBeInstanceOf(TenantScopeError);
+    });
+
+    it('rejects to-many relation filters anywhere in where', async () => {
+      await expect(
+        tenantPrisma(orgA).membership.findMany({
+          where: { user: { memberships: { some: { organisationId: orgB } } } },
+        }),
+      ).rejects.toBeInstanceOf(TenantScopeError);
+      await expect(
+        tenantPrisma(orgA).membership.count({
+          where: { OR: [{ user: { is: { refreshTokens: { none: {} } } } }] },
+        }),
+      ).rejects.toBeInstanceOf(TenantScopeError);
+      await expect(
+        tenantPrisma(orgA).membership.findMany({
+          where: { organisation: { memberships: { every: { role: 'OWNER' } } } },
+        }),
+      ).rejects.toBeInstanceOf(TenantScopeError);
+    });
+
+    it('allows to-one relation filters on scalar fields', async () => {
+      const rows = await tenantPrisma(orgA).membership.findMany({
+        where: { user: { email: `a-${run}@example.com` } },
+      });
+      expect(rows.map((r) => r.id)).toEqual([memA]);
+    });
+
+    it('where OR with a foreign organisationId returns no foreign rows', async () => {
+      const rows = await tenantPrisma(orgA).membership.findMany({
+        where: { OR: [{ organisationId: orgB }] },
+      });
+      expect(rows).toEqual([]);
+    });
   });
 
   it('does not scope non-tenant models', async () => {

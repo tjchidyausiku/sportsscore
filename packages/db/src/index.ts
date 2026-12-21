@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 
 export * from '@prisma/client';
 
@@ -27,35 +27,185 @@ export function isTenantModel(model: string | undefined): model is TenantModel {
 type Args = Record<string, unknown>;
 type Data = Record<string, unknown>;
 
-/** AND the tenant filter onto `where`; a caller-supplied organisationId is overridden. */
-function scopeWhere(where: unknown, organisationId: string): Args {
-  return { ...((where as Args | undefined) ?? {}), organisationId };
+/** Thrown when a query on a tenant model tries to reach outside its organisation. */
+export class TenantScopeError extends Error {
+  constructor(message: string) {
+    super(`tenantPrisma: ${message}`);
+    this.name = 'TenantScopeError';
+  }
 }
 
-/** Pin a create payload to the tenant, dropping any relation-style `organisation` connect. */
-function scopeCreateData(data: unknown, organisationId: string): Data {
+interface RelationField {
+  target: string;
+  isList: boolean;
+}
+
+/** model name -> relation field name -> relation info, read from the Prisma DMMF. */
+const relationsByModel: ReadonlyMap<string, ReadonlyMap<string, RelationField>> = new Map(
+  Prisma.dmmf.datamodel.models.map((m) => [
+    m.name,
+    new Map(
+      m.fields
+        .filter((f) => f.kind === 'object')
+        .map((f): [string, RelationField] => [f.name, { target: f.type, isList: f.isList }]),
+    ),
+  ]),
+);
+
+function relationsOf(model: string): ReadonlyMap<string, RelationField> {
+  const rel = relationsByModel.get(model);
+  if (!rel) throw new TenantScopeError(`unknown model "${model}"`);
+  return rel;
+}
+
+function isPlainObject(v: unknown): v is Args {
+  return typeof v === 'object' && v !== null && !Array.isArray(v) && !(v instanceof Date);
+}
+
+/**
+ * Reject relation filters that reach into a to-many relation anywhere in a
+ * `where` tree. To-one relation filters are followed and checked recursively.
+ */
+function assertSafeWhere(model: string, where: unknown, path: string): void {
+  if (where === undefined || where === null) return;
+  if (Array.isArray(where)) {
+    where.forEach((w, i) => assertSafeWhere(model, w, `${path}[${i}]`));
+    return;
+  }
+  if (!isPlainObject(where)) return;
+  const rels = relationsOf(model);
+  for (const [key, value] of Object.entries(where)) {
+    if (value === undefined) continue;
+    if (key === 'AND' || key === 'OR' || key === 'NOT') {
+      assertSafeWhere(model, value, `${path}.${key}`);
+      continue;
+    }
+    const rel = rels.get(key);
+    if (!rel) continue; // scalar filter
+    if (rel.isList) {
+      throw new TenantScopeError(`to-many relation filter "${path}.${key}" is not allowed`);
+    }
+    if (isPlainObject(value) && ('is' in value || 'isNot' in value)) {
+      assertSafeWhere(rel.target, value.is, `${path}.${key}.is`);
+      assertSafeWhere(rel.target, value.isNot, `${path}.${key}.isNot`);
+    } else {
+      assertSafeWhere(rel.target, value, `${path}.${key}`);
+    }
+  }
+}
+
+/** Reject ordering through a to-many relation (its aggregates span tenants). */
+function assertSafeOrderBy(model: string, orderBy: unknown, path: string): void {
+  if (orderBy === undefined || orderBy === null) return;
+  if (Array.isArray(orderBy)) {
+    orderBy.forEach((o, i) => assertSafeOrderBy(model, o, `${path}[${i}]`));
+    return;
+  }
+  if (!isPlainObject(orderBy)) return;
+  const rels = relationsOf(model);
+  for (const [key, value] of Object.entries(orderBy)) {
+    const rel = rels.get(key);
+    if (!rel) continue;
+    if (rel.isList) {
+      throw new TenantScopeError(`ordering by to-many relation "${path}.${key}" is not allowed`);
+    }
+    assertSafeOrderBy(rel.target, value, `${path}.${key}`);
+  }
+}
+
+/** Throw if a nested select/include contains any relation field (or `_count`). */
+function assertNoRelationsSelected(model: string, sel: unknown, path: string): void {
+  if (!isPlainObject(sel)) return;
+  const rels = relationsOf(model);
+  for (const [key, value] of Object.entries(sel)) {
+    if (value === undefined || value === false) continue;
+    if (key === '_count' || rels.has(key)) {
+      throw new TenantScopeError(`relation "${path}.${key}" is deeper than one level`);
+    }
+  }
+}
+
+/**
+ * Relations of a tenant model may be selected/included one level deep only;
+ * the related model's own select/include may not contain relations.
+ */
+function assertSafeProjection(model: string, args: Args): void {
+  const rels = relationsOf(model);
+  for (const kind of ['select', 'include'] as const) {
+    const proj = args[kind];
+    if (!isPlainObject(proj)) continue;
+    for (const [key, value] of Object.entries(proj)) {
+      const rel = rels.get(key);
+      if (!rel || !isPlainObject(value)) continue;
+      assertNoRelationsSelected(rel.target, value.select, `${kind}.${key}.select`);
+      assertNoRelationsSelected(rel.target, value.include, `${kind}.${key}.include`);
+      assertSafeWhere(rel.target, value.where, `${kind}.${key}.where`);
+      assertSafeOrderBy(rel.target, value.orderBy, `${kind}.${key}.orderBy`);
+    }
+  }
+}
+
+/** A to-one `{ connect: { ...unique } }` and nothing else. */
+function isSimpleConnect(rel: RelationField, value: unknown): boolean {
+  return (
+    !rel.isList &&
+    isPlainObject(value) &&
+    Object.keys(value).length === 1 &&
+    isPlainObject(value.connect)
+  );
+}
+
+/**
+ * Validate write data and pin it to the tenant. The `organisation` relation is
+ * replaced by the scoped org. Any other relation may only be a to-one
+ * `connect`; nested create/update/delete/etc. would escape the tenant filter.
+ * Returns the data in checked (relation) form when the caller used relation
+ * connects, otherwise in unchecked (`organisationId`) form.
+ */
+function scopeWriteData(model: string, data: unknown, organisationId: string, pin: boolean): Data {
+  const rels = relationsOf(model);
   const rest: Data = { ...((data as Data | undefined) ?? {}) };
+  const touchesTenant = pin || 'organisationId' in rest || 'organisation' in rest;
   delete rest.organisation;
+  let usesRelations = false;
+  for (const [key, value] of Object.entries(rest)) {
+    const rel = rels.get(key);
+    if (!rel || value === undefined) continue;
+    if (!isSimpleConnect(rel, value)) {
+      throw new TenantScopeError(
+        `nested write on relation "${model}.${key}" is not allowed (only to-one connect)`,
+      );
+    }
+    usesRelations = true;
+  }
+  if (!touchesTenant) return rest;
+  if (usesRelations) {
+    delete rest.organisationId;
+    return { ...rest, organisation: { connect: { id: organisationId } } };
+  }
   return { ...rest, organisationId };
 }
 
-/** Stop an update from moving a row to another tenant. */
-function scopeUpdateData(data: unknown, organisationId: string): Data {
-  const rest: Data = { ...((data as Data | undefined) ?? {}) };
-  const touchesTenant = 'organisationId' in rest || 'organisation' in rest;
-  delete rest.organisation;
-  if (touchesTenant) {
-    return { ...rest, organisationId };
-  }
-  return rest;
+/** AND the tenant filter onto `where`; a caller-supplied organisationId is overridden. */
+function scopeWhere(model: string, where: unknown, organisationId: string): Args {
+  assertSafeWhere(model, where, 'where');
+  return { ...((where as Args | undefined) ?? {}), organisationId };
 }
 
 /**
  * Rewrite the arguments of a tenant-model operation so it can only see or
- * change rows of `organisationId`. Unknown operations are refused (fail closed).
+ * change rows of `organisationId`. Unknown operations are refused (fail closed);
+ * cross-tenant shapes throw TenantScopeError.
  */
-export function scopeTenantArgs(operation: string, args: unknown, organisationId: string): Args {
+export function scopeTenantArgs(
+  model: TenantModel,
+  operation: string,
+  args: unknown,
+  organisationId: string,
+): Args {
   const a: Args = { ...((args as Args | undefined) ?? {}) };
+  assertSafeProjection(model, a);
+  assertSafeOrderBy(model, a.orderBy, 'orderBy');
   switch (operation) {
     case 'findUnique':
     case 'findUniqueOrThrow':
@@ -69,49 +219,64 @@ export function scopeTenantArgs(operation: string, args: unknown, organisationId
     case 'deleteMany':
       // Unique lookups keep their unique field and gain organisationId
       // (extendedWhereUnique), so a foreign id is simply not found.
-      a.where = scopeWhere(a.where, organisationId);
+      a.where = scopeWhere(model, a.where, organisationId);
+      if (operation === 'groupBy') assertSafeWhere(model, a.having, 'having');
       return a;
     case 'update':
     case 'updateMany':
-      a.where = scopeWhere(a.where, organisationId);
-      a.data = scopeUpdateData(a.data, organisationId);
+      a.where = scopeWhere(model, a.where, organisationId);
+      a.data = scopeWriteData(model, a.data, organisationId, false);
       return a;
     case 'upsert':
-      a.where = scopeWhere(a.where, organisationId);
-      a.create = scopeCreateData(a.create, organisationId);
-      a.update = scopeUpdateData(a.update, organisationId);
+      a.where = scopeWhere(model, a.where, organisationId);
+      a.create = scopeWriteData(model, a.create, organisationId, true);
+      a.update = scopeWriteData(model, a.update, organisationId, false);
       return a;
     case 'create':
-      a.data = scopeCreateData(a.data, organisationId);
+      a.data = scopeWriteData(model, a.data, organisationId, true);
       return a;
     case 'createMany':
     case 'createManyAndReturn':
       a.data = Array.isArray(a.data)
-        ? a.data.map((d: unknown) => scopeCreateData(d, organisationId))
-        : scopeCreateData(a.data, organisationId);
+        ? a.data.map((d: unknown) => scopeWriteData(model, d, organisationId, true))
+        : scopeWriteData(model, a.data, organisationId, true);
       return a;
     default:
-      throw new Error(`tenantPrisma: operation "${operation}" is not supported on tenant models`);
+      throw new TenantScopeError(`operation "${operation}" is not supported on tenant models`);
   }
 }
 
 /**
- * A client whose queries on TENANT_MODELS are confined to one organisation:
- * reads and deletes are filtered, foreign ids are not found (update/delete
- * throw P2025, findUnique returns null), and writes are pinned to the org.
+ * A client whose queries on TENANT_MODELS are confined to one organisation.
  *
- * Not covered: nested reads/writes through relations of non-tenant models
- * (e.g. `organisation.findUnique({ include: { memberships: true } })`) and raw SQL.
+ * Scoped (tenant models only):
+ * - every read, count, aggregate, groupBy, update and delete gets
+ *   `organisationId` ANDed onto `where`; a foreign id is not found
+ *   (findUnique -> null, update/delete/findUniqueOrThrow -> P2025);
+ * - create/createMany/upsert-create are pinned to the org; update cannot move
+ *   a row to another org (`organisationId`/`organisation` are forced back).
+ *
+ * Rejected with TenantScopeError (tenant models only):
+ * - nested relation writes in `data` other than a to-one `{ connect }`;
+ * - select/include of relations deeper than one level (incl. nested `_count`);
+ * - `where`/`having`/`orderBy` reaching into a to-many relation at any depth;
+ * - any operation not listed in scopeTenantArgs.
+ *
+ * NOT scoped: non-tenant models (Organisation, User, Country, RefreshToken)
+ * pass through unchanged, including their includes of tenant relations, e.g.
+ * `organisation.findUnique({ include: { memberships: true } })`. Raw SQL
+ * (`$queryRaw`, `$executeRaw`) is never scoped. Reach tenant data only through
+ * tenant-model delegates.
  */
 export function tenantPrisma(organisationId: string) {
-  if (!organisationId) throw new Error('tenantPrisma: organisationId is required');
+  if (!organisationId) throw new TenantScopeError('organisationId is required');
   return prisma.$extends({
     name: 'tenant-scope',
     query: {
       $allModels: {
         $allOperations({ model, operation, args, query }) {
           if (!isTenantModel(model)) return query(args);
-          return query(scopeTenantArgs(operation, args, organisationId) as typeof args);
+          return query(scopeTenantArgs(model, operation, args, organisationId) as typeof args);
         },
       },
     },
