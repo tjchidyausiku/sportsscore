@@ -10,6 +10,8 @@
     "SMTP_URL",
     "MAIL_FROM",
     "WEB_ORIGIN",
+    "API_URL",
+    "CI",
     "PORT"
   ],
   "tasks": {
