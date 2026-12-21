@@ -8,8 +8,11 @@ import { delimiter, resolve } from 'node:path';
 export default function setup(): void {
   const url = process.env.DATABASE_URL_TEST;
   if (!url) throw new Error('DATABASE_URL_TEST must be set');
+  if (url === process.env.DATABASE_URL) {
+    throw new Error('Refusing to reset: DATABASE_URL_TEST equals DATABASE_URL');
+  }
   const dbName = new URL(url).pathname.replace(/^\//, '');
-  if (!dbName.includes('test')) {
+  if (!/(^|_)test($|_)/.test(dbName)) {
     throw new Error(
       `Refusing to reset database "${dbName}": DATABASE_URL_TEST must name a test database`,
     );

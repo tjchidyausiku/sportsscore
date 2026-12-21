@@ -23,6 +23,7 @@ describe('GET /health', () => {
         DATABASE_URL: 'postgresql://x:x@127.0.0.1:1/none?connect_timeout=1',
         REDIS_URL: 'redis://127.0.0.1:1',
       }),
+      { retryStrategy: () => null }, // fail fast so Jest can exit
     );
     const res = await request(app.getHttpServer()).get('/health').expect(200);
     expect(res.body).toEqual({ status: 'ok', db: 'down', redis: 'down' });
@@ -40,6 +41,7 @@ describe('GET /health', () => {
       .set('Origin', process.env.WEB_ORIGIN as string);
     expect(ok.headers['access-control-allow-origin']).toBe(process.env.WEB_ORIGIN);
     const bad = await request(app.getHttpServer()).get('/health').set('Origin', 'http://evil.test');
+    // Pins the header to WEB_ORIGIN: browsers reject a mismatched origin.
     expect(bad.headers['access-control-allow-origin']).toBe(process.env.WEB_ORIGIN);
   });
 });

@@ -1,16 +1,22 @@
+import type { RedisOptions } from 'ioredis';
 import { DynamicModule, Module } from '@nestjs/common';
 import { CONFIG, type AppConfig } from './config';
 import { HealthController } from './health/health.controller';
 import { PrismaService } from './prisma.service';
-import { RedisService } from './redis.service';
+import { REDIS_OPTIONS, RedisService } from './redis.service';
 
 @Module({})
 export class AppModule {
-  static forRoot(config: AppConfig): DynamicModule {
+  static forRoot(config: AppConfig, redisOptions: Partial<RedisOptions> = {}): DynamicModule {
     return {
       module: AppModule,
       controllers: [HealthController],
-      providers: [{ provide: CONFIG, useValue: config }, PrismaService, RedisService],
+      providers: [
+        { provide: CONFIG, useValue: config },
+        { provide: REDIS_OPTIONS, useValue: redisOptions },
+        PrismaService,
+        RedisService,
+      ],
       exports: [CONFIG, PrismaService, RedisService],
     };
   }
