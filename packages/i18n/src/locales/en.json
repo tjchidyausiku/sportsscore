@@ -58,5 +58,11 @@
   "errors.unknown": "Something went wrong. Please try again.",
   "errors.validation": "Please check the form and try again.",
   "errors.forbiddenOrigin": "Request blocked",
-  "errors.logoutFailed": "We couldn't log you out. Please try again."
+  "errors.logoutFailed": "We couldn't log you out. Please try again.",
+  "invitations.title": "Accept invitation",
+  "invitations.intro": "You've been invited to join an organisation on Sports Score.",
+  "invitations.signedInAs": "Signed in as {email}. The invitation must have been sent to this address.",
+  "invitations.accept": "Accept invitation",
+  "invitations.loginToAccept": "Log in or register to accept your invitation.",
+  "orgs.yourRoles": "Your roles"
 }

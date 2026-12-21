@@ -40,9 +40,20 @@ export default async function DashboardPage({ params }: { params: Promise<{ loca
                   <span className="font-medium">{org.name}</span>
                   <span className="text-sm text-slate-500">{org.slug}</span>
                 </div>
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800">
-                  {t(`orgs.type.${org.type}`)}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="sr-only">{t('orgs.yourRoles')}:</span>
+                  {org.roles.map((role) => (
+                    <span
+                      key={role}
+                      className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
+                    >
+                      {t(`roles.${role}`)}
+                    </span>
+                  ))}
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800">
+                    {t(`orgs.type.${org.type}`)}
+                  </span>
+                </div>
               </li>
             ))}
           </ul>

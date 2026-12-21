@@ -2,18 +2,21 @@
 
 import { createTranslator, type Locale } from '@ss/i18n';
 import { useState, type FormEvent } from 'react';
+import { nextOrDashboard } from '@/lib/next-path';
 import { useHydrated } from '@/lib/use-hydrated';
 
 interface Props {
   locale: Locale;
   mode: 'login' | 'register';
+  /** Where to go after success; re-validated here, falls back to the dashboard. */
+  next?: string | null;
 }
 
 /**
  * Posts to our own `/api/session/*` route handler, which talks to the API and
  * sets httpOnly cookies. This component never sees a token.
  */
-export function AuthForm({ locale, mode }: Props) {
+export function AuthForm({ locale, mode, next }: Props) {
   const t = createTranslator(locale);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -32,7 +35,7 @@ export function AuthForm({ locale, mode }: Props) {
         credentials: 'same-origin',
       });
       if (res.ok) {
-        window.location.assign(`/${locale}/dashboard`);
+        window.location.assign(nextOrDashboard(next, locale));
         return;
       }
       const body = (await res.json().catch(() => ({}))) as { error?: unknown };
