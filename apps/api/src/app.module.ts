@@ -1,5 +1,6 @@
 import type { RedisOptions } from 'ioredis';
 import { DynamicModule, Module } from '@nestjs/common';
+import { AuthModule } from './auth/auth.module';
 import { CONFIG, type AppConfig } from './config';
 import { HealthController } from './health/health.controller';
 import { PrismaService } from './prisma.service';
@@ -10,6 +11,9 @@ export class AppModule {
   static forRoot(config: AppConfig, redisOptions: Partial<RedisOptions> = {}): DynamicModule {
     return {
       module: AppModule,
+      // Global so feature modules (AuthModule, ...) can inject CONFIG and PrismaService.
+      global: true,
+      imports: [AuthModule],
       controllers: [HealthController],
       providers: [
         { provide: CONFIG, useValue: config },
