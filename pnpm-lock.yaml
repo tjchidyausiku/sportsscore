@@ -36,6 +36,15 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.8)
 
+  packages/i18n:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.8
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.8)
+
 packages:
 
   '@esbuild/aix-ppc64@0.21.5':

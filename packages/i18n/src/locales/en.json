@@ -1,0 +1,12 @@
+{
+  "auth.login": "Log in",
+  "auth.register": "Register",
+  "auth.email": "Email",
+  "auth.password": "Password",
+  "auth.invalidCredentials": "Invalid email or password",
+  "orgs.create": "Create organisation",
+  "orgs.type.LEAGUE": "League",
+  "orgs.type.CLUB": "Club",
+  "orgs.type.FEDERATION": "Federation",
+  "dashboard.welcome": "Welcome, {name}"
+}
