@@ -49,6 +49,9 @@ export interface ApiClientOptions {
    * Called once after a 401 on an authenticated request. Resolve the new access
    * token, or null when the session can't be refreshed. Calls are single-flight
    * per client: concurrent 401s for the same token share one refresh.
+   * Throwing an `ApiError` (e.g. the API is unreachable) surfaces that error
+   * instead of the 401; any other throw counts as "can't refresh". A rejected
+   * refresh is not remembered, so a later 401 may try again.
    */
   onRefresh?: () => Promise<string | null | undefined>;
   fetch?: FetchLike;
@@ -98,10 +101,17 @@ export function createApiClient(options: ApiClientOptions) {
           .then(() => onRefresh())
           .then(
             (t) => t ?? null,
-            () => null,
+            (err: unknown) => {
+              if (err instanceof ApiError) throw err;
+              return null;
+            },
           )
       : Promise.resolve(null);
-    refresh = { rejected, result };
+    const entry = { rejected, result };
+    refresh = entry;
+    result.catch(() => {
+      if (refresh === entry) refresh = null;
+    });
     return result;
   }
 
@@ -131,7 +141,14 @@ export function createApiClient(options: ApiClientOptions) {
       if (fresh) res = await send(path, { ...opts, authed }, fresh);
     }
 
-    const body = parseBody(await res.text());
+    let text: string;
+    try {
+      text = await res.text();
+    } catch {
+      // Connection dropped while reading the body.
+      throw new ApiError(0, NETWORK_ERROR);
+    }
+    const body = parseBody(text);
     if (!res.ok) throw toApiError(res.status, body);
     return body as T;
   }

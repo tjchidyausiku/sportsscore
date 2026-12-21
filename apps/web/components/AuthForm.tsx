@@ -2,6 +2,7 @@
 
 import { createTranslator, type Locale } from '@ss/i18n';
 import { useState, type FormEvent } from 'react';
+import { useHydrated } from '@/lib/use-hydrated';
 
 interface Props {
   locale: Locale;
@@ -16,6 +17,7 @@ export function AuthForm({ locale, mode }: Props) {
   const t = createTranslator(locale);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const hydrated = useHydrated();
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -44,7 +46,8 @@ export function AuthForm({ locale, mode }: Props) {
   const submitLabel = mode === 'login' ? t('auth.login') : t('auth.register');
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
+    // method="post": a submit before hydration must never put the password in a URL.
+    <form method="post" onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
       {error && (
         <p role="alert" className="alert">
           {t(error)}
@@ -91,7 +94,7 @@ export function AuthForm({ locale, mode }: Props) {
           </span>
         )}
       </label>
-      <button type="submit" className="btn" disabled={pending}>
+      <button type="submit" className="btn" disabled={pending || !hydrated}>
         {submitLabel}
       </button>
     </form>

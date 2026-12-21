@@ -1,3 +1,4 @@
+import 'server-only';
 import { ApiError } from '@ss/sdk';
 import { redirect } from 'next/navigation';
 

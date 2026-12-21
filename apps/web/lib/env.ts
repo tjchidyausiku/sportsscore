@@ -1,3 +1,4 @@
+import 'server-only';
 /** Server-side configuration. Values come from the root `.env` (see package scripts). */
 
 function required(name: 'API_URL' | 'WEB_ORIGIN'): string {

@@ -17,7 +17,7 @@ export function OrgForm({ locale, action, parents, countries }: Props) {
   const [state, formAction, pending] = useActionState(action, {});
 
   return (
-    <form action={formAction} className="flex flex-col gap-4">
+    <form action={formAction} className="flex flex-col gap-4" noValidate>
       {state.error && (
         <p role="alert" className="alert">
           {t(state.error)}

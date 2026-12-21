@@ -1,3 +1,4 @@
+import 'server-only';
 import type { TokenPair } from '@ss/sdk';
 import { isLocalOrigin } from './env';
 

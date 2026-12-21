@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
 
+/** Origin of the web server under test (see playwright.config.ts). */
+const WEB = 'http://localhost:3100';
+
 // Unique per run so the spec is repeatable against a persistent database.
 const run = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const user = {
@@ -85,6 +88,13 @@ test('tokens are only in httpOnly cookies', async ({ page, context }) => {
   }
   expect(await page.evaluate(() => document.cookie)).not.toContain('ss_');
   expect(await page.evaluate(() => JSON.stringify(window.localStorage))).toBe('{}');
+  // Neither token is rendered into the HTML/RSC payload.
+  const html = await page.content();
+  const raw = await (await page.request.get('/en/dashboard')).text();
+  for (const c of session) {
+    expect(html).not.toContain(c.value);
+    expect(raw).not.toContain(c.value);
+  }
 });
 
 test('an expired access token is refreshed once, even under concurrent requests', async ({
@@ -102,9 +112,7 @@ test('an expired access token is refreshed once, even under concurrent requests'
     (await context.cookies()).find((c) => c.name === 'ss_rt')?.value;
   // A JWT-shaped access token that expired in 1970 forces a refresh.
   const expireAccess = () =>
-    context.addCookies([
-      { name: 'ss_at', value: 'x.eyJleHAiOjF9.x', url: 'http://localhost:3000', httpOnly: true },
-    ]);
+    context.addCookies([{ name: 'ss_at', value: 'x.eyJleHAiOjF9.x', url: WEB, httpOnly: true }]);
 
   const before = await refreshCookie();
   await expireAccess();
@@ -124,22 +132,87 @@ test('an expired access token is refreshed once, even under concurrent requests'
   await page.goto('/en/dashboard');
   await expect(page.getByRole('heading', { name: 'Welcome, Refresh Check' })).toBeVisible();
 
-  const res = await page.request.post('/api/session/refresh', {
-    headers: { origin: 'http://localhost:3000' },
-  });
-  expect(res.status()).toBe(200);
+  // The family is intact: the latest refresh token still rotates at the API.
+  await expireAccess();
   await page.goto('/en/dashboard');
   await expect(page.getByRole('heading', { name: 'Welcome, Refresh Check' })).toBeVisible();
 });
 
+test('logout revokes a just-remembered rotation for the old refresh token', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/en/register');
+  await page.getByLabel('Name').fill('Logout Race');
+  await page.getByLabel('Email').fill(`e2e-logout-race-${run}@example.com`);
+  await page.getByLabel('Password').fill(user.password);
+  await page.getByRole('button', { name: 'Register' }).click();
+  await expect(page).toHaveURL(/\/en\/dashboard$/);
+
+  const expired = { name: 'ss_at', value: 'x.eyJleHAiOjF9.x', url: WEB };
+  const oldRefresh = (await context.cookies()).find((c) => c.name === 'ss_rt')!.value;
+  await context.addCookies([{ ...expired, httpOnly: true }]);
+  await page.goto('/en/dashboard'); // rotates oldRefresh -> new pair (remembered briefly)
+  await expect(page.getByRole('heading', { name: 'Welcome, Logout Race' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Log out' }).click();
+  await expect(page).toHaveURL(/\/en\/login$/);
+
+  // A request still carrying the old refresh token, inside the memo window,
+  // must not be signed back in.
+  await context.addCookies([
+    { ...expired, httpOnly: true },
+    { name: 'ss_rt', value: oldRefresh, url: WEB, httpOnly: true },
+  ]);
+  await page.goto('/en/dashboard');
+  await expect(page).toHaveURL(/\/en\/login$/);
+});
+
+test('a failed logout keeps the user on the page with an error', async ({ page }) => {
+  await page.goto('/en/register');
+  await page.getByLabel('Name').fill('Logout Fail');
+  await page.getByLabel('Email').fill(`e2e-logout-fail-${run}@example.com`);
+  await page.getByLabel('Password').fill(user.password);
+  await page.getByRole('button', { name: 'Register' }).click();
+  await expect(page).toHaveURL(/\/en\/dashboard$/);
+
+  await page.route('**/api/session/logout', (route) =>
+    route.fulfill({ status: 500, body: '{"error":"errors.unknown"}' }),
+  );
+  await page.getByRole('button', { name: 'Log out' }).click();
+  await expect(page.getByRole('main').getByRole('alert')).toHaveText(
+    "We couldn't log you out. Please try again.",
+  );
+  await expect(page).toHaveURL(/\/en\/dashboard$/);
+
+  await page.route('**/api/session/logout', (route) => route.abort('failed'));
+  await page.getByRole('button', { name: 'Log out' }).click();
+  await expect(page.getByRole('main').getByRole('alert')).toBeVisible();
+  await expect(page).toHaveURL(/\/en\/dashboard$/);
+
+  await page.unroute('**/api/session/logout');
+  await page.getByRole('button', { name: 'Log out' }).click();
+  await expect(page).toHaveURL(/\/en\/login$/);
+});
+
 test('session route handlers reject cross-origin POSTs', async ({ request }) => {
-  for (const path of ['login', 'register', 'logout', 'refresh']) {
-    const res = await request.post(`/api/session/${path}`, {
+  for (const path of ['login', 'register', 'logout']) {
+    const foreign = await request.post(`/api/session/${path}`, {
       headers: { origin: 'http://evil.example' },
       data: { email: user.email, password: user.password },
     });
-    expect(res.status()).toBe(403);
+    expect(foreign.status()).toBe(403);
+    // No Origin header at all is refused too.
+    const missing = await request.post(`/api/session/${path}`, {
+      data: { email: user.email, password: user.password },
+    });
+    expect(missing.status()).toBe(403);
   }
+  // The refresh route was removed: refresh happens only in middleware.
+  const gone = await request.post('/api/session/refresh', {
+    headers: { origin: WEB },
+  });
+  expect(gone.status()).toBe(404);
 });
 
 test('locale routing and Shona with English fallback', async ({ page }) => {
@@ -148,6 +221,11 @@ test('locale routing and Shona with English fallback', async ({ page }) => {
 
   await page.goto('/dashboard');
   await expect(page).toHaveURL(/\/en\/login$/);
+
+  // An unsupported locale-like prefix is replaced, not nested.
+  const res = await page.request.get('/fr/x', { maxRedirects: 0 });
+  expect(res.status()).toBe(307);
+  expect(new URL(res.headers()['location']!, WEB).pathname).toBe('/en/x');
 
   await page.goto('/sn/login');
   await expect(page.getByRole('heading', { name: 'Pinda' })).toBeVisible();

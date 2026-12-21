@@ -1,3 +1,4 @@
+import 'server-only';
 import { ApiError } from '@ss/sdk';
 import { NextResponse, type NextRequest } from 'next/server';
 import { webOrigin } from './env';

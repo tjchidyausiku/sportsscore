@@ -4,7 +4,14 @@ import type { ReactNode } from 'react';
 import { localeParams } from '@/lib/i18n';
 import '../globals.css';
 
-export const metadata: Metadata = { title: 'Sports Score' };
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { t } = await localeParams(params);
+  return { title: t('app.name') };
+}
 
 export function generateStaticParams() {
   return SUPPORTED_LOCALES.map((locale) => ({ locale }));

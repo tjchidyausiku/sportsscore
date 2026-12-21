@@ -1,4 +1,5 @@
-import { createApiClient, type ApiClient } from '@ss/sdk';
+import 'server-only';
+import { ApiError, createApiClient, type ApiClient } from '@ss/sdk';
 import { cookies } from 'next/headers';
 import { apiUrl } from './env';
 import { refreshSession } from './refresh';
@@ -30,7 +31,13 @@ export async function serverApi({ canSetCookies = false } = {}): Promise<ApiClie
       if (!canSetCookies) return null;
       const refreshToken = jar.get(REFRESH_COOKIE)?.value;
       if (!refreshToken) return null;
-      const pair = await refreshSession(refreshToken);
+      let pair;
+      try {
+        pair = await refreshSession(refreshToken);
+      } catch {
+        // API unreachable or 5xx: not a logout. Surface it instead of the 401.
+        throw new ApiError(0, 'errors.network');
+      }
       if (!pair) {
         clearSession(jar);
         return null;

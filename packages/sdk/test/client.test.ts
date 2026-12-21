@@ -218,4 +218,37 @@ describe('createApiClient', () => {
     expect(onRefresh).not.toHaveBeenCalled();
     expect(fetch.mock.calls[0]?.[1].headers.authorization).toBeUndefined();
   });
+  it('maps a failure while reading the response body to errors.network', async () => {
+    const fetch = vi.fn<FetchLike>(async () => ({
+      status: 200,
+      ok: true,
+      text: async () => {
+        throw new TypeError('terminated');
+      },
+    }));
+    const api = createApiClient({ baseUrl: 'http://x', getAccessToken: () => 'A1', fetch });
+    await expect(api.auth.me()).rejects.toMatchObject({ status: 0, message: 'errors.network' });
+  });
+
+  it('surfaces an ApiError thrown by onRefresh instead of the 401, and does not cache it', async () => {
+    const { fetch } = mockFetch((c) =>
+      c.headers.authorization === 'Bearer NEW'
+        ? res(200, ME)
+        : res(401, { message: 'auth.unauthorized' }),
+    );
+    const onRefresh = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(new ApiError(0, 'errors.network'))
+      .mockResolvedValueOnce('NEW');
+    const api = createApiClient({
+      baseUrl: 'http://x',
+      getAccessToken: () => 'OLD',
+      onRefresh,
+      fetch,
+    });
+    await expect(api.auth.me()).rejects.toMatchObject({ status: 0, message: 'errors.network' });
+    // The failed refresh is not remembered: the next 401 refreshes again.
+    await expect(api.auth.me()).resolves.toEqual(ME);
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+  });
 });

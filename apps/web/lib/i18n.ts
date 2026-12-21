@@ -1,3 +1,4 @@
+import 'server-only';
 import { createTranslator, isLocale, type Locale, type Translator } from '@ss/i18n';
 import { notFound } from 'next/navigation';
 

@@ -77,6 +77,9 @@ export async function middleware(req: NextRequest): Promise<NextResponse> {
 }
 
 export const config = {
+  // Node runtime: shares the in-process refresh memo (lib/refresh.ts) with
+  // route handlers, so logout can revoke a remembered rotation.
+  runtime: 'nodejs',
   // Everything except API routes, Next internals and files with an extension.
   matcher: ['/((?!api/|_next/|.*\\..*).*)'],
 };

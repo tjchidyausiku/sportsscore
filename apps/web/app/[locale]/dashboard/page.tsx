@@ -15,7 +15,7 @@ export default async function DashboardPage({ params }: { params: Promise<{ loca
         <h1 className="text-2xl font-semibold">
           {t('dashboard.welcome', { name: me.displayName })}
         </h1>
-        <LogoutButton locale={locale} label={t('auth.logout')} />
+        <LogoutButton locale={locale} />
       </div>
 
       <section className="flex flex-col gap-4">
