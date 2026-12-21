@@ -77,10 +77,22 @@ function parseBody(text: string): unknown {
   }
 }
 
+/** Shape of an i18n key such as `orgs.slugTaken`: lowercase namespace, dot-separated words. */
+const I18N_KEY = /^[a-z]+(\.[A-Za-z]+)+$/;
+
+/**
+ * Only i18n keys from a 4xx reach callers as `message`. Server errors (5xx)
+ * and raw framework messages ("Internal server error", "Cannot POST /x")
+ * become generic keys, so they are never shown to users verbatim.
+ */
 function toApiError(status: number, body: unknown): ApiError {
+  if (status >= 500) return new ApiError(status, UNKNOWN_ERROR);
   const message = (body as { message?: unknown } | undefined)?.message;
-  if (typeof message === 'string' && message.length > 0) return new ApiError(status, message);
+  if (typeof message === 'string' && I18N_KEY.test(message)) return new ApiError(status, message);
   if (Array.isArray(message)) return new ApiError(status, VALIDATION_ERROR, message);
+  if (typeof message === 'string' && message.length > 0) {
+    return new ApiError(status, VALIDATION_ERROR);
+  }
   return new ApiError(status, UNKNOWN_ERROR);
 }
 

@@ -1,20 +1,24 @@
 'use client';
 
 import { createTranslator, type Locale } from '@ss/i18n';
-import { ORG_TYPES } from '@ss/sdk';
-import { useActionState } from 'react';
+import { ORG_TYPES, type OrgType } from '@ss/sdk';
+import { useActionState, useState } from 'react';
 import type { CreateOrgState } from '@/app/[locale]/orgs/new/actions';
+import { parentsForType, type ParentOption } from '@/lib/parents';
 
 interface Props {
   locale: Locale;
   action: (state: CreateOrgState, form: FormData) => Promise<CreateOrgState>;
-  parents: { id: string; name: string }[];
+  /** Orgs the user may attach a child to (see lib/parents.ts). */
+  parents: ParentOption[];
   countries: { code: string; name: string }[];
 }
 
 export function OrgForm({ locale, action, parents, countries }: Props) {
   const t = createTranslator(locale);
   const [state, formAction, pending] = useActionState(action, {});
+  const [type, setType] = useState<OrgType>('LEAGUE');
+  const parentOptions = parentsForType(type, parents);
 
   return (
     <form action={formAction} className="flex flex-col gap-4" noValidate>
@@ -25,7 +29,13 @@ export function OrgForm({ locale, action, parents, countries }: Props) {
       )}
       <label className="field">
         {t('orgs.typeLabel')}
-        <select className="input" name="type" defaultValue="LEAGUE" required>
+        <select
+          className="input"
+          name="type"
+          value={type}
+          onChange={(e) => setType(e.target.value as OrgType)}
+          required
+        >
           {ORG_TYPES.map((type) => (
             <option key={type} value={type}>
               {t(`orgs.type.${type}`)}
@@ -64,17 +74,20 @@ export function OrgForm({ locale, action, parents, countries }: Props) {
           ))}
         </select>
       </label>
-      <label className="field">
-        {t('orgs.parent')}
-        <select className="input" name="parentId" defaultValue="">
-          <option value="">{t('orgs.parentNone')}</option>
-          {parents.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      {type !== 'FEDERATION' && (
+        <label className="field">
+          {t('orgs.parent')}
+          {/* Keyed by type: changing the type resets the choice to "None". */}
+          <select key={type} className="input" name="parentId" defaultValue="">
+            <option value="">{t('orgs.parentNone')}</option>
+            {parentOptions.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <button type="submit" className="btn" disabled={pending}>
         {t('orgs.create')}
       </button>

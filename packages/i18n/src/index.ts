@@ -3,7 +3,7 @@ import nd from './locales/nd.json';
 import sn from './locales/sn.json';
 
 export type Locale = 'en' | 'sn' | 'nd';
-export const SUPPORTED_LOCALES: Locale[] = ['en', 'sn', 'nd'];
+export const SUPPORTED_LOCALES: readonly Locale[] = ['en', 'sn', 'nd'] as const;
 export const DEFAULT_LOCALE: Locale = 'en';
 
 export type TranslateParams = Record<string, string | number>;
@@ -12,7 +12,7 @@ export type Translator = (key: string, params?: TranslateParams) => string;
 const catalogs: Record<Locale, Record<string, string>> = { en, sn, nd };
 
 export function isLocale(value: string): value is Locale {
-  return (SUPPORTED_LOCALES as string[]).includes(value);
+  return (SUPPORTED_LOCALES as readonly string[]).includes(value);
 }
 
 const warned = new Set<string>();

@@ -20,6 +20,14 @@ describe('i18n', () => {
     expect(DEFAULT_LOCALE).toBe('en');
   });
 
+  it('SUPPORTED_LOCALES is readonly (type-level; checked by typecheck)', () => {
+    const mutate = () => {
+      // @ts-expect-error SUPPORTED_LOCALES is `readonly Locale[]`
+      SUPPORTED_LOCALES.push('en');
+    };
+    expect(typeof mutate).toBe('function');
+  });
+
   it('interpolates params', () => {
     expect(createTranslator('en')('dashboard.welcome', { name: 'Rudo' })).toBe('Welcome, Rudo');
   });

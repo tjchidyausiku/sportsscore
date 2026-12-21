@@ -307,3 +307,5 @@ export function tenantPrisma(organisationId: string) {
 }
 
 export type TenantPrismaClient = ReturnType<typeof tenantScoped>;
+
+export { assertSafeTestDatabaseUrl } from './test-guard';

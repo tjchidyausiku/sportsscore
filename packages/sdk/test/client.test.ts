@@ -84,6 +84,52 @@ describe('createApiClient', () => {
     await expect(api.auth.me()).rejects.toMatchObject({ status: 502, message: 'errors.unknown' });
   });
 
+  describe('error message mapping (never leak raw server messages)', () => {
+    async function errorFor(status: number, body: unknown) {
+      const { fetch } = mockFetch(() => res(status, body));
+      const api = createApiClient({ baseUrl: 'http://x', getAccessToken: () => 'A1', fetch });
+      return api.orgs.list().catch((e: unknown) => e as ApiError);
+    }
+
+    it('maps any 5xx to errors.unknown, even with an i18n-shaped message', async () => {
+      await expect(
+        errorFor(500, { statusCode: 500, message: 'Internal server error' }),
+      ).resolves.toMatchObject({ status: 500, message: 'errors.unknown' });
+      await expect(errorFor(502, { message: 'orgs.inviteEmailFailed' })).resolves.toMatchObject({
+        status: 502,
+        message: 'errors.unknown',
+      });
+      await expect(errorFor(503, { message: ['x must be y'] })).resolves.toMatchObject({
+        status: 503,
+        message: 'errors.unknown',
+      });
+    });
+
+    it('maps raw (non-key) 4xx messages to errors.validation', async () => {
+      for (const message of [
+        'Cannot POST /v1/nope',
+        'Unexpected token } in JSON at position 3',
+        'Forbidden resource',
+        'orgs',
+        'orgs.',
+        'Orgs.slugTaken',
+        'orgs.slug taken',
+        'orgs.slug-taken',
+      ]) {
+        await expect(errorFor(400, { statusCode: 400, message })).resolves.toMatchObject({
+          status: 400,
+          message: 'errors.validation',
+        });
+      }
+    });
+
+    it('passes i18n-key-shaped 4xx messages through', async () => {
+      for (const message of ['orgs.slugTaken', 'orgs.invite.subject', 'invitations.notFound']) {
+        await expect(errorFor(409, { message })).resolves.toMatchObject({ status: 409, message });
+      }
+    });
+  });
+
   it('maps network failures to status 0', async () => {
     const fetch = vi.fn<FetchLike>(async () => {
       throw new TypeError('fetch failed');

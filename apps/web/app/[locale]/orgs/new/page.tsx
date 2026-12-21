@@ -2,6 +2,7 @@ import { OrgForm } from '@/components/OrgForm';
 import { serverApi } from '@/lib/api';
 import { orLogin } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
+import { attachableParents } from '@/lib/parents';
 import { createOrg } from './actions';
 
 /** Only ZW is seeded for launch; more countries come with regional expansion. */
@@ -18,7 +19,11 @@ export default async function NewOrgPage({ params }: { params: Promise<{ locale:
       <OrgForm
         locale={locale}
         action={createOrg.bind(null, locale)}
-        parents={orgs.map((o) => ({ id: o.id, name: `${o.name} (${t(`orgs.type.${o.type}`)})` }))}
+        parents={attachableParents(orgs).map((o) => ({
+          id: o.id,
+          type: o.type,
+          name: `${o.name} (${t(`orgs.type.${o.type}`)})`,
+        }))}
         countries={COUNTRY_CODES.map((code) => ({ code, name: t(`countries.${code}`) }))}
       />
     </section>
