@@ -19,6 +19,7 @@
     "postinstall": "prisma generate",
     "generate": "prisma generate",
     "build": "prisma generate && tsc -p tsconfig.build.json",
+    "dev": "prisma generate && tsc -p tsconfig.build.json --watch --preserveWatchOutput",
     "lint": "eslint . --ext .ts",
     "typecheck": "prisma generate && tsc -p tsconfig.json --noEmit",
     "test": "prisma generate && vitest run",
