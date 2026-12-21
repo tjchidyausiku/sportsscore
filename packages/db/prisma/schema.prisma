@@ -1,5 +1,6 @@
 // Core Phase 1 schema. Every tenant-owned model carries `organisationId` and
-// MUST be listed in TENANT_MODELS (src/index.ts) so tenantPrisma() scopes it.
+// MUST be listed in TENANT_MODELS (src/index.ts) so tenantPrisma() scopes it;
+// test/tenant.test.ts enforces this. Rules: docs/architecture/tenancy.md
 
 generator client {
   provider = "prisma-client-js"
