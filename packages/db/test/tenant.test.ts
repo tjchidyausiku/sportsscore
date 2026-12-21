@@ -6,6 +6,7 @@ import {
   PrismaClient,
   tenantPrisma,
   tenantScoped,
+  TENANT_EXEMPT,
   TENANT_MODELS,
   TenantScopeError,
 } from '../src';
@@ -84,9 +85,41 @@ describe('seed', () => {
 });
 
 describe('tenantPrisma', () => {
-  it('lists the tenant models and excludes Organisation', () => {
-    expect(TENANT_MODELS).toEqual(['Membership', 'Invitation', 'AuditLog']);
-    expect(TENANT_MODELS).not.toContain('Organisation');
+  describe('TENANT_MODELS registration (read from the Prisma schema)', () => {
+    const models = Prisma.dmmf.datamodel.models;
+    const hasOrgIdScalar = (name: string) =>
+      models
+        .find((m) => m.name === name)
+        ?.fields.some((f) => f.name === 'organisationId' && f.kind === 'scalar') ?? false;
+
+    it('every model with an organisationId field is a tenant model (or explicitly exempt)', () => {
+      const unregistered = models
+        .filter((m) => hasOrgIdScalar(m.name))
+        .map((m) => m.name)
+        .filter(
+          (name) =>
+            !(TENANT_MODELS as readonly string[]).includes(name) &&
+            !(TENANT_EXEMPT as readonly string[]).includes(name),
+        );
+      // Add the model to TENANT_MODELS in src/index.ts (docs/architecture/tenancy.md).
+      expect(unregistered).toEqual([]);
+    });
+
+    it('every TENANT_MODELS entry has an organisationId field', () => {
+      expect(TENANT_MODELS.filter((name) => !hasOrgIdScalar(name))).toEqual([]);
+    });
+
+    it('exempt models really have organisationId and are not also tenant models', () => {
+      expect(TENANT_EXEMPT).toEqual([]);
+      for (const name of TENANT_EXEMPT) {
+        expect(hasOrgIdScalar(name)).toBe(true);
+        expect(TENANT_MODELS as readonly string[]).not.toContain(name);
+      }
+    });
+
+    it('Organisation itself is not a tenant model', () => {
+      expect(TENANT_MODELS as readonly string[]).not.toContain('Organisation');
+    });
   });
 
   it('findMany returns only the scoped org rows', async () => {

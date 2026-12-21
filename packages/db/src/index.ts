@@ -12,11 +12,19 @@ if (process.env.NODE_ENV !== 'production') globalForPrisma.__ssPrisma = prisma;
  * Models whose rows belong to exactly one organisation. tenantPrisma() scopes
  * every query on these by `organisationId`.
  *
- * Every tenant-owned model added in later phases MUST be appended here.
- * Organisation itself is not tenant-scoped.
+ * Every model with an `organisationId` field MUST be listed here (or, with a
+ * written reason, in TENANT_EXEMPT); test/tenant.test.ts enforces this from
+ * the Prisma schema. Organisation itself is not tenant-scoped.
+ * See docs/architecture/tenancy.md.
  */
 export const TENANT_MODELS = ['Membership', 'Invitation', 'AuditLog'] as const;
 export type TenantModel = (typeof TENANT_MODELS)[number];
+
+/**
+ * Models that have an `organisationId` field but are deliberately NOT
+ * tenant-scoped. Each entry needs a comment saying why. Currently none.
+ */
+export const TENANT_EXEMPT: readonly string[] = [];
 
 const tenantModelSet: ReadonlySet<string> = new Set(TENANT_MODELS);
 
