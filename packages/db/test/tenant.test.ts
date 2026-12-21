@@ -416,6 +416,46 @@ describe('tenantPrisma', () => {
     });
   });
 
+  describe('unique-where inputs (cursor, connect)', () => {
+    it('rejects a cursor with a to-many relation filter', async () => {
+      await expect(
+        tenantPrisma(orgA).membership.findMany({
+          cursor: {
+            id: memA,
+            user: { memberships: { some: { organisationId: orgB, role: 'OWNER' } } },
+          },
+        }),
+      ).rejects.toBeInstanceOf(TenantScopeError);
+    });
+
+    it('a cursor on a foreign row id returns no rows', async () => {
+      const rows = await tenantPrisma(orgA).membership.findMany({ cursor: { id: memB } });
+      expect(rows).toEqual([]);
+    });
+
+    it('a cursor on an own row still paginates', async () => {
+      const rows = await tenantPrisma(orgA).membership.findMany({ cursor: { id: memA } });
+      expect(rows.map((r) => r.id)).toEqual([memA]);
+    });
+
+    it('rejects a connect whose unique where filters a to-many relation', async () => {
+      await expect(
+        tenantPrisma(orgA).membership.create({
+          data: {
+            role: 'FAN',
+            organisation: { connect: { id: orgA } },
+            user: { connect: { id: userA, memberships: { some: { organisationId: orgB } } } },
+          },
+        }),
+      ).rejects.toBeInstanceOf(TenantScopeError);
+      expect(
+        await prisma.membership.count({
+          where: { userId: userA, role: 'FAN', organisationId: orgA },
+        }),
+      ).toBe(0);
+    });
+  });
+
   it('does not scope non-tenant models', async () => {
     const orgs = await tenantPrisma(orgA).organisation.findMany({
       where: { id: { in: [orgA, orgB] } },

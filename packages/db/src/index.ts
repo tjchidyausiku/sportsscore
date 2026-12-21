@@ -176,6 +176,8 @@ function scopeWriteData(model: string, data: unknown, organisationId: string, pi
         `nested write on relation "${model}.${key}" is not allowed (only to-one connect)`,
       );
     }
+    // WhereUniqueInput accepts relation filters too; keep them off to-many relations.
+    assertSafeWhere(rel.target, (value as Args).connect, `data.${key}.connect`);
     usesRelations = true;
   }
   if (!touchesTenant) return rest;
@@ -206,6 +208,12 @@ export function scopeTenantArgs(
   const a: Args = { ...((args as Args | undefined) ?? {}) };
   assertSafeProjection(model, a);
   assertSafeOrderBy(model, a.orderBy, 'orderBy');
+  if (a.cursor !== undefined) {
+    // A cursor is a WhereUniqueInput: check it and pin it to the tenant so a
+    // foreign row id cannot serve as the pagination anchor.
+    assertSafeWhere(model, a.cursor, 'cursor');
+    a.cursor = { ...(a.cursor as Args), organisationId };
+  }
   switch (operation) {
     case 'findUnique':
     case 'findUniqueOrThrow':
@@ -260,6 +268,10 @@ export function scopeTenantArgs(
  * - nested relation writes in `data` other than a to-one `{ connect }`;
  * - select/include of relations deeper than one level (incl. nested `_count`);
  * - `where`/`having`/`orderBy` reaching into a to-many relation at any depth;
+ * - `cursor` and `connect` unique-where inputs that reach into a to-many
+ *   relation (the cursor is also pinned to the org);
+ * - to-one relation `disconnect`/`set`/`update`/`create` in `data`: use the
+ *   scalar FK form instead (e.g. `actorUserId: null`);
  * - any operation not listed in scopeTenantArgs.
  *
  * NOT scoped: non-tenant models (Organisation, User, Country, RefreshToken)
