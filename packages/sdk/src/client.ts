@@ -1,0 +1,169 @@
+import type {
+  AcceptInvitationResult,
+  AuthResult,
+  CreateInvitationInput,
+  CreateOrgInput,
+  Invitation,
+  LoginInput,
+  Me,
+  Org,
+  OrgWithRoles,
+  RegisterInput,
+  TokenPair,
+} from './types';
+
+/** Minimal fetch surface the client needs (keeps the package free of DOM typings). */
+export interface FetchResponseLike {
+  status: number;
+  ok: boolean;
+  text(): Promise<string>;
+}
+export interface FetchInit {
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+  cache?: 'no-store';
+}
+export type FetchLike = (url: string, init: FetchInit) => Promise<FetchResponseLike>;
+
+/** A failed API call. `message` is an i18n key (e.g. `auth.invalidCredentials`). */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly details?: unknown;
+
+  constructor(status: number, message: string, details?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.details = details;
+  }
+}
+
+export type MaybePromise<T> = T | Promise<T>;
+
+export interface ApiClientOptions {
+  /** API origin, e.g. `http://localhost:4000`; the `/v1` prefix is added here. */
+  baseUrl: string;
+  getAccessToken: () => MaybePromise<string | null | undefined>;
+  /**
+   * Called once after a 401 on an authenticated request. Resolve the new access
+   * token, or null when the session can't be refreshed. Calls are single-flight
+   * per client: concurrent 401s for the same token share one refresh.
+   */
+  onRefresh?: () => Promise<string | null | undefined>;
+  fetch?: FetchLike;
+}
+
+interface RequestOptions {
+  method?: 'GET' | 'POST';
+  body?: unknown;
+  /** Send the bearer token and refresh on 401. False for credential endpoints. */
+  authed?: boolean;
+}
+
+const NETWORK_ERROR = 'errors.network';
+const UNKNOWN_ERROR = 'errors.unknown';
+const VALIDATION_ERROR = 'errors.validation';
+
+function parseBody(text: string): unknown {
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+function toApiError(status: number, body: unknown): ApiError {
+  const message = (body as { message?: unknown } | undefined)?.message;
+  if (typeof message === 'string' && message.length > 0) return new ApiError(status, message);
+  if (Array.isArray(message)) return new ApiError(status, VALIDATION_ERROR, message);
+  return new ApiError(status, UNKNOWN_ERROR);
+}
+
+export function createApiClient(options: ApiClientOptions) {
+  const base = options.baseUrl.replace(/\/+$/, '') + '/v1';
+  const doFetch: FetchLike | undefined =
+    options.fetch ?? (globalThis as { fetch?: FetchLike }).fetch?.bind(globalThis);
+  if (!doFetch) throw new Error('No fetch implementation available');
+
+  /** The in-flight (or settled) refresh for the access token that was rejected. */
+  let refresh: { rejected: string | null; result: Promise<string | null> } | null = null;
+
+  function refreshFor(rejected: string | null): Promise<string | null> {
+    if (refresh && refresh.rejected === rejected) return refresh.result;
+    const onRefresh = options.onRefresh;
+    const result = onRefresh
+      ? Promise.resolve()
+          .then(() => onRefresh())
+          .then(
+            (t) => t ?? null,
+            () => null,
+          )
+      : Promise.resolve(null);
+    refresh = { rejected, result };
+    return result;
+  }
+
+  async function send(path: string, opts: RequestOptions, token: string | null) {
+    const headers: Record<string, string> = { accept: 'application/json' };
+    if (opts.body !== undefined) headers['content-type'] = 'application/json';
+    if (opts.authed && token) headers.authorization = `Bearer ${token}`;
+    try {
+      return await doFetch!(base + path, {
+        method: opts.method ?? 'GET',
+        headers,
+        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+        cache: 'no-store',
+      });
+    } catch {
+      throw new ApiError(0, NETWORK_ERROR);
+    }
+  }
+
+  async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+    const authed = opts.authed ?? true;
+    const token = authed ? ((await options.getAccessToken()) ?? null) : null;
+    let res = await send(path, { ...opts, authed }, token);
+
+    if (res.status === 401 && authed && options.onRefresh) {
+      const fresh = await refreshFor(token);
+      if (fresh) res = await send(path, { ...opts, authed }, fresh);
+    }
+
+    const body = parseBody(await res.text());
+    if (!res.ok) throw toApiError(res.status, body);
+    return body as T;
+  }
+
+  const seg = encodeURIComponent;
+
+  return {
+    auth: {
+      register: (input: RegisterInput) =>
+        request<AuthResult>('/auth/register', { method: 'POST', body: input, authed: false }),
+      login: (input: LoginInput) =>
+        request<AuthResult>('/auth/login', { method: 'POST', body: input, authed: false }),
+      refresh: (refreshToken: string) =>
+        request<TokenPair>('/auth/refresh', {
+          method: 'POST',
+          body: { refreshToken },
+          authed: false,
+        }),
+      logout: (refreshToken: string) =>
+        request<void>('/auth/logout', { method: 'POST', body: { refreshToken }, authed: false }),
+      me: () => request<Me>('/me'),
+    },
+    orgs: {
+      list: () => request<OrgWithRoles[]>('/orgs'),
+      get: (orgId: string) => request<Org>(`/orgs/${seg(orgId)}`),
+      create: (input: CreateOrgInput) => request<Org>('/orgs', { method: 'POST', body: input }),
+      invite: (orgId: string, input: CreateInvitationInput) =>
+        request<Invitation>(`/orgs/${seg(orgId)}/invitations`, { method: 'POST', body: input }),
+      acceptInvite: (token: string) =>
+        request<AcceptInvitationResult>(`/invitations/${seg(token)}/accept`, { method: 'POST' }),
+    },
+  };
+}
+
+export type ApiClient = ReturnType<typeof createApiClient>;
