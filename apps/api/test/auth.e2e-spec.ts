@@ -4,28 +4,14 @@ import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
-
-const PASSWORD = 'correct-horse-battery';
+import { PASSWORD, registerUser, uniqueEmail } from './helpers';
 
 describe('Auth', () => {
   let app: INestApplication;
   let db: PrismaClient;
-  let seq = 0;
 
   const http = () => request(app.getHttpServer());
-  const uniqueEmail = () => `user${Date.now()}-${++seq}@example.com`;
-
-  async function register(email = uniqueEmail()) {
-    const res = await http()
-      .post('/v1/auth/register')
-      .send({ email, password: PASSWORD, displayName: 'Test User' })
-      .expect(201);
-    return res.body as {
-      user: { id: string; email: string };
-      accessToken: string;
-      refreshToken: string;
-    };
-  }
+  const register = (email = uniqueEmail()) => registerUser(app, email);
 
   beforeAll(async () => {
     app = await createApp(loadConfig());

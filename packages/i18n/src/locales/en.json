@@ -8,5 +8,15 @@
   "orgs.type.LEAGUE": "League",
   "orgs.type.CLUB": "Club",
   "orgs.type.FEDERATION": "Federation",
-  "dashboard.welcome": "Welcome, {name}"
+  "dashboard.welcome": "Welcome, {name}",
+  "orgs.invite.subject": "You're invited to join {org}",
+  "orgs.invite.body": "You've been invited to join {org} on Sports Score as {role}.\n\nAccept the invitation: {link}\n\nThis link expires in 7 days. If you weren't expecting it, you can ignore this email.",
+  "roles.OWNER": "Owner",
+  "roles.LEAGUE_ADMIN": "League admin",
+  "roles.CLUB_ADMIN": "Club admin",
+  "roles.TEAM_MANAGER": "Team manager",
+  "roles.SCORER": "Scorer",
+  "roles.REFEREE": "Referee",
+  "roles.PLAYER": "Player",
+  "roles.FAN": "Fan"
 }
