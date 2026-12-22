@@ -1582,6 +1582,25 @@ describe('Competitions, seasons, divisions, squads and fixtures', () => {
       }
     });
 
+    it.each([
+      '+275760-09-13T00:00:00.000Z',
+      '-000001-01-01T00:00:00.000Z',
+      '+010000-01-01T00:00:00.000Z',
+    ])('an extended-year cursor (%s) is 400 fixtures.invalidCursor', async (k) => {
+      const cursor = Buffer.from(JSON.stringify({ k, i: all[0]?.id })).toString('base64url');
+      const res = await list(`?cursor=${cursor}`);
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ message: 'fixtures.invalidCursor' });
+    });
+
+    it('a year-0000 cursor is never a 500', async () => {
+      const cursor = Buffer.from(
+        JSON.stringify({ k: '0000-01-01T00:00:00.000Z', i: all[0]?.id }),
+      ).toString('base64url');
+      const res = await list(`?cursor=${cursor}&limit=100`);
+      expect(res.status).toBeLessThan(500);
+    });
+
     it('a cursor is opaque and a foreign position cannot reveal another division', async () => {
       const first = await list('?limit=1').expect(200);
       const cursor = (first.body as FixturePage).nextCursor as string;

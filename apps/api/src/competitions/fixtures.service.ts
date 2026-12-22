@@ -129,6 +129,9 @@ function encodeCursor(row: { kickoffAt: Date; id: string }): string {
   );
 }
 
+/** Four-digit years only: extended years (+275760-..., -000001-...) are not storable. */
+const CURSOR_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
 function decodeCursor(cursor: string): { kickoffAt: Date; id: string } {
   const bad = new BadRequestException({ message: 'fixtures.invalidCursor' });
   if (!/^[A-Za-z0-9_-]{1,200}$/.test(cursor)) throw bad;
@@ -140,7 +143,7 @@ function decodeCursor(cursor: string): { kickoffAt: Date; id: string } {
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw bad;
   const { k, i } = parsed as { k?: unknown; i?: unknown };
-  if (typeof k !== 'string' || !isId(i)) throw bad;
+  if (typeof k !== 'string' || !CURSOR_TIME.test(k) || !isId(i)) throw bad;
   const kickoffAt = new Date(k);
   if (Number.isNaN(kickoffAt.getTime()) || kickoffAt.toISOString() !== k) throw bad;
   return { kickoffAt, id: i };
