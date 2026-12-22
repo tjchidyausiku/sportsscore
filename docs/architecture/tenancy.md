@@ -1,8 +1,9 @@
 # Tenancy rules
 
 Sports Score is one shared PostgreSQL database. Every tenant-owned row carries
-`organisationId`, and isolation is enforced in two places only: the API's
-`OrgAccessGuard` and the `tenantScoped()` Prisma extension in `packages/db`.
+`organisationId`, and isolation is enforced in three places: the API's
+`OrgAccessGuard`, the `tenantScoped()` Prisma extension in `packages/db`, and
+the composite foreign keys in the database (see below).
 Follow these rules for every new model and route.
 
 ## Tenant models
@@ -35,6 +36,10 @@ check is missed.
 - Composite FKs cannot use `SetNull` (it would null the shared
   `organisationId`); the API blocks deleting a used venue instead.
 - New tenant models must follow the same pattern.
+- The database guarantees **same organisation only**. It does not know the
+  domain rules, so services must still check that the teams of a fixture
+  belong to its division, that a team's sport matches the competition's sport,
+  and that lineup and event teams and players belong to the fixture.
 
 ## Org-scoped API routes
 
@@ -58,8 +63,14 @@ On tenant models it ANDs `organisationId` onto every read, count, aggregate,
 update and delete, and pins creates and upserts to the org. It **rejects**
 (throws `TenantScopeError`):
 
-- nested relation writes other than a to-one `{ connect }` (no nested
-  create/update/delete/connectOrCreate/disconnect/set);
+- any relation write whose target is a tenant model (connect, disconnect, set,
+  create, ...), on any model: composite FKs carry `organisationId`, so Prisma
+  would copy the connected row's org into the row and move it across tenants.
+  Set the scalar id (e.g. `homeVenueId`) instead; the FK then rejects a foreign
+  id with `P2003`;
+- nested relation writes other than a to-one `{ connect }` to a non-tenant
+  model such as `User` (no nested create/update/delete/connectOrCreate/
+  disconnect/set);
 - `select`/`include` of relations deeper than one level, including nested
   `_count`;
 - `where`, `having` and `orderBy` that reach into a to-many relation at any

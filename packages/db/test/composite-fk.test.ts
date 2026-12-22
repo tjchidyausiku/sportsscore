@@ -230,9 +230,9 @@ describe('Team uniqueness', () => {
   });
 
   it('allows the same name in another org', async () => {
-    const t = await prisma.team.create({
-      data: { organisationId: o2.orgId, name: 'Dup FC', sport: 'football', gender: 'WOMEN' },
-    });
+    const data = { name: 'Same Name FC', sport: 'football', gender: 'WOMEN' as const };
+    await prisma.team.create({ data: { organisationId: o1.orgId, ...data } });
+    const t = await prisma.team.create({ data: { organisationId: o2.orgId, ...data } });
     expect(t.ageGroup).toBe('');
   });
 });
@@ -265,6 +265,7 @@ describe('deleting an organisation', () => {
         type: 'goal',
         teamId: g.teamAId,
         playerId: g.playerId,
+        secondaryPlayerId: g.playerId,
         clockMs: 60000,
       },
     });

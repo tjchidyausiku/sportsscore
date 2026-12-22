@@ -249,6 +249,7 @@ model Team {
   @@unique([organisationId, id])
   @@unique([organisationId, name, sport, gender, ageGroup])
   @@index([organisationId])
+  @@index([organisationId, homeVenueId])
 }
 
 model Player {
@@ -347,6 +348,7 @@ model DivisionEntry {
   @@unique([organisationId, id])
   @@unique([divisionId, teamId])
   @@index([organisationId])
+  @@index([organisationId, teamId])
 }
 
 model SquadMember {
@@ -367,6 +369,8 @@ model SquadMember {
   @@unique([organisationId, id])
   @@unique([seasonId, teamId, playerId])
   @@index([organisationId])
+  @@index([organisationId, playerId])
+  @@index([organisationId, teamId])
 }
 
 model Fixture {
@@ -400,6 +404,9 @@ model Fixture {
   @@index([organisationId])
   @@index([organisationId, divisionId, round])
   @@index([organisationId, kickoffAt])
+  @@index([organisationId, homeTeamId])
+  @@index([organisationId, awayTeamId])
+  @@index([organisationId, venueId])
 }
 
 model LineupEntry {
@@ -421,6 +428,8 @@ model LineupEntry {
   @@unique([organisationId, id])
   @@unique([fixtureId, playerId])
   @@index([organisationId])
+  @@index([organisationId, playerId])
+  @@index([organisationId, teamId])
 }
 
 model MatchEvent {
@@ -447,6 +456,9 @@ model MatchEvent {
   @@unique([organisationId, id])
   @@unique([fixtureId, seq])
   @@index([organisationId])
+  @@index([organisationId, playerId])
+  @@index([organisationId, secondaryPlayerId])
+  @@index([organisationId, teamId])
 }
 
 model PlayerMatchStat {
@@ -468,6 +480,8 @@ model PlayerMatchStat {
   @@unique([organisationId, id])
   @@unique([fixtureId, playerId])
   @@index([organisationId])
+  @@index([organisationId, playerId])
+  @@index([organisationId, teamId])
 }
 
 model StandingsSnapshot {
@@ -506,4 +520,6 @@ model StandingAdjustment {
 
   @@unique([organisationId, id])
   @@index([organisationId])
+  @@index([organisationId, divisionId])
+  @@index([organisationId, teamId])
 }

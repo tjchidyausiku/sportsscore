@@ -64,6 +64,8 @@ export class TenantScopeError extends Error {
 interface RelationField {
   target: string;
   isList: boolean;
+  /** Scalar FK fields of this relation other than organisationId, for error hints. */
+  fkFields: readonly string[];
 }
 
 /** model name -> relation field name -> relation info, read from the Prisma DMMF. */
@@ -73,8 +75,23 @@ const relationsByModel: ReadonlyMap<string, ReadonlyMap<string, RelationField>> 
     new Map(
       m.fields
         .filter((f) => f.kind === 'object')
-        .map((f): [string, RelationField] => [f.name, { target: f.type, isList: f.isList }]),
+        .map((f): [string, RelationField] => [
+          f.name,
+          {
+            target: f.type,
+            isList: f.isList,
+            fkFields: (f.relationFromFields ?? []).filter((n) => n !== 'organisationId'),
+          },
+        ]),
     ),
+  ]),
+);
+
+/** model name -> its scalar (non-relation) field names, read from the Prisma DMMF. */
+const scalarsByModel: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  Prisma.dmmf.datamodel.models.map((m) => [
+    m.name,
+    new Set(m.fields.filter((f) => f.kind !== 'object').map((f) => f.name)),
   ]),
 );
 
@@ -171,6 +188,52 @@ function assertSafeProjection(model: string, args: Args): void {
   }
 }
 
+function tenantRelationError(model: string, key: string, rel: RelationField): TenantScopeError {
+  const hint =
+    rel.fkFields.length > 0
+      ? `set the scalar id (${rel.fkFields.join(', ')}) instead`
+      : 'use the scalar id of the related row instead';
+  return new TenantScopeError(
+    `relation write on "${model}.${key}" targets tenant model "${rel.target}" and could move the row to another organisation; ${hint}`,
+  );
+}
+
+/**
+ * Reject any relation write (connect, disconnect, set, create, ...) whose target
+ * is a tenant model, at any depth. Composite FKs include organisationId, so
+ * Prisma would write the connected row's organisationId into this row.
+ * Used for writes on non-tenant models, which are otherwise not scoped.
+ */
+function assertNoTenantRelationWrites(model: string, value: unknown): void {
+  if (Array.isArray(value)) {
+    value.forEach((v) => assertNoTenantRelationWrites(model, v));
+    return;
+  }
+  if (!isPlainObject(value)) return;
+  const rels = relationsOf(model);
+  const scalars = scalarsByModel.get(model);
+  for (const [key, v] of Object.entries(value)) {
+    if (v === undefined) continue;
+    const rel = rels.get(key);
+    if (rel) {
+      if (isTenantModel(rel.target)) throw tenantRelationError(model, key, rel);
+      assertNoTenantRelationWrites(rel.target, v);
+    } else if (!scalars?.has(key)) {
+      // Wrapper keys (create, update, data, upsert, ...) stay on the same model.
+      assertNoTenantRelationWrites(model, v);
+    }
+  }
+}
+
+const WRITE_OPERATIONS: ReadonlySet<string> = new Set([
+  'create',
+  'createMany',
+  'createManyAndReturn',
+  'update',
+  'updateMany',
+  'upsert',
+]);
+
 /** A to-one `{ connect: { ...unique } }` and nothing else. */
 function isSimpleConnect(rel: RelationField, value: unknown): boolean {
   return (
@@ -197,6 +260,7 @@ function scopeWriteData(model: string, data: unknown, organisationId: string, pi
   for (const [key, value] of Object.entries(rest)) {
     const rel = rels.get(key);
     if (!rel || value === undefined) continue;
+    if (isTenantModel(rel.target)) throw tenantRelationError(model, key, rel);
     if (!isSimpleConnect(rel, value)) {
       throw new TenantScopeError(
         `nested write on relation "${model}.${key}" is not allowed (only to-one connect)`,
@@ -292,7 +356,12 @@ export function scopeTenantArgs(
  *   a row to another org (`organisationId`/`organisation` are forced back).
  *
  * Rejected with TenantScopeError (tenant models only):
- * - nested relation writes in `data` other than a to-one `{ connect }`;
+ * - any relation write (connect, disconnect, set, create, ...) whose target is a
+ *   tenant model, on any model: composite FKs carry organisationId, so a connect
+ *   would move the row to the connected row's org. Use the scalar id instead
+ *   (e.g. `homeVenueId`); the FK then rejects a foreign id with P2003;
+ * - nested relation writes in `data` other than a to-one `{ connect }` to a
+ *   non-tenant model;
  * - select/include of relations deeper than one level (incl. nested `_count`);
  * - `where`/`having`/`orderBy` reaching into a to-many relation at any depth;
  * - `cursor` and `connect` unique-where inputs that reach into a to-many
@@ -314,7 +383,15 @@ export function tenantScoped(base: PrismaClient, organisationId: string) {
     query: {
       $allModels: {
         $allOperations({ model, operation, args, query }) {
-          if (!isTenantModel(model)) return query(args);
+          if (!isTenantModel(model)) {
+            if (WRITE_OPERATIONS.has(operation)) {
+              const a = (args ?? {}) as Args;
+              assertNoTenantRelationWrites(model, a.data);
+              assertNoTenantRelationWrites(model, a.create);
+              assertNoTenantRelationWrites(model, a.update);
+            }
+            return query(args);
+          }
           return query(scopeTenantArgs(model, operation, args, organisationId) as typeof args);
         },
       },
