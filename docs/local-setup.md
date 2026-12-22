@@ -122,8 +122,12 @@ starts its **own** API (:4200) and standings worker (health :4210), and never
 reuses a server already running, so it cannot attach to a program on a dev
 port such as :4000. The API and worker share a separate BullMQ prefix
 (`ss-e2e`), so a dev worker never takes e2e jobs. Ports and prefix live in
-`apps/web/e2e/servers.ts`, and their libraries are built through turbo, so a
-clean checkout works. It runs against the **dev** database: it applies migrations and the seed but
+`apps/web/e2e/servers.cjs`. Everything is built once, before any server
+starts, by the `test:e2e` script (`e2e/run-e2e.mjs`: one turbo build of the API,
+worker and libraries, then the web app's `.next-e2e` build), so a clean checkout
+works and CI uses the same script. Extra arguments reach Playwright, e.g.
+`pnpm --filter @ss/web test:e2e -- invite.spec.ts`. Running `playwright test`
+directly skips the build and would test stale output. It runs against the **dev** database: it applies migrations and the seed but
 never resets it, and uses unique emails/slugs per run. It reads invitation
 emails from Mailpit, so Mailpit must be running.
 

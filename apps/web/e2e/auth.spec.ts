@@ -1,7 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { WEB_URL as WEB } from './servers';
-
-/** Origin of the web server under test (see playwright.config.ts). */
+import { WEB_URL as WEB } from './servers.cjs';
 
 // Unique per run so the spec is repeatable against a persistent database.
 const run = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;

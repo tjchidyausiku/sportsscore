@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createApiClient, type ApiClient, type Role } from '@ss/sdk';
-import { API_URL, WEB_URL } from './servers';
+import { API_URL, WEB_URL } from './servers.cjs';
 
 /** See playwright.config.ts. Mailpit catches the API's SMTP mail locally. */
 const MAILPIT = 'http://localhost:8025';
