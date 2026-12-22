@@ -362,6 +362,150 @@ describe('computeStandings', () => {
   });
 });
 
+describe('standings robustness', () => {
+  const mk = (id: string, home: string, hs: number, as: number, away: string, at: string): CompletedMatch => ({
+    id,
+    homeTeamId: home,
+    awayTeamId: away,
+    kickoffAt: at,
+    home: { score: hs },
+    away: { score: as },
+  });
+  const day = (i: number): string => `2026-06-${String(i).padStart(2, '0')}T12:00:00Z`;
+  const named = (...ids: string[]) => ids.map((id) => ({ id, name: id }));
+  const h2hSort = (first: string): TableConfig => {
+    const cfg = baseConfig();
+    cfg.sort = [{ column: first, dir: 'desc' }, { tieBreaker: 'h2h' }, { tieBreaker: 'name' }];
+    return cfg;
+  };
+
+  it('is not decided by float accumulation order', () => {
+    const cfg: TableConfig = {
+      columns: [col('PTS', 'sum', 'F*0.1')],
+      sort: [{ column: 'PTS', dir: 'desc' }, { tieBreaker: 'name' }],
+    };
+    const forward = [
+      mk('1', 'A', 1, 0, 'X', day(1)), mk('2', 'A', 2, 0, 'X', day(2)), mk('3', 'A', 3, 0, 'X', day(3)),
+      mk('4', 'B', 3, 0, 'Y', day(1)), mk('5', 'B', 2, 0, 'Y', day(2)), mk('6', 'B', 1, 0, 'Y', day(3)),
+    ];
+    const ts = named('B', 'A', 'X', 'Y');
+    const t1 = computeStandings({ config: cfg, variables: vars, teams: ts, matches: forward });
+    const t2 = computeStandings({ config: cfg, variables: vars, teams: ts, matches: [...forward].reverse() });
+    expect(t1).toEqual(t2);
+    expect(val(t1.overall, 'A', 'PTS')).toBe(val(t1.overall, 'B', 'PTS'));
+    expect(order(t1.overall).slice(0, 2)).toEqual(['A', 'B']);
+  });
+
+  it('normalises derived values so a derived tie reaches the next sort key', () => {
+    const cfg: TableConfig = {
+      columns: [col('P', 'sum', 'P'), col('W', 'sum', 'W'), col('D', 'sum', 'D'), col('PCT', 'derived', 'W/P + D/(2*P)'), col('PTS', 'sum', 'W*3 + D')],
+      sort: [{ column: 'PCT', dir: 'desc' }, { tieBreaker: 'name' }],
+    };
+    const ms: CompletedMatch[] = [];
+    // A: 3 wins + 2 losses -> 3/5. B: 1 win + 4 draws -> 1/5 + 4/10.
+    [1, 1, 1, 0, 0].forEach((g, i) => ms.push(mk(`a${i}`, 'A', g, 1 - g, 'X', day(i + 1))));
+    [1, 0, 0, 0, 0].forEach((g, i) => ms.push(mk(`b${i}`, 'B', g, 0, 'Y', day(i + 1))));
+    const t = computeStandings({ config: cfg, variables: vars, teams: named('B', 'A', 'X', 'Y'), matches: ms });
+    expect(val(t.overall, 'A', 'PCT')).toBe(val(t.overall, 'B', 'PCT'));
+    expect(order(t.overall).slice(0, 2)).toEqual(['A', 'B']);
+  });
+
+  it('turns -0 into 0', () => {
+    const cfg: TableConfig = {
+      columns: [col('PTS', 'sum', 'W*3 + D'), col('NEG', 'sum', 'F')],
+      sort: [{ column: 'PTS', dir: 'desc' }],
+    };
+    const t = computeStandings({
+      config: cfg, variables: vars, teams: named('X'), matches: [],
+      adjustments: [{ teamId: 'X', column: 'NEG', delta: -0 }],
+    });
+    expect(Object.is(val(t.overall, 'X', 'NEG'), 0)).toBe(true);
+  });
+
+  it('h2h uses only matches among the tied teams', () => {
+    // a,b tie on P=3 and sit above c,d. a beat b; elsewhere b did far better. Zed/Amy names favour b.
+    const ms = [
+      mk('1', 'a', 1, 0, 'b', day(1)), mk('2', 'c', 1, 0, 'a', day(2)), mk('3', 'd', 1, 0, 'a', day(3)),
+      mk('4', 'b', 1, 0, 'c', day(4)), mk('5', 'b', 1, 0, 'd', day(5)),
+    ];
+    const ts = [{ id: 'a', name: 'Zed' }, { id: 'b', name: 'Amy' }, { id: 'c', name: 'Cat' }, { id: 'd', name: 'Dog' }];
+    const t = computeStandings({ config: h2hSort('P'), variables: vars, teams: ts, matches: ms });
+    expect(order(t.overall)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('h2h ignores adjustments', () => {
+    // a beat b and z (6 PTS); b lost to a and drew z (1 PTS) but carries +5. Overall tie 6-6; h2h without
+    // adjustments puts a first. Applying adjustments inside h2h would give b 5 vs a 3 and flip them.
+    const t = computeStandings({
+      config: baseConfig(),
+      variables: vars,
+      teams: [{ id: 'a', name: 'Zed' }, { id: 'b', name: 'Amy' }, { id: 'z', name: 'Zzz' }],
+      matches: [mk('1', 'a', 1, 0, 'b', day(1)), mk('2', 'a', 1, 0, 'z', day(2)), mk('3', 'b', 0, 0, 'z', day(3))],
+      adjustments: [{ teamId: 'b', column: 'PTS', delta: 5 }],
+    });
+    expect(val(t.overall, 'a', 'PTS')).toBe(6);
+    expect(val(t.overall, 'b', 'PTS')).toBe(6);
+    expect(order(t.overall)).toEqual(['a', 'b', 'z']);
+  });
+
+  it('does not restart from the first key after h2h splits a group', () => {
+    // Triangle a 3-0 b, b 2-0 c, c 2-1 a: all 3 PTS. h2h table: a +2 on top; b and c level (PTS, F-A, F),
+    // though b beat c directly. Restarting would re-run h2h on {b,c} and put b first; the next key is name.
+    const ms = [mk('1', 'a', 3, 0, 'b', day(1)), mk('2', 'b', 2, 0, 'c', day(2)), mk('3', 'c', 2, 1, 'a', day(3))];
+    const ts = [{ id: 'a', name: 'Mid' }, { id: 'b', name: 'Zed' }, { id: 'c', name: 'Amy' }];
+    const t = computeStandings({ config: h2hSort('PTS'), variables: vars, teams: ts, matches: ms });
+    expect(order(t.overall)).toEqual(['a', 'c', 'b']);
+  });
+
+  it('home h2h uses only the home split matches', () => {
+    // Home entries: a 3-0 b, b 1-0 c, c 1-0 a. Each team has one home match (P=1). In the home table a leads on
+    // h2h and b,c are level (names: b before c). Using overall entries instead would rank c above b.
+    const ms = [mk('1', 'a', 3, 0, 'b', day(1)), mk('2', 'b', 1, 0, 'c', day(2)), mk('3', 'c', 1, 0, 'a', day(3))];
+    const ts = [{ id: 'a', name: 'Mid' }, { id: 'b', name: 'Amy' }, { id: 'c', name: 'Zed' }];
+    const t = computeStandings({ config: h2hSort('P'), variables: vars, teams: ts, matches: ms });
+    expect(order(t.home)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('away h2h uses only the away split matches', () => {
+    // Away entries: b lost 0-3 at a... mirror of the home fixture from the visitors' side.
+    const ms = [mk('1', 'b', 0, 3, 'a', day(1)), mk('2', 'c', 0, 1, 'b', day(2)), mk('3', 'a', 0, 1, 'c', day(3))];
+    const ts = [{ id: 'a', name: 'Mid' }, { id: 'b', name: 'Amy' }, { id: 'c', name: 'Zed' }];
+    const t = computeStandings({ config: h2hSort('P'), variables: vars, teams: ts, matches: ms });
+    expect(order(t.away)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('throws on an unparseable kickoffAt', () => {
+    expect(() =>
+      computeStandings({
+        config: baseConfig(), variables: vars, teams: named('X', 'Y'),
+        matches: [mk('1', 'X', 1, 0, 'Y', 'not a date')],
+      }),
+    ).toThrow(Error);
+  });
+
+  it('orders kickoffs by instant across mixed ISO formats', () => {
+    const ms = [
+      mk('m1', 'X', 1, 0, 'Y', '2026-01-01T10:00:00.500Z'), // W
+      mk('m2', 'X', 0, 1, 'Y', '2026-01-01T10:00:00Z'), // L
+      mk('m3', 'X', 0, 0, 'Y', '2026-01-01T11:30:00+02:00'), // D, 09:30Z
+    ];
+    const t = computeStandings({ config: baseConfig(), variables: vars, teams: named('X', 'Y'), matches: ms });
+    expect(t.overall.find((r) => r.teamId === 'X')?.form).toEqual(['W', 'L', 'D']);
+  });
+
+  it('throws when variables returns a different key set than the probed one', () => {
+    const ms = [mk('1', 'X', 1, 0, 'Y', day(1)), mk('2', 'X', 0, 0, 'Y', day(2))];
+    expect(() =>
+      computeStandings({
+        config: baseConfig(),
+        variables: (s: SideResult): Record<string, number> => (s.score > 0 ? { B: 1 } : {}),
+        teams: named('X', 'Y'),
+        matches: ms,
+      }),
+    ).toThrow(Error);
+  });
+});
+
 describe('validateTableConfig and tableConfigSchema', () => {
   const names = ['P', 'W', 'D', 'L', 'F', 'A'];
   const mut = (f: (c: TableConfig) => void): TableConfig => {

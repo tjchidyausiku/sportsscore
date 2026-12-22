@@ -187,28 +187,27 @@ function totalsFor(
   const columns = new Map<string, number>();
   for (const { col, eq } of compiled) {
     if (col.kind === 'sum') {
-      columns.set(col.key, (sums.get(col.key) ?? 0) + (adjustments?.get(col.key) ?? 0));
+      columns.set(col.key, norm((sums.get(col.key) ?? 0) + (adjustments?.get(col.key) ?? 0)));
     } else if (col.kind === 'derived' && eq) {
-      columns.set(col.key, eq.evaluate(columns));
+      columns.set(col.key, norm(eq.evaluate(columns)));
     } else {
       columns.set(col.key, 0);
     }
   }
-  return { columns, f, a, w, l };
+  return { columns, f: norm(f), a: norm(a), w, l };
+}
+
+const SCALE = 1e9;
+
+/** Round to 9 decimal places so float noise cannot decide ranking; -0 becomes 0. */
+function norm(v: number): number {
+  const scaled = v * SCALE;
+  if (!Number.isFinite(v) || !Number.isFinite(scaled)) return v;
+  const r = Math.round(scaled) / SCALE;
+  return r === 0 ? 0 : r;
 }
 
 const cmpStr = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
-function cmpKickoff(a: Entry, b: Entry): number {
-  const pa = Date.parse(a.kickoffAt);
-  const pb = Date.parse(b.kickoffAt);
-  if (Number.isFinite(pa) && Number.isFinite(pb) && pa !== pb) return pa - pb;
-  if (!(Number.isFinite(pa) && Number.isFinite(pb))) {
-    const c = cmpStr(a.kickoffAt, b.kickoffAt);
-    if (c !== 0) return c;
-  }
-  return cmpStr(a.matchId, b.matchId);
-}
 
 interface Team {
   id: string;
@@ -258,7 +257,7 @@ function buildTable(
       const stat = new Map<string, number[]>();
       for (const t of group) {
         const tt = totalsFor(t.id, mini, compiled, undefined);
-        stat.set(t.id, [tt.columns.get('PTS') ?? 0, tt.f - tt.a, tt.f]);
+        stat.set(t.id, [tt.columns.get('PTS') ?? 0, norm(tt.f - tt.a), tt.f]);
       }
       parts = partition(group, (a, b) => {
         const sa = stat.get(a.id) as number[];
@@ -277,7 +276,7 @@ function buildTable(
   const leader = ordered[0] ? get(ordered[0].id) : undefined;
   return ordered.map((t, i) => {
     const tot = get(t.id);
-    const mine = entries.filter((e) => e.teamId === t.id).sort(cmpKickoff);
+    const mine = entries.filter((e) => e.teamId === t.id);
     const newest = mine.reverse();
     const outcomes = newest.map((e) => e.outcome);
     const first = outcomes[0];
@@ -309,17 +308,33 @@ export function computeStandings(input: StandingsInput): StandingsTables {
     }
   }
 
-  const probe = matches[0];
+  const stamped = matches.map((m) => {
+    const at = Date.parse(m.kickoffAt);
+    if (!Number.isFinite(at)) throw new Error(`match ${m.id} has an unparseable kickoffAt`);
+    return { m, at };
+  });
+  // Canonical order (kickoff instant, then id) so sums never depend on input order.
+  stamped.sort((x, y) => x.at - y.at || cmpStr(x.m.id, y.m.id));
+
+  const probe = stamped[0]?.m;
   const probed = probe
     ? variables(probe.home, probe.away)
     : variables({ score: 0 } as SideResult, { score: 0 } as SideResult);
+  const probedKeys = Object.keys(probed).sort().join('\u0000');
+  const sportVars = (side: SideResult, opp: SideResult, matchId: string): Record<string, number> => {
+    const v = variables(side, opp);
+    if (Object.keys(v).sort().join('\u0000') !== probedKeys) {
+      throw new Error(`variables returned an inconsistent key set for match ${matchId}`);
+    }
+    return v;
+  };
   const names = [...new Set([...BASE_VARIABLES, ...Object.keys(probed)])];
   const compiled = compileColumns(config, names);
 
   const overall: Entry[] = [];
   const homeEntries: Entry[] = [];
   const awayEntries: Entry[] = [];
-  for (const m of matches) {
+  for (const { m } of stamped) {
     const mk = (teamId: string, oppId: string, side: SideResult, opp: SideResult): Entry => {
       const outcome = outcomeOf(side.score, opp.score);
       return {
@@ -330,7 +345,7 @@ export function computeStandings(input: StandingsInput): StandingsTables {
         outcome,
         f: side.score,
         a: opp.score,
-        vars: entryVars(side, opp, outcome, variables(side, opp)),
+        vars: entryVars(side, opp, outcome, sportVars(side, opp, m.id)),
       };
     };
     const h = mk(m.homeTeamId, m.awayTeamId, m.home, m.away);

@@ -86,6 +86,10 @@ export interface SportDefinition {
   actions: ActionType[];
   sideFields: string[];
   allowsDraw: boolean;
+  /**
+   * Per-side variables for table equations. Must return the same set of keys for every
+   * match (standings throws otherwise); the keys are the sport's equation variable names.
+   */
   matchVariables(side: SideResult, opp: SideResult): Record<string, number>;
   table: TableConfig;
   fantasy: { pointsFor(line: PlayerLine, ctx: FantasyContext): number };
