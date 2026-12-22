@@ -124,7 +124,11 @@ export class PlayersService {
   }
 
   async create(ctx: ClubCtx, dto: CreatePlayerDto): Promise<PlayerView> {
-    const dateOfBirth = dto.dateOfBirth ? parseDateOfBirth(dto.dateOfBirth) : null;
+    // '' is not "no value": it fails parsing, as on PATCH.
+    const dateOfBirth =
+      dto.dateOfBirth === undefined || dto.dateOfBirth === null
+        ? null
+        : parseDateOfBirth(dto.dateOfBirth);
     const row = await ctx.db.$transaction(async (tx) => {
       const created = await tx.player.create({
         data: {

@@ -11,7 +11,7 @@ import type { CreateOrgDto } from './dto';
 import { ORG_NOT_FOUND } from './org-access.guard';
 import { validateSlug } from './slug';
 
-/** Public organisation shape; never spread an Organisation row into a response. */
+/** What is read from the database; `toOrgView` turns it into the public shape. */
 export const ORG_SELECT = {
   id: true,
   type: true,
@@ -23,10 +23,18 @@ export const ORG_SELECT = {
   primaryColor: true,
   defaultLocale: true,
   createdAt: true,
+  country: { select: { timezone: true } },
 } as const satisfies Prisma.OrganisationSelect;
 
-export type OrgView = Prisma.OrganisationGetPayload<{ select: typeof ORG_SELECT }>;
+type OrgRow = Prisma.OrganisationGetPayload<{ select: typeof ORG_SELECT }>;
+
+/** Public organisation shape; `timezone` is the country's. Never spread an Organisation row into a response. */
+export type OrgView = Omit<OrgRow, 'country'> & { timezone: string };
 export type OrgWithRoles = OrgView & { roles: Role[] };
+
+export function toOrgView({ country, ...org }: OrgRow): OrgView {
+  return { ...org, timezone: country.timezone };
+}
 
 /** Which parent types each org type may hang under (none = top level only). */
 const ALLOWED_PARENTS: Record<OrgType, readonly OrgType[]> = {
@@ -89,7 +97,7 @@ export class OrgsService {
             data: { type: org.type, name: org.name, slug: org.slug, parentId: org.parentId },
           },
         });
-        return org;
+        return toOrgView(org);
       });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
@@ -141,7 +149,7 @@ export class OrgsService {
     for (const m of memberships) {
       const existing = byId.get(m.organisation.id);
       if (existing) existing.roles.push(m.role);
-      else byId.set(m.organisation.id, { ...m.organisation, roles: [m.role] });
+      else byId.set(m.organisation.id, { ...toOrgView(m.organisation), roles: [m.role] });
     }
     return [...byId.values()];
   }
@@ -153,6 +161,6 @@ export class OrgsService {
       select: ORG_SELECT,
     });
     if (!org) throw new NotFoundException(ORG_NOT_FOUND);
-    return org;
+    return toOrgView(org);
   }
 }

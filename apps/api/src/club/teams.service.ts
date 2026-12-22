@@ -24,7 +24,7 @@ const VENUE_NOT_FOUND = 'venues.notFound';
 
 type TeamRow = Prisma.TeamGetPayload<object>;
 
-function toView(t: TeamRow): TeamView {
+export function toTeamView(t: TeamRow): TeamView {
   return {
     id: t.id,
     name: t.name,
@@ -68,14 +68,14 @@ export class TeamsService {
       },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
     });
-    return rows.map(toView);
+    return rows.map(toTeamView);
   }
 
   async get(ctx: ClubCtx, id: string): Promise<TeamView> {
     if (!isId(id)) throw notFound(NOT_FOUND);
     const row = await ctx.db.team.findUnique({ where: { id } });
     if (!row) throw notFound(NOT_FOUND);
-    return toView(row);
+    return toTeamView(row);
   }
 
   async create(ctx: ClubCtx, dto: CreateTeamDto): Promise<TeamView> {
@@ -100,7 +100,7 @@ export class TeamsService {
         });
         return created;
       });
-      return toView(row);
+      return toTeamView(row);
     } catch (err) {
       throw this.mapWriteError(err);
     }
@@ -124,7 +124,7 @@ export class TeamsService {
         await audit(tx, ctx, 'team.update', 'Team', id, { fields: fieldNames(data) });
         return updated;
       });
-      return toView(row);
+      return toTeamView(row);
     } catch (err) {
       throw this.mapWriteError(err);
     }
@@ -143,6 +143,6 @@ export class TeamsService {
       if (claimed.count === 1) await audit(tx, ctx, 'team.archive', 'Team', id);
       return current;
     });
-    return toView(row);
+    return toTeamView(row);
   }
 }

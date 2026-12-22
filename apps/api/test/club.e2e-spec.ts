@@ -745,6 +745,7 @@ describe('Sports catalogue, venues, teams and players', () => {
       ['future', '2999-01-01'],
       ['ancient', '1800-01-01'],
       ['number', 20200101],
+      ['empty string', ''],
     ])('rejects dateOfBirth: %s', async (_n, dateOfBirth) => {
       await http()
         .post(`${base()}/players`)
@@ -832,6 +833,23 @@ describe('Sports catalogue, venues, teams and players', () => {
           expect((list.body as PlayerPage).items[0]?.dateOfBirth).toBe(DOB);
         },
       );
+
+      it('shows the real value to a member holding both FAN and SCORER', async () => {
+        const u = await registerUser(app);
+        for (const role of ['FAN', 'SCORER'] as const) {
+          await db.membership.create({ data: { userId: u.user.id, organisationId: orgId, role } });
+        }
+        const got = await http()
+          .get(`${base()}/players/${pid}`)
+          .set(...as(u))
+          .expect(200);
+        expect((got.body as PlayerBody).dateOfBirth).toBe(DOB);
+        const list = await http()
+          .get(`${base()}/players?q=${encodeURIComponent(lastName)}`)
+          .set(...as(u))
+          .expect(200);
+        expect((list.body as PlayerPage).items[0]?.dateOfBirth).toBe(DOB);
+      });
 
       it.each(['FAN', 'REFEREE', 'PLAYER'] as const)(
         'gives null to %s on get and list, but the other fields are intact',

@@ -103,6 +103,7 @@ describe('Organisations & invitations', () => {
         logoUrl: null,
         primaryColor: null,
         defaultLocale: 'en',
+        timezone: 'Africa/Harare',
         createdAt: expect.any(String),
       });
 
