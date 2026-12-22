@@ -164,5 +164,14 @@
   "sports.rugby.column.LB": "Losing bonus",
   "sports.rugby.column.PTS": "League points",
   "sports.rugby.side.score": "Score",
-  "sports.rugby.side.tries": "Tries"
+  "sports.rugby.side.tries": "Tries",
+  "sports.unknown": "That sport is not supported",
+  "venues.notFound": "Venue not found",
+  "venues.inUse": "This venue is used by a team or fixture and can't be deleted",
+  "venues.invalidCoordinates": "Latitude and longitude must be given together, within range",
+  "teams.notFound": "Team not found",
+  "teams.duplicate": "A team with the same name, sport, gender and age group already exists",
+  "players.notFound": "Player not found",
+  "players.invalidCursor": "That page cursor is not valid",
+  "players.invalidDateOfBirth": "Date of birth must be a real date (YYYY-MM-DD) that is not in the future"
 }

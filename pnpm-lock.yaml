@@ -50,6 +50,12 @@ importers:
       '@ss/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
+      '@ss/sport-engine':
+        specifier: workspace:*
+        version: link:../../packages/sport-engine
+      '@ss/sports':
+        specifier: workspace:*
+        version: link:../../packages/sports/registry
       argon2:
         specifier: ^0.45.3
         version: 0.45.3

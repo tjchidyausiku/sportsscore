@@ -40,3 +40,20 @@ export function roleFitsOrgType(role: Role, orgType: OrgType): boolean {
   const allowed = ROLE_ORG_TYPES[role];
   return allowed === undefined || allowed.includes(orgType);
 }
+
+/** Roles that manage competition data (venues, teams, players, fixtures). */
+export const ADMIN_ROLES = [
+  'OWNER',
+  'LEAGUE_ADMIN',
+  'CLUB_ADMIN',
+] as const satisfies readonly Role[];
+
+/** Roles that may enter results: admins plus scorers. */
+export const RESULT_ROLES = [...ADMIN_ROLES, 'SCORER'] as const satisfies readonly Role[];
+
+/** Roles that may set lineups, and who may see players' dates of birth. */
+export const LINEUP_ROLES = [
+  ...ADMIN_ROLES,
+  'TEAM_MANAGER',
+  'SCORER',
+] as const satisfies readonly Role[];

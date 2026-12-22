@@ -16,6 +16,11 @@ describe('Tenancy (OrgAccessGuard)', () => {
   let ownerB: RegisteredUser;
   let orgA: string;
   let orgB: string;
+  // Rows in orgA that the id-bearing routes below act on.
+  let venueA: string;
+  let venueToDeleteA: string;
+  let teamA: string;
+  let playerA: string;
 
   const http = () => request(app.getHttpServer());
 
@@ -45,7 +50,112 @@ describe('Tenancy (OrgAccessGuard)', () => {
           .set(...bearer(token))
           .send({ email: uniqueEmail('ten'), role: 'FAN' }),
     ],
+    [
+      'GET /v1/orgs/:orgId/venues',
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/venues`)
+          .set(...bearer(token)),
+    ],
+    [
+      'POST /v1/orgs/:orgId/venues',
+      (orgId, token) =>
+        http()
+          .post(`/v1/orgs/${orgId}/venues`)
+          .set(...bearer(token))
+          .send({ name: 'Ground' }),
+    ],
+    [
+      'PATCH /v1/orgs/:orgId/venues/:venueId',
+      (orgId, token) =>
+        http()
+          .patch(`/v1/orgs/${orgId}/venues/${venueA}`)
+          .set(...bearer(token))
+          .send({ name: 'Ground 2' }),
+    ],
+    [
+      'DELETE /v1/orgs/:orgId/venues/:venueId',
+      (orgId, token) =>
+        http()
+          .delete(`/v1/orgs/${orgId}/venues/${venueToDeleteA}`)
+          .set(...bearer(token)),
+    ],
+    [
+      'GET /v1/orgs/:orgId/teams',
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/teams`)
+          .set(...bearer(token)),
+    ],
+    [
+      'POST /v1/orgs/:orgId/teams',
+      (orgId, token) =>
+        http()
+          .post(`/v1/orgs/${orgId}/teams`)
+          .set(...bearer(token))
+          .send({ name: 'Tenancy FC', sport: 'football', gender: 'MEN' }),
+    ],
+    [
+      'GET /v1/orgs/:orgId/teams/:teamId',
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/teams/${teamA}`)
+          .set(...bearer(token)),
+    ],
+    [
+      'PATCH /v1/orgs/:orgId/teams/:teamId',
+      (orgId, token) =>
+        http()
+          .patch(`/v1/orgs/${orgId}/teams/${teamA}`)
+          .set(...bearer(token))
+          .send({ shortName: 'TFC' }),
+    ],
+    [
+      'POST /v1/orgs/:orgId/teams/:teamId/archive',
+      (orgId, token) =>
+        http()
+          .post(`/v1/orgs/${orgId}/teams/${teamA}/archive`)
+          .set(...bearer(token)),
+    ],
+    [
+      'GET /v1/orgs/:orgId/players',
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/players`)
+          .set(...bearer(token)),
+    ],
+    [
+      'POST /v1/orgs/:orgId/players',
+      (orgId, token) =>
+        http()
+          .post(`/v1/orgs/${orgId}/players`)
+          .set(...bearer(token))
+          .send({ firstName: 'Ten', lastName: 'Ancy', gender: 'MALE' }),
+    ],
+    [
+      'GET /v1/orgs/:orgId/players/:playerId',
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/players/${playerId()}`)
+          .set(...bearer(token)),
+    ],
+    [
+      'PATCH /v1/orgs/:orgId/players/:playerId',
+      (orgId, token) =>
+        http()
+          .patch(`/v1/orgs/${orgId}/players/${playerId()}`)
+          .set(...bearer(token))
+          .send({ firstName: 'Tenant' }),
+    ],
+    [
+      'POST /v1/orgs/:orgId/players/:playerId/archive',
+      (orgId, token) =>
+        http()
+          .post(`/v1/orgs/${orgId}/players/${playerId()}/archive`)
+          .set(...bearer(token)),
+    ],
   ];
+  const playerId = () => playerA;
 
   beforeAll(async () => {
     app = await createApp(loadConfig());
@@ -54,6 +164,20 @@ describe('Tenancy (OrgAccessGuard)', () => {
     ownerB = await registerUser(app);
     orgA = await newOrg(ownerA);
     orgB = await newOrg(ownerB);
+    const post = async (path: string, body: object): Promise<string> =>
+      (
+        (
+          await http()
+            .post(`/v1/orgs/${orgA}/${path}`)
+            .set(...bearer(ownerA.accessToken))
+            .send(body)
+            .expect(201)
+        ).body as { id: string }
+      ).id;
+    venueA = await post('venues', { name: 'Fixture ground' });
+    venueToDeleteA = await post('venues', { name: 'Doomed ground' });
+    teamA = await post('teams', { name: 'Fixture team', sport: 'netball', gender: 'WOMEN' });
+    playerA = await post('players', { firstName: 'Fix', lastName: 'Ture', gender: 'FEMALE' });
   });
 
   afterAll(async () => {
@@ -82,7 +206,7 @@ describe('Tenancy (OrgAccessGuard)', () => {
 
     it('lets the owner through', async () => {
       const res = await call(orgA, ownerA.accessToken);
-      expect([200, 201]).toContain(res.status);
+      expect([200, 201, 204]).toContain(res.status);
     });
   });
 

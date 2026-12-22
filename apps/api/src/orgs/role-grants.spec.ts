@@ -1,5 +1,11 @@
 import type { OrgType, Role } from '@ss/db';
-import { canGrantRole, roleFitsOrgType } from './role-grants';
+import {
+  ADMIN_ROLES,
+  LINEUP_ROLES,
+  RESULT_ROLES,
+  canGrantRole,
+  roleFitsOrgType,
+} from './role-grants';
 
 describe('canGrantRole', () => {
   it('lets an OWNER grant any role, including OWNER', () => {
@@ -47,5 +53,19 @@ describe('roleFitsOrgType', () => {
     ['FAN', 'CLUB', true],
   ])('%s in a %s -> %s', (role, type, expected) => {
     expect(roleFitsOrgType(role, type)).toBe(expected);
+  });
+});
+
+describe('role sets', () => {
+  it('ADMIN_ROLES = OWNER, LEAGUE_ADMIN, CLUB_ADMIN', () => {
+    expect([...ADMIN_ROLES].sort()).toEqual(['CLUB_ADMIN', 'LEAGUE_ADMIN', 'OWNER']);
+  });
+
+  it('RESULT_ROLES = ADMIN_ROLES + SCORER', () => {
+    expect([...RESULT_ROLES].sort()).toEqual([...ADMIN_ROLES, 'SCORER'].sort());
+  });
+
+  it('LINEUP_ROLES = ADMIN_ROLES + TEAM_MANAGER + SCORER', () => {
+    expect([...LINEUP_ROLES].sort()).toEqual([...ADMIN_ROLES, 'SCORER', 'TEAM_MANAGER'].sort());
   });
 });
