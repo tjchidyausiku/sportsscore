@@ -9,12 +9,15 @@ import { defineConfig, devices } from '@playwright/test';
  */
 const WEB_URL = 'http://localhost:3100';
 const API_URL = 'http://localhost:4000';
+const WORKER_HEALTH_URL = 'http://localhost:4100/health';
 
 /**
  * Runs against the dev database (`sportsscore`): migrations are applied with
  * `migrate deploy` and the idempotent seed is re-run; nothing is reset. Each
  * run uses unique emails/slugs, so runs are repeatable.
- * An already-running API on :4000 is reused outside CI.
+ * An already-running API on :4000 or worker on :4100 is reused outside CI.
+ * The standings worker runs alongside the API: results queue a standings job,
+ * and the table stays stale until the worker has recomputed it.
  */
 export default defineConfig({
   testDir: './e2e',
@@ -33,6 +36,14 @@ export default defineConfig({
       command:
         'pnpm --filter @ss/db db:deploy && pnpm --filter @ss/db db:seed && pnpm --filter @ss/api build && pnpm --filter @ss/api start',
       url: `${API_URL}/health`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 180_000,
+      stdout: 'ignore',
+      stderr: 'pipe',
+    },
+    {
+      command: 'pnpm --filter @ss/worker build && pnpm --filter @ss/worker start',
+      url: WORKER_HEALTH_URL,
       reuseExistingServer: !process.env.CI,
       timeout: 180_000,
       stdout: 'ignore',

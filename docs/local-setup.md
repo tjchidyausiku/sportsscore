@@ -57,10 +57,43 @@ pnpm dev
 
 - Web: http://localhost:3000 (e.g. http://localhost:3000/en/login)
 - API: http://localhost:4000 (health: http://localhost:4000/health)
+- Standings worker: health at http://localhost:4100/health (`WORKER_HEALTH_PORT`)
 
 `pnpm dev` builds the libraries first (turbo `dev` depends on `^build`), then
 runs `tsc --watch` for `@ss/core`, `@ss/i18n`, `@ss/db` and `@ss/sdk` next to
-`next dev` and `nest start --watch`, so library edits are picked up.
+`next dev`, `nest start --watch` and the worker (`tsx watch`), so library edits
+are picked up.
+
+### The standings worker
+
+Entering a result, clearing one or adding a standings adjustment does not
+recompute the league table in the request. It raises the division's
+`resultsVersion` and queues a BullMQ job (queue `standings`, key prefix
+`QUEUE_PREFIX`, default `ss`). The **worker** (`apps/worker`, `@ss/worker`)
+takes that job, rebuilds the table and stores it as the division's snapshot.
+
+Run it on its own with:
+
+```bash
+pnpm --filter @ss/worker build && pnpm --filter @ss/worker start   # or: pnpm --filter @ss/worker dev
+```
+
+It reads `DATABASE_URL`, `REDIS_URL`, `QUEUE_PREFIX` (must equal the API's) and
+`WORKER_HEALTH_PORT` from the root `.env`, and exits at once with a clear
+message if `DATABASE_URL` or `REDIS_URL` is missing. `GET /health` on the
+health port answers 200 while Redis is reachable and 503 when it is not.
+`SIGTERM`/`Ctrl-C` stops it taking jobs, lets running ones finish, then closes
+Redis, the database and the health server.
+
+**What "stale" means when the worker is not running.** `GET .../standings`
+returns `stale: true` whenever the stored snapshot is older than the division's
+current `resultsVersion` (or there is no snapshot yet). With no worker running,
+the queued jobs simply wait in Redis, so tables stay stale and keep showing the
+last computed standings (or `null` for a division that never had one). Nothing
+is lost: each read of a stale table queues the job again, and as soon as the
+worker starts it works through the queue and the tables turn `stale: false`,
+normally within a second or two. If Redis itself is down, results are still
+saved; the job is queued on a later read once Redis is back.
 
 **Keep the dev server on localhost only.** `next dev` embeds server-side
 values, including the session token, in React's development debug payloads.
@@ -82,10 +115,16 @@ pnpm --filter @ss/web exec playwright install chromium
 ```
 
 The web e2e run builds the web app into `.next-e2e` and serves it on :3100,
-starts the API on :4000 (reusing one that is already running, outside CI),
-and runs against the **dev** database: it applies migrations and the seed but
+starts the API on :4000 and the standings worker on :4100 (reusing ones that
+are already running, outside CI), and runs against the **dev** database: it applies migrations and the seed but
 never resets it, and uses unique emails/slugs per run. It reads invitation
 emails from Mailpit, so Mailpit must be running.
+
+The worker's own tests (`pnpm --filter @ss/worker test`) also use
+`sportsscore_test`: they refuse any database that is not a test database, apply
+pending migrations (they never reset it) and use their own BullMQ key prefix,
+cleaning up only that prefix. Turbo runs them after `@ss/db`'s tests so the two
+suites never use the database at the same time.
 
 ## Docker (optional)
 

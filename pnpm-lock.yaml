@@ -179,6 +179,46 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.8)(lightningcss@1.33.0)(terser@5.51.4)
 
+  apps/worker:
+    dependencies:
+      '@ss/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@ss/jobs':
+        specifier: workspace:*
+        version: link:../../packages/jobs
+      '@ss/sport-engine':
+        specifier: workspace:*
+        version: link:../../packages/sport-engine
+      '@ss/sports':
+        specifier: workspace:*
+        version: link:../../packages/sports/registry
+      bullmq:
+        specifier: ^5
+        version: 5.81.6
+      ioredis:
+        specifier: ^5.4.2
+        version: 5.11.1
+      zod:
+        specifier: ^3.24.1
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.8
+      dotenv:
+        specifier: ^16.4.7
+        version: 16.6.1
+      dotenv-cli:
+        specifier: ^7.4.4
+        version: 7.4.4
+      tsx:
+        specifier: ^4.19.2
+        version: 4.23.16
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.8)(lightningcss@1.33.0)(terser@5.51.4)
+
   packages/core:
     devDependencies:
       '@types/node':

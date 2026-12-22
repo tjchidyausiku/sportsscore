@@ -13,7 +13,8 @@
     "WEB_ORIGIN",
     "API_URL",
     "CI",
-    "PORT"
+    "PORT",
+    "WORKER_HEALTH_PORT"
   ],
   "tasks": {
     "build": {
@@ -33,6 +34,10 @@
     },
     "test": {
       "dependsOn": ["^build"],
+      "cache": false
+    },
+    "@ss/worker#test": {
+      "dependsOn": ["^build", "@ss/db#test"],
       "cache": false
     },
     "test:e2e": {
