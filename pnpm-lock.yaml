@@ -219,6 +219,19 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.8)(lightningcss@1.33.0)(terser@5.51.4)
 
+  packages/sport-engine:
+    dependencies:
+      zod:
+        specifier: ^3.24.1
+        version: 3.25.76
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.8
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.8)(lightningcss@1.33.0)(terser@5.51.4)
+
 packages:
 
   '@alloc/quick-lru@5.3.0':
