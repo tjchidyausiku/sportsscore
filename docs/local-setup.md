@@ -56,7 +56,10 @@ pnpm dev
 ```
 
 - Web: http://localhost:3000 (e.g. http://localhost:3000/en/login)
-- API: http://localhost:4000 (health: http://localhost:4000/health)
+- API: http://localhost:4000 (health: http://localhost:4000/health). If another
+  program already uses :4000, run ours elsewhere: `PORT=4001 pnpm --filter @ss/api dev`
+  (dotenv never overrides a variable that is already set), and point the web app
+  at it with `API_URL=http://localhost:4001` for `next dev`.
 - Standings worker: health at http://localhost:4100/health (`WORKER_HEALTH_PORT`)
 
 `pnpm dev` builds the libraries first (turbo `dev` depends on `^build`), then
@@ -115,8 +118,12 @@ pnpm --filter @ss/web exec playwright install chromium
 ```
 
 The web e2e run builds the web app into `.next-e2e` and serves it on :3100,
-starts the API on :4000 and the standings worker on :4100 (reusing ones that
-are already running, outside CI), and runs against the **dev** database: it applies migrations and the seed but
+starts its **own** API (:4200) and standings worker (health :4210), and never
+reuses a server already running, so it cannot attach to a program on a dev
+port such as :4000. The API and worker share a separate BullMQ prefix
+(`ss-e2e`), so a dev worker never takes e2e jobs. Ports and prefix live in
+`apps/web/e2e/servers.ts`, and their libraries are built through turbo, so a
+clean checkout works. It runs against the **dev** database: it applies migrations and the seed but
 never resets it, and uses unique emails/slugs per run. It reads invitation
 emails from Mailpit, so Mailpit must be running.
 

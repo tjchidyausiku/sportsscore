@@ -26,8 +26,8 @@ export class RecomputeError extends Error {
   }
 }
 
-/** Gives up on the snapshot write after this many lost create races. */
-const MAX_WRITE_ATTEMPTS = 3;
+/** Gives up on the snapshot write after this many lost races (a snapshot created or advanced by another worker). */
+const MAX_WRITE_ATTEMPTS = 5;
 
 interface Loaded {
   version: number;
@@ -133,7 +133,11 @@ export async function recomputeStandings(
         adjustments,
       };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      maxWait: 10_000,
+      timeout: 30_000,
+    },
   );
 
   if (loaded === null) return 'skipped';
@@ -223,7 +227,10 @@ async function writeSnapshot(
       where: { divisionId },
       select: { sourceVersion: true },
     });
-    if (existing) return 'skipped'; // already at this version or newer
+    if (existing) {
+      if (existing.sourceVersion >= version) return 'skipped'; // already at this version or newer
+      continue; // an older snapshot appeared since the update: guard again
+    }
     try {
       await db.standingsSnapshot.create({ data: { organisationId, divisionId, ...data } });
       return 'written';
@@ -235,5 +242,6 @@ async function writeSnapshot(
       throw err;
     }
   }
+  // Not 'skipped': the snapshot may still be behind, so let BullMQ retry the job.
   throw new RecomputeError(`division ${divisionId}: snapshot write kept racing`);
 }

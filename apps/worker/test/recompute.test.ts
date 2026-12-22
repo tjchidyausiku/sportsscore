@@ -180,6 +180,40 @@ describe('recomputeStandings', () => {
     expect((await snapshot(s))?.sourceVersion).toBe(2);
   });
 
+  it('retries the guarded update when an older snapshot appears between the update and the check', async () => {
+    const s = await seed({ version: 5 });
+    await addGoldenFootball(base, s);
+    let injected = false;
+    // After the first (empty) guarded update, a slower worker creates the row at version 3.
+    const racing = base.$extends({
+      query: {
+        standingsSnapshot: {
+          async updateMany({ args, query }) {
+            const result = await query(args);
+            if (!injected) {
+              injected = true;
+              await base.standingsSnapshot.create({
+                data: {
+                  organisationId: s.orgId,
+                  divisionId: s.divisionId,
+                  sourceVersion: 3,
+                  tables: { marker: 'older' },
+                  computedAt: new Date('2027-01-01T00:00:00Z'),
+                },
+              });
+            }
+            return result;
+          },
+        },
+      },
+    }) as unknown as PrismaClient;
+    expect(await recomputeStandings(racing, SPORTS, job(s, 5))).toBe('written');
+    expect(injected).toBe(true);
+    const snap = await snapshot(s);
+    expect(snap?.sourceVersion).toBe(5);
+    expect(order(snap?.tables as unknown as StandingsTables)).toEqual(['A', 'B', 'C', 'D']);
+  });
+
   it("skips another organisation's division and writes nothing", async () => {
     const mine = await seed({ version: 1 });
     const theirs = await seed({ version: 1 });

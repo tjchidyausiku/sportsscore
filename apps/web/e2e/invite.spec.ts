@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createApiClient, type ApiClient, type Role } from '@ss/sdk';
+import { API_URL, WEB_URL } from './servers';
 
 /** See playwright.config.ts. Mailpit catches the API's SMTP mail locally. */
-const API_URL = 'http://localhost:4000';
 const MAILPIT = 'http://localhost:8025';
 const PASSWORD = 'correct-horse-battery';
 
@@ -179,6 +179,6 @@ test('login ignores an unsafe next and goes to the dashboard', async ({ page }) 
     await page.context().clearCookies();
     await page.goto(`/en/login?next=${encodeURIComponent(next)}`);
     await login(page, user.email);
-    await expect(page).toHaveURL(/^http:\/\/localhost:3100\/en\/dashboard$/);
+    await expect(page).toHaveURL(`${WEB_URL}/en/dashboard`);
   }
 });
