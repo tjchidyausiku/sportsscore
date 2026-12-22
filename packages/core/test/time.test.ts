@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatInZone } from '../src/index';
+import { formatInZone, localDateTimeToUtc } from '../src/index';
 
 describe('formatInZone', () => {
   it('shows Harare local time on a 24-hour clock', () => {
@@ -7,5 +7,41 @@ describe('formatInZone', () => {
   });
   it('is zone-aware', () => {
     expect(formatInZone(new Date('2026-12-21T13:00:00Z'), 'UTC', 'en')).toContain('13:00');
+  });
+});
+
+describe('localDateTimeToUtc', () => {
+  it('converts Harare local time (UTC+2)', () => {
+    expect(localDateTimeToUtc('2027-03-06', '15:00', 'Africa/Harare').toISOString()).toBe('2027-03-06T13:00:00.000Z');
+  });
+  it('handles UTC', () => {
+    expect(localDateTimeToUtc('2027-03-06', '00:00', 'UTC').toISOString()).toBe('2027-03-06T00:00:00.000Z');
+  });
+  it('moves a skipped DST local time forward by the gap', () => {
+    expect(localDateTimeToUtc('2027-03-14', '02:30', 'America/New_York').toISOString()).toBe('2027-03-14T07:30:00.000Z');
+  });
+  it('takes the first occurrence of a repeated local time', () => {
+    expect(localDateTimeToUtc('2027-11-07', '01:30', 'America/New_York').toISOString()).toBe('2027-11-07T05:30:00.000Z');
+  });
+  it('handles ordinary DST-zone times on both sides', () => {
+    expect(localDateTimeToUtc('2027-07-01', '12:00', 'America/New_York').toISOString()).toBe('2027-07-01T16:00:00.000Z');
+    expect(localDateTimeToUtc('2027-12-01', '12:00', 'America/New_York').toISOString()).toBe('2027-12-01T17:00:00.000Z');
+  });
+  it('accepts 23:59 and leap day', () => {
+    expect(localDateTimeToUtc('2028-02-29', '23:59', 'UTC').toISOString()).toBe('2028-02-29T23:59:00.000Z');
+  });
+  it.each([
+    ['2027-02-30', '15:00', 'UTC'],
+    ['2027-02-29', '15:00', 'UTC'],
+    ['2027-13-01', '15:00', 'UTC'],
+    ['2027-1-01', '15:00', 'UTC'],
+    ['2027-03-06', '24:00', 'UTC'],
+    ['2027-03-06', '9:00', 'UTC'],
+    ['2027-03-06', '12:60', 'UTC'],
+    ['2027-03-06', '12:00:00', 'UTC'],
+    ['2027-03-06', '15:00', 'Mars/Phobos'],
+    ['2027-03-06', '15:00', ''],
+  ])('rejects %s %s %s with RangeError', (d, t, z) => {
+    expect(() => localDateTimeToUtc(d, t, z)).toThrow(RangeError);
   });
 });
