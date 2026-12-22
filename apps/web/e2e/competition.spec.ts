@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import type { ApiClient, DivisionView, SeasonView, TeamView } from '@ss/sdk';
+import type { ApiClient, DivisionView, PlayerView, SeasonView, TeamView } from '@ss/sdk';
 import {
   inviteAndReadLink,
   leagueWithOwner as makeLeague,
@@ -387,6 +387,72 @@ test('searching for a player keeps the unsaved edits to the squad rows', async (
     shirtNumber: 9,
     position: 'GK',
   });
+});
+
+test('a full squad of 200 keeps its unsaved edits through a search and a failed save', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('big');
+  const [team] = await createTeams(owner.api, org.id, ['Big FC']);
+  const { season } = await seasonWithDivision(owner.api, org.id);
+  const players: PlayerView[] = [];
+  for (let i = 0; i < 200; i += 20) {
+    players.push(
+      ...(await Promise.all(
+        Array.from({ length: 20 }, (_, j) =>
+          owner.api.players.create(org.id, {
+            firstName: 'Sq',
+            lastName: `Mem${String(i + j).padStart(3, '0')}`,
+            gender: 'OTHER',
+          }),
+        ),
+      )),
+    );
+  }
+  await owner.api.players.create(org.id, { firstName: 'Zzq', lastName: 'Target', gender: 'OTHER' });
+  await owner.api.competitions.setSquad(
+    org.id,
+    season.id,
+    team!.id,
+    players.map((p, i) => ({ playerId: p.id, shirtNumber: i + 1, position: 'DEF' })),
+  );
+  const stored = async () =>
+    (await owner.api.competitions.squad(org.id, season.id, team!.id)).members;
+
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}/seasons/${season.id}/teams/${team!.id}`);
+  const squad = form(page, 'Squad');
+  const row = (name: string) => squad.getByRole('listitem').filter({ hasText: name });
+  await expect(squad.getByLabel('Position')).toHaveCount(200);
+  await row('Sq Mem150').getByLabel('Shirt number').fill('77');
+  await row('Sq Mem150').getByLabel('Position').selectOption('GK');
+  await squad.getByLabel('Remove Sq Mem010').check();
+
+  // A search carries the whole draft in the form, not the URL, and writes nothing.
+  await squad.getByRole('searchbox', { name: 'Search players' }).fill('zzq');
+  await squad.getByRole('searchbox', { name: 'Search players' }).press('Enter');
+  await expect(squad.getByRole('button', { name: 'Add Zzq Target' })).toBeVisible();
+  expect(page.url().length).toBeLessThan(300);
+  await expect(squad.getByLabel('Position')).toHaveCount(200);
+  await expect(row('Sq Mem150').getByLabel('Shirt number')).toHaveValue('77');
+  await expect(row('Sq Mem150').getByLabel('Position')).toHaveValue('GK');
+  await expect(squad.getByLabel('Remove Sq Mem010')).toBeChecked();
+  expect(await stored()).toHaveLength(200);
+
+  // A failed save keeps the draft too, removal tick included.
+  await row('Sq Mem150').getByLabel('Shirt number').fill('1000');
+  await squad.getByRole('button', { name: 'Save squad' }).click();
+  await expect(squad.getByRole('alert')).toHaveText('Please check the form and try again.');
+  await expect(row('Sq Mem150').getByLabel('Shirt number')).toHaveValue('1000');
+  await expect(row('Sq Mem150').getByLabel('Position')).toHaveValue('GK');
+  await expect(squad.getByLabel('Remove Sq Mem010')).toBeChecked();
+  expect(await stored()).toHaveLength(200);
+
+  await row('Sq Mem150').getByLabel('Shirt number').fill('78');
+  await squad.getByRole('button', { name: 'Save squad' }).click();
+  await expect.poll(async () => (await stored()).length).toBe(199);
+  const edited = (await stored()).find((m) => m.playerId === players[150]!.id);
+  expect(edited).toMatchObject({ shirtNumber: 78, position: 'GK' });
 });
 
 test('a scorer sees competitions read-only; unknown or foreign ids are not found', async ({

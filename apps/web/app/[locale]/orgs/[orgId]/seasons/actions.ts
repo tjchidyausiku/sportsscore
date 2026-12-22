@@ -12,6 +12,7 @@ import {
   readForm,
   type FormState,
 } from '@/lib/forms';
+import type { SquadDraft, SquadState } from '@/lib/squad';
 
 export async function createDivision(
   locale: string,
@@ -38,30 +39,63 @@ function shirtNumber(value: string | undefined): number | null {
   return Number.isInteger(n) && n >= 0 && n <= 999 ? n : Number.NaN;
 }
 
+/** The form's unsaved state, read back from what was posted. */
+function draftOf(form: FormData, values: Record<string, string>): SquadDraft {
+  return {
+    values: Object.fromEntries(
+      Object.entries(values).filter(([name]) => /^(shirt|position):/.test(name)),
+    ),
+    remove: form.getAll('remove').filter((id): id is string => typeof id === 'string'),
+    q: values.q ?? '',
+  };
+}
+
 /**
- * Replaces the team's squad with the rows of the form (`member` ids in order, with
- * `shirt:<id>` and `position:<id>`). Ticked `remove` boxes take members out; an "Add"
- * button submits the same form, so the rows are saved with that one player added and
- * nothing typed is lost. No member the form shows is dropped unless it was ticked.
+ * The squad form's action. The rows are `member` ids in order, with `shirt:<id>` and
+ * `position:<id>`; ticked `remove` boxes take members out. Three submits:
+ * - "Search" (`intent=search`) writes nothing: it returns the matching players and the
+ *   posted draft, so the form shows them with every edit intact;
+ * - an "Add" button saves the rows with that one player added;
+ * - Save saves the rows.
+ * A failed save returns the draft as well, ticks included.
  */
 export async function saveSquad(
   locale: string,
   orgId: string,
   seasonId: string,
   teamId: string,
-  _prev: FormState,
+  _prev: SquadState,
   form: FormData,
-): Promise<FormState> {
+): Promise<SquadState> {
   const lang = langOf(locale);
   const values = readForm(form);
+  const draft = draftOf(form, values);
   const ids = (name: string) =>
     form.getAll(name).filter((id): id is string => typeof id === 'string');
-  const removed = new Set(ids('remove'));
-  const memberIds = ids('member').filter((id) => !removed.has(id));
+  const all = ids('member');
+
+  if (values.intent === 'search') {
+    if (!draft.q) return { draft };
+    const outcome = await attemptWith(lang, values, async () =>
+      (await serverApi({ canSetCookies: true })).players.list(orgId, { q: draft.q }),
+    );
+    if ('failed' in outcome) return { error: outcome.failed.error, draft };
+    const found = outcome.result;
+    return {
+      draft,
+      results: found.items
+        .filter((p) => !all.includes(p.id))
+        .map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}` })),
+      moreResults: found.nextCursor !== null,
+    };
+  }
+
+  const removed = new Set(draft.remove);
+  const memberIds = all.filter((id) => !removed.has(id));
   const members: SquadMemberInput[] = [];
   for (const playerId of memberIds) {
     const shirt = shirtNumber(values[`shirt:${playerId}`]);
-    if (Number.isNaN(shirt)) return invalid(values);
+    if (Number.isNaN(shirt)) return { error: invalid(values).error, draft };
     members.push({
       playerId,
       shirtNumber: shirt,
@@ -79,9 +113,9 @@ export async function saveSquad(
       members,
     ),
   );
-  if (failed) return failed;
+  if (failed) return { error: failed.error, draft };
   const query = new URLSearchParams({ saved: '1' });
   // Adding several players in a row: keep the search they came from.
-  if (values.q) query.set('q', values.q);
+  if (draft.q) query.set('q', draft.q);
   redirect(`/${lang}/orgs/${orgId}/seasons/${seasonId}/teams/${teamId}?${query}`);
 }
