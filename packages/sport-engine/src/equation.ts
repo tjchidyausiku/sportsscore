@@ -68,7 +68,9 @@ function tokenize(src: string): Tok[] {
       if (isAlpha(next) || next === '.' || next === '_') {
         throw new EquationError('syntax', start, 'malformed number');
       }
-      out.push({ t: 'num', v: Number(src.slice(start, i)), pos: start });
+      const v = Number(src.slice(start, i));
+      if (!Number.isFinite(v)) throw new EquationError('syntax', start, 'number out of range');
+      out.push({ t: 'num', v, pos: start });
     } else if (isAlpha(c)) {
       const start = i;
       while (isAlpha(src.charAt(i)) || isDigit(src.charAt(i))) i++;

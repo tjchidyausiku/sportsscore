@@ -28,6 +28,16 @@ describe('compileEquation', () => {
   });
   it('not binds tighter than or', () => {
     expect(ev('not W or D', { W: 0, D: 0 })).toBe(1);
+    expect(ev('not W or D', { W: 1, D: 1 })).toBe(1);
+    expect(ev('not W or D', { W: 1, D: 0 })).toBe(0);
+  });
+  it('and binds tighter than or', () => {
+    expect(ev('W or L and D', { W: 1, L: 0, D: 0 })).toBe(1);
+  });
+  it('multiplication binds tighter than addition, minus is left-associative', () => {
+    expect(ev('2 + 3 * 4')).toBe(14);
+    expect(ev('10 - 4 - 3')).toBe(3);
+    expect(ev('-W * 3', { W: 2 })).toBe(-6);
   });
   it('division by zero yields 0', () => {
     expect(ev('W / P', { W: 3, P: 0 })).toBe(0);
@@ -46,6 +56,10 @@ describe('compileEquation', () => {
 });
 
 describe('errors', () => {
+  it('non-finite literal is a syntax error at the literal', () => {
+    const e = err(`1 + ${'9'.repeat(400)}`);
+    expect([e.code, e.position]).toEqual(['syntax', 4]);
+  });
   it('syntax position', () => {
     const e = err('2 + * 3');
     expect([e.code, e.position]).toEqual(['syntax', 4]);
