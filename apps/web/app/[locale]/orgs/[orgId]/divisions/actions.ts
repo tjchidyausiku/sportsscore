@@ -48,3 +48,27 @@ export async function generateFixtures(
   if (failed) return failed;
   redirect(`/${lang}/orgs/${orgId}/divisions/${divisionId}/fixtures`);
 }
+
+/** A manual correction of one total column. The API checks the team and the column. */
+export async function addAdjustment(
+  locale: string,
+  orgId: string,
+  divisionId: string,
+  _prev: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const lang = langOf(locale);
+  const values = readForm(form);
+  const delta = Number(values.delta);
+  if (!values.delta || !Number.isInteger(delta) || delta === 0) return invalid(values);
+  const failed = await attempt(lang, values, async () =>
+    (await serverApi({ canSetCookies: true })).standings.addAdjustment(orgId, divisionId, {
+      teamId: values.teamId ?? '',
+      column: values.column ?? '',
+      delta,
+      reason: values.reason ?? '',
+    }),
+  );
+  if (failed) return failed;
+  redirect(`/${lang}/orgs/${orgId}/divisions/${divisionId}/standings`);
+}

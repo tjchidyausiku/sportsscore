@@ -2,11 +2,14 @@ import 'server-only';
 import { isLocale, type Locale } from '@ss/i18n';
 import { ApiError } from '@ss/sdk';
 import { redirect } from 'next/navigation';
+import { equationProblem, type EquationProblem } from './equations';
 
 /** What a form action hands back: an error key and the typed values, so a failed save keeps them. */
 export interface FormState {
   error?: string;
   values?: Record<string, string>;
+  /** Set with `equations.invalid`: which column's equation fails, and where. */
+  problem?: EquationProblem;
 }
 
 export function langOf(locale: string): Locale {
@@ -52,7 +55,8 @@ export async function attemptWith<T>(
   } catch (err) {
     if (err instanceof ApiError) {
       if (err.status === 401) redirect(`/${locale}/login`);
-      return { failed: { error: err.message, values } };
+      const problem = err.message === 'equations.invalid' ? equationProblem(err.details) : null;
+      return { failed: { error: err.message, values, ...(problem ? { problem } : {}) } };
     }
     throw err;
   }

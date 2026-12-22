@@ -22,6 +22,9 @@ export const ADMIN_ROLES = [
   'CLUB_ADMIN',
 ] as const satisfies readonly Role[];
 
+/** Roles that enter and clear results (mirrors the API's RESULT_ROLES). Status changes stay with ADMIN_ROLES. */
+export const RESULT_ROLES = [...ADMIN_ROLES, 'SCORER'] as const satisfies readonly Role[];
+
 export const ORG_TYPES = ['FEDERATION', 'LEAGUE', 'CLUB'] as const;
 export type OrgType = (typeof ORG_TYPES)[number];
 

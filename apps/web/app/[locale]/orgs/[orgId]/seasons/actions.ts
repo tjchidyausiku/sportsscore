@@ -13,6 +13,7 @@ import {
   type FormState,
 } from '@/lib/forms';
 import type { SquadDraft, SquadState } from '@/lib/squad';
+import { effectiveConfig, isEditable } from '@/lib/table';
 
 export async function createDivision(
   locale: string,
@@ -118,4 +119,54 @@ export async function saveSquad(
   // Adding several players in a row: keep the search they came from.
   if (draft.q) query.set('q', draft.q);
   redirect(`/${lang}/orgs/${orgId}/seasons/${seasonId}/teams/${teamId}?${query}`);
+}
+
+/**
+ * Saves the posted equations (`expr:<column key>`) on the table in force. The columns,
+ * their order and the sort stay as they are; the API checks every equation.
+ */
+export async function saveTableConfig(
+  locale: string,
+  orgId: string,
+  seasonId: string,
+  _prev: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const lang = langOf(locale);
+  const values = readForm(form);
+  const failed = await attempt(lang, values, async () => {
+    const api = await serverApi({ canSetCookies: true });
+    const season = await api.competitions.getSeason(orgId, seasonId);
+    const [competition, sports] = await Promise.all([
+      api.competitions.get(orgId, season.competitionId),
+      api.sports.list(),
+    ]);
+    const sport = sports.find((s) => s.key === competition.sport);
+    if (!sport) throw new Error(`Unknown sport ${competition.sport}`);
+    const config = effectiveConfig(season, sport);
+    return api.competitions.setTableConfig(orgId, seasonId, {
+      columns: config.columns.map((column) =>
+        isEditable(column)
+          ? { ...column, expr: values[`expr:${column.key}`] ?? column.expr }
+          : column,
+      ),
+      sort: config.sort,
+    });
+  });
+  if (failed) return failed;
+  redirect(`/${lang}/orgs/${orgId}/seasons/${seasonId}/table?saved=1`);
+}
+
+/** Back to the sport's default table. */
+export async function resetTableConfig(
+  locale: string,
+  orgId: string,
+  seasonId: string,
+): Promise<FormState> {
+  const lang = langOf(locale);
+  const failed = await attempt(lang, {}, async () =>
+    (await serverApi({ canSetCookies: true })).competitions.setTableConfig(orgId, seasonId, null),
+  );
+  if (failed) return failed;
+  redirect(`/${lang}/orgs/${orgId}/seasons/${seasonId}/table?saved=1`);
 }

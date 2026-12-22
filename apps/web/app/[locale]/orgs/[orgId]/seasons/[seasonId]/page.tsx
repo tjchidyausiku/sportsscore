@@ -39,11 +39,18 @@ export default async function SeasonPage({
           { label: season.name },
         ]}
       />
-      <div className="flex flex-col gap-1">
-        <h2 className="text-lg font-semibold">{season.name}</h2>
-        <span className="text-sm text-slate-500">
-          {t('seasons.dates', { from: season.startsOn, to: season.endsOn })}
-        </span>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h2 className="text-lg font-semibold">{season.name}</h2>
+          <span className="text-sm text-slate-500">
+            {t('seasons.dates', { from: season.startsOn, to: season.endsOn })}
+          </span>
+        </div>
+        {canManage(org.roles) && (
+          <Link className="btn-secondary" href={`${base}/seasons/${season.id}/table`}>
+            {t('tableSettings.title')}
+          </Link>
+        )}
       </div>
 
       <div className="flex flex-col gap-3">

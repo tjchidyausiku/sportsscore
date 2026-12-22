@@ -1,0 +1,381 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { ApiClient, DivisionView, FixtureView, SeasonView, TeamView } from '@ss/sdk';
+import {
+  inviteAndReadLink,
+  leagueWithOwner as makeLeague,
+  login,
+  registerViaApi as makeUser,
+} from './helpers';
+
+const leagueWithOwner = (tag: string) => makeLeague('lg', tag);
+
+const form = (scope: Page | Locator, name: string) => scope.getByRole('form', { name });
+
+interface League {
+  season: SeasonView;
+  division: DivisionView;
+  teams: TeamView[];
+  fixtures: FixtureView[];
+}
+
+/** A one-division league of one sport with a single round of fixtures, built through the API. */
+async function league(
+  api: ApiClient,
+  orgId: string,
+  sport: string,
+  names: string[],
+): Promise<League> {
+  const teams = await Promise.all(
+    names.map((name) => api.teams.create(orgId, { name, sport, gender: 'MEN' })),
+  );
+  const competition = await api.competitions.create(orgId, { name: 'Premier League', sport });
+  const season = await api.competitions.createSeason(orgId, competition.id, {
+    name: '2027',
+    startsOn: '2027-03-01',
+    endsOn: '2027-11-30',
+  });
+  const division = await api.competitions.createDivision(orgId, season.id, { name: 'Main' });
+  await api.competitions.setEntries(
+    orgId,
+    division.id,
+    teams.map((t) => t.id),
+  );
+  await api.fixtures.generate(orgId, division.id, {
+    doubleRound: false,
+    firstRoundDate: '2027-03-06',
+    daysBetweenRounds: 7,
+    kickoffTime: '15:00',
+    useHomeVenues: false,
+  });
+  const { items } = await api.fixtures.list(orgId, division.id, { limit: 100 });
+  return { season, division, teams, fixtures: items };
+}
+
+/** The generator picks who is at home, so a fixture is found by its pair of teams. */
+function between(fixtures: FixtureView[], a: string, b: string): FixtureView {
+  const found = fixtures.find(
+    (f) => (f.home.name === a && f.away.name === b) || (f.home.name === b && f.away.name === a),
+  );
+  if (!found) throw new Error(`No fixture between ${a} and ${b}`);
+  return found;
+}
+
+/** Fills each team's fields (`Score`, `Tries`...) wherever the team plays, and saves. */
+async function enterResult(
+  page: Page,
+  orgId: string,
+  fixture: FixtureView,
+  sides: Record<string, Record<string, number>>,
+) {
+  await page.goto(`/en/orgs/${orgId}/fixtures/${fixture.id}`);
+  const result = form(page, 'Result');
+  for (const [team, fields] of Object.entries(sides)) {
+    const group = result.getByRole('group', { name: team });
+    for (const [label, value] of Object.entries(fields)) {
+      await group.getByLabel(label, { exact: true }).fill(String(value));
+    }
+  }
+  await result.getByRole('button', { name: 'Save result' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+}
+
+/** The standings table of one tab as `Team -> {column label -> cell}`, in table order. */
+async function rows(page: Page, tab = 'Overall') {
+  const table = page.getByRole('table', { name: tab, exact: true });
+  if ((await table.count()) === 0) return [];
+  return table.evaluate((el) => {
+    const heads = [...el.querySelectorAll('thead th')].map((th) => th.textContent?.trim() ?? '');
+    return [...el.querySelectorAll('tbody tr')].map((tr) => {
+      const cells = [...tr.querySelectorAll('th, td')].map((c) => c.textContent?.trim() ?? '');
+      return Object.fromEntries(heads.map((h, i) => [h, cells[i] ?? '']));
+    });
+  });
+}
+
+/** `Team:value` per row, in table order. The page refreshes itself while the table is stale. */
+const column = (page: Page, label: string, tab?: string) => async () =>
+  (await rows(page, tab)).map((r) => `${r.Team}:${r[label]}`);
+
+test('a league journey: results, a correction, clearing, postponing and table settings', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('journey');
+  const { season, division, fixtures } = await league(owner.api, org.id, 'football', [
+    'Dynamos FC',
+    'Highlanders FC',
+    'CAPS United',
+    'Ngezi Platinum',
+  ]);
+  const base = `/en/orgs/${org.id}`;
+  await login(page, owner.email);
+
+  const first = between(fixtures, 'Dynamos FC', 'Highlanders FC');
+  const second = between(fixtures, 'CAPS United', 'Ngezi Platinum');
+  await enterResult(page, org.id, first, {
+    'Dynamos FC': { Score: 2 },
+    'Highlanders FC': { Score: 0 },
+  });
+  await enterResult(page, org.id, second, {
+    'CAPS United': { Score: 1 },
+    'Ngezi Platinum': { Score: 1 },
+  });
+
+  await page.goto(`${base}/divisions/${division.id}/standings`);
+  await expect(page.getByRole('heading', { name: 'Standings', level: 2 })).toBeVisible();
+  await expect
+    .poll(column(page, 'Points'), { timeout: 30_000 })
+    .toEqual(['Dynamos FC:3', 'CAPS United:1', 'Ngezi Platinum:1', 'Highlanders FC:0']);
+  expect((await rows(page))[0]).toMatchObject({
+    Pos: '1',
+    Played: '1',
+    Won: '1',
+    Form: 'W',
+    Streak: 'W1',
+  });
+  await expect(page.getByRole('status')).toHaveCount(0);
+  // Home and Away tabs are views of the same snapshot.
+  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await expect(page.getByRole('table', { name: 'Home', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect.poll(async () => (await rows(page, 'Home')).length).toBe(4);
+
+  // A completed fixture offers no status change: its result has to be cleared first.
+  await page.goto(`${base}/fixtures/${first.id}`);
+  await expect(page.getByRole('button', { name: 'Postpone' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cancel fixture' })).toHaveCount(0);
+  // The saved result is in the form; correcting it replaces it.
+  const dynamos = form(page, 'Result').getByRole('group', { name: 'Dynamos FC' });
+  await expect(dynamos.getByLabel('Score')).toHaveValue(
+    first.home.name === 'Dynamos FC' ? '2' : '0',
+  );
+  await enterResult(page, org.id, first, {
+    'Dynamos FC': { Score: 0 },
+    'Highlanders FC': { Score: 1 },
+  });
+
+  await page.goto(`${base}/divisions/${division.id}/standings`);
+  await expect
+    .poll(column(page, 'Points'), { timeout: 30_000 })
+    .toEqual(['Highlanders FC:3', 'CAPS United:1', 'Ngezi Platinum:1', 'Dynamos FC:0']);
+  // No double counting: one match each, not two.
+  expect(await column(page, 'Played')()).toEqual([
+    'Highlanders FC:1',
+    'CAPS United:1',
+    'Ngezi Platinum:1',
+    'Dynamos FC:1',
+  ]);
+
+  // Clear the draw, then postpone it: nobody has played it.
+  await page.goto(`${base}/fixtures/${second.id}`);
+  await page.getByRole('button', { name: 'Clear result' }).click();
+  await expect(page.getByRole('button', { name: 'Postpone' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Clear result' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Postpone' }).click();
+  await expect(page.getByText('Postponed', { exact: true })).toBeVisible();
+  await expect(form(page, 'Result')).toHaveCount(0);
+  await expect(page.getByText("This fixture can't take a result")).toBeVisible();
+  // Only the moves that are valid from Postponed.
+  await expect(page.getByRole('button', { name: 'Reinstate' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cancel fixture' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Postpone' })).toHaveCount(0);
+
+  await page.goto(`${base}/divisions/${division.id}/standings`);
+  await expect
+    .poll(column(page, 'Played'), { timeout: 30_000 })
+    .toEqual(['Highlanders FC:1', 'CAPS United:0', 'Ngezi Platinum:0', 'Dynamos FC:1']);
+  expect(await column(page, 'Points')()).toEqual([
+    'Highlanders FC:3',
+    'CAPS United:0',
+    'Ngezi Platinum:0',
+    'Dynamos FC:0',
+  ]);
+
+  // Table settings: an equation that does not compile is reported at its place.
+  await page.getByRole('link', { name: 'Table settings' }).click();
+  await expect(page).toHaveURL(`${base}/seasons/${season.id}/table`);
+  const settings = form(page, 'Table settings');
+  await settings.getByLabel('Points', { exact: true }).fill('W*3 + BONUS');
+  await settings.getByRole('button', { name: 'Save table settings' }).click();
+  await expect(settings.getByRole('alert').first()).toHaveText(
+    'There is a problem with an equation in the table configuration',
+  );
+  const points = settings
+    .getByRole('listitem')
+    .filter({ has: page.getByLabel('Points', { exact: true }) });
+  await expect(points.getByText('Problem at character 7')).toBeVisible();
+  // The expression as typed, with the caret under the 0-based position 6 (the B of BONUS).
+  expect(await points.getByTestId('caret').evaluate((el) => el.textContent)).toBe(
+    'W*3 + BONUS\n      ^',
+  );
+  await expect(settings.getByLabel('Points', { exact: true })).toHaveValue('W*3 + BONUS');
+  // Other columns show no problem.
+  await expect(settings.getByTestId('caret')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Reset to sport default' })).toHaveCount(0);
+
+  // A valid change is saved and used by the standings; resetting returns to the sport's table.
+  await settings.getByLabel('Points', { exact: true }).fill('W*2 + D');
+  await settings.getByRole('button', { name: 'Save table settings' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+  await expect(settings.getByLabel('Points', { exact: true })).toHaveValue('W*2 + D');
+  await page.goto(`${base}/divisions/${division.id}/standings`);
+  await expect
+    .poll(column(page, 'Points'), { timeout: 30_000 })
+    .toEqual(['Highlanders FC:2', 'CAPS United:0', 'Ngezi Platinum:0', 'Dynamos FC:0']);
+  await page.goto(`${base}/seasons/${season.id}/table`);
+  await page.getByRole('button', { name: 'Reset to sport default' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+  await expect(form(page, 'Table settings').getByLabel('Points', { exact: true })).toHaveValue(
+    'W*3 + D',
+  );
+  await expect(page.getByRole('button', { name: 'Reset to sport default' })).toHaveCount(0);
+  await page.goto(`${base}/divisions/${division.id}/standings`);
+  await expect
+    .poll(column(page, 'Points'), { timeout: 30_000 })
+    .toEqual(['Highlanders FC:3', 'CAPS United:0', 'Ngezi Platinum:0', 'Dynamos FC:0']);
+});
+
+test('a rugby result carries tries into the bonus points', async ({ page }) => {
+  const { owner, org } = await leagueWithOwner('rugby');
+  const { division, fixtures } = await league(owner.api, org.id, 'rugby', [
+    'Harare Sports Club',
+    'Old Hararians',
+  ]);
+  await login(page, owner.email);
+  await enterResult(page, org.id, fixtures[0]!, {
+    'Harare Sports Club': { Score: 31, Tries: 5 },
+    'Old Hararians': { Score: 24, Tries: 4 },
+  });
+  await page.goto(`/en/orgs/${org.id}/divisions/${division.id}/standings`);
+  await expect
+    .poll(column(page, 'League points'), { timeout: 30_000 })
+    .toEqual(['Harare Sports Club:5', 'Old Hararians:2']);
+  const [winner] = await rows(page);
+  expect(winner).toMatchObject({ 'Tries for': '5', 'Try bonus': '1', 'Losing bonus': '0' });
+
+  // The same table in Shona: its labels fall back to English where untranslated.
+  await page.goto(`/sn/orgs/${org.id}/divisions/${division.id}/standings`);
+  await expect(page.getByRole('table', { name: 'Overall', exact: true })).toBeVisible();
+  expect(await column(page, 'League points')()).toEqual([
+    'Harare Sports Club:5',
+    'Old Hararians:2',
+  ]);
+});
+
+test('a scorer enters results but cannot change status, adjust or edit the table', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('roles');
+  const { season, division, teams, fixtures } = await league(owner.api, org.id, 'football', [
+    'Alpha FC',
+    'Bravo FC',
+  ]);
+  const [fixture] = fixtures;
+  const base = `/en/orgs/${org.id}`;
+  const scorer = await makeUser('lg', 'scorer');
+  const link = await inviteAndReadLink(owner.api, org.id, scorer.email, 'SCORER');
+  await login(page, scorer.email);
+  await page.goto(link);
+  await page.getByRole('button', { name: 'Accept invitation' }).click();
+  await expect(page).toHaveURL(/\/en\/dashboard$/);
+
+  await page.goto(`${base}/fixtures/${fixture!.id}`);
+  await expect(page.getByRole('button', { name: 'Postpone' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cancel fixture' })).toHaveCount(0);
+  // A server error is shown translated, and what was typed stays.
+  const result = form(page, 'Result');
+  await result.getByRole('group', { name: fixture!.home.name }).getByLabel('Score').fill('100000');
+  await result.getByRole('group', { name: fixture!.away.name }).getByLabel('Score').fill('1');
+  await result.getByRole('button', { name: 'Save result' }).click();
+  await expect(result.getByRole('alert')).toHaveText(
+    'Each side needs a whole-number score from 0 to 99999, plus only the fields this sport uses',
+  );
+  await expect(
+    result.getByRole('group', { name: fixture!.home.name }).getByLabel('Score'),
+  ).toHaveValue('100000');
+  await expect(page.getByRole('button', { name: 'Clear result' })).toHaveCount(0);
+  await result.getByRole('group', { name: fixture!.home.name }).getByLabel('Score').fill('3');
+  await result.getByRole('button', { name: 'Save result' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+  await page.getByRole('button', { name: 'Clear result' }).click();
+  await expect(page.getByRole('button', { name: 'Clear result' })).toHaveCount(0);
+
+  // An admin adjusts the table; the scorer sees the adjustment but has no form for it.
+  await owner.api.standings.addAdjustment(org.id, division.id, {
+    teamId: teams[0]!.id,
+    column: 'PTS',
+    delta: -2,
+    reason: 'Fielded an ineligible player',
+  });
+  await page.goto(`${base}/divisions/${division.id}/standings`);
+  await expect(page.getByRole('list', { name: 'Adjustments' })).toContainText(
+    'Fielded an ineligible player',
+  );
+  await expect(page.getByRole('list', { name: 'Adjustments' })).toContainText('-2');
+  await expect(form(page, 'Add adjustment')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Table settings' })).toHaveCount(0);
+  await expect
+    .poll(column(page, 'Points'), { timeout: 30_000 })
+    .toEqual(['Bravo FC:0', 'Alpha FC:-2']);
+
+  // Table settings are read-only for a scorer.
+  await page.goto(`${base}/seasons/${season.id}/table`);
+  await expect(form(page, 'Table settings')).toHaveCount(0);
+  await expect(page.getByText('W*3 + D')).toBeVisible();
+});
+
+test('an admin adds an adjustment from the standings page', async ({ page }) => {
+  const { owner, org } = await leagueWithOwner('adjust');
+  const { division } = await league(owner.api, org.id, 'football', ['Alpha FC', 'Bravo FC']);
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}/divisions/${division.id}/standings`);
+  await expect(page.getByRole('link', { name: 'Table settings' })).toBeVisible();
+  const adjust = form(page, 'Add adjustment');
+  await expect(adjust.getByLabel('Column').locator('option')).toHaveText([
+    'Played',
+    'Won',
+    'Drawn',
+    'Lost',
+    'Goals for',
+    'Goals against',
+    'Points',
+  ]);
+  await adjust.getByLabel('Team').selectOption({ label: 'Bravo FC' });
+  await adjust.getByLabel('Column').selectOption('PTS');
+  await adjust.getByLabel('Change').fill('3');
+  await adjust.getByLabel('Reason').fill('Walkover awarded');
+  await adjust.getByRole('button', { name: 'Add adjustment' }).click();
+  await expect(page.getByRole('list', { name: 'Adjustments' })).toContainText('Walkover awarded');
+  await expect
+    .poll(column(page, 'Points'), { timeout: 30_000 })
+    .toEqual(['Bravo FC:3', 'Alpha FC:0']);
+
+  // A zero change is refused by the form's own check, keeping what was typed.
+  await adjust.getByLabel('Change').fill('0');
+  await adjust.getByLabel('Reason').fill('Nothing');
+  await adjust.getByRole('button', { name: 'Add adjustment' }).click();
+  await expect(adjust.getByRole('alert')).toHaveText('Please check the form and try again.');
+  await expect(adjust.getByLabel('Reason')).toHaveValue('Nothing');
+});
+
+test('unknown or foreign fixtures, divisions and seasons are not found', async ({ page }) => {
+  const { owner, org } = await leagueWithOwner('mine');
+  const other = await leagueWithOwner('theirs');
+  const theirs = await league(other.owner.api, other.org.id, 'football', ['Zed FC', 'Yak FC']);
+  await login(page, owner.email);
+  const base = `/en/orgs/${org.id}`;
+  for (const path of [
+    `${base}/fixtures/missing`,
+    `${base}/fixtures/${theirs.fixtures[0]!.id}`,
+    `${base}/divisions/missing/standings`,
+    `${base}/divisions/${theirs.division.id}/standings`,
+    `${base}/seasons/missing/table`,
+    `${base}/seasons/${theirs.season.id}/table`,
+  ]) {
+    const res = await page.goto(path);
+    expect(res?.status(), path).toBe(404);
+    await expect(page.getByRole('heading', { name: 'Page not found' }), path).toBeVisible();
+  }
+});
