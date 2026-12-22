@@ -8,6 +8,8 @@ export interface ActionType {
   secondary: 'assist' | 'subOn' | null;
   substitution?: true;
   sendOff?: true;
+  /** When set, the acting player's lineup position must be in this list. */
+  allowedPositions?: string[];
   effects: {
     score?: number;
     opponentScore?: number;

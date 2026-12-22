@@ -65,6 +65,11 @@ export function reduceMatch(
     away: new Set(input.lineups.away.map((p) => p.playerId)),
   };
 
+  const positions: Record<Side, Map<string, string | undefined>> = {
+    home: new Map(input.lineups.home.map((p) => [p.playerId, p.position])),
+    away: new Map(input.lineups.away.map((p) => [p.playerId, p.position])),
+  };
+
   const seen = new Set<string>();
   for (const side of ['home', 'away'] as const) {
     for (const p of input.lineups[side]) {
@@ -107,6 +112,12 @@ export function reduceMatch(
     for (const id of [ev.playerId, ev.secondaryPlayerId]) {
       if (id !== undefined && !members[ev.side].has(id)) {
         throw new MatchError('results.playerNotInLineup');
+      }
+    }
+    if (action.allowedPositions) {
+      const pos = positions[ev.side].get(ev.playerId ?? '');
+      if (pos === undefined || !action.allowedPositions.includes(pos)) {
+        throw new MatchError('results.positionCannotScore');
       }
     }
     const other: Side = ev.side === 'home' ? 'away' : 'home';

@@ -232,6 +232,83 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.8)(lightningcss@1.33.0)(terser@5.51.4)
 
+  packages/sports/basketball:
+    dependencies:
+      '@ss/sport-engine':
+        specifier: workspace:*
+        version: link:../../sport-engine
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.8
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.8)(lightningcss@1.33.0)(terser@5.51.4)
+
+  packages/sports/football:
+    dependencies:
+      '@ss/sport-engine':
+        specifier: workspace:*
+        version: link:../../sport-engine
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.8
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.8)(lightningcss@1.33.0)(terser@5.51.4)
+
+  packages/sports/netball:
+    dependencies:
+      '@ss/sport-engine':
+        specifier: workspace:*
+        version: link:../../sport-engine
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.8
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.8)(lightningcss@1.33.0)(terser@5.51.4)
+
+  packages/sports/registry:
+    dependencies:
+      '@ss/sport-basketball':
+        specifier: workspace:*
+        version: link:../basketball
+      '@ss/sport-engine':
+        specifier: workspace:*
+        version: link:../../sport-engine
+      '@ss/sport-football':
+        specifier: workspace:*
+        version: link:../football
+      '@ss/sport-netball':
+        specifier: workspace:*
+        version: link:../netball
+      '@ss/sport-rugby':
+        specifier: workspace:*
+        version: link:../rugby
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.8
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.8)(lightningcss@1.33.0)(terser@5.51.4)
+
+  packages/sports/rugby:
+    dependencies:
+      '@ss/sport-engine':
+        specifier: workspace:*
+        version: link:../../sport-engine
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.8
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.8)(lightningcss@1.33.0)(terser@5.51.4)
+
 packages:
 
   '@alloc/quick-lru@5.3.0':
