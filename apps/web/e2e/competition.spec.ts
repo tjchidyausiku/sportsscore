@@ -92,12 +92,21 @@ test('an admin runs a league: competition, season, division, entries, fixtures a
   await newSeason.getByRole('button', { name: 'Create season' }).click();
   await expect(page.getByRole('heading', { name: '2027', level: 2 })).toBeVisible();
   await expect(page.getByText('2027-03-01')).toBeVisible();
+  await expect(nav(page).getByRole('link', { name: 'Competitions' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
 
   // Division.
   const newDivision = form(page, 'New division');
   await newDivision.getByLabel('Name', { exact: true }).fill('Main');
   await newDivision.getByRole('button', { name: 'Create division' }).click();
   await expect(page.getByRole('heading', { name: 'Main', level: 2 })).toBeVisible();
+
+  await expect(nav(page).getByRole('link', { name: 'Competitions' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
 
   // Entries: only football teams are offered; all four are entered.
   const entries = form(page, 'Division teams');
@@ -127,6 +136,10 @@ test('an admin runs a league: competition, season, division, entries, fixtures a
   await expect(round(page, 1).getByRole('listitem').first()).toContainText('Mar 6, 2027, 15:00');
   await expect(round(page, 2).getByRole('listitem').first()).toContainText('Mar 13, 2027, 15:00');
   await expect(round(page, 1).getByRole('listitem').first()).toContainText('Scheduled');
+  await expect(nav(page).getByRole('link', { name: 'Competitions' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
 
   // Back on the division page, generating is no longer offered; fixtures and standings are linked.
   await page.getByRole('link', { name: 'Main' }).click();
@@ -331,6 +344,49 @@ test('the squad editor keeps members it would otherwise not show, such as archiv
   await squad.getByRole('button', { name: 'Save squad' }).click();
   await expect.poll(memberIds).toEqual([p1.id, p3.id].sort());
   await expect(squad.getByRole('listitem').filter({ hasText: 'Sam Bbb' })).toHaveCount(0);
+});
+
+test('searching for a player keeps the unsaved edits to the squad rows', async ({ page }) => {
+  const { owner, org } = await leagueWithOwner('draft');
+  const [team] = await createTeams(owner.api, org.id, ['Draft FC']);
+  const { season } = await seasonWithDivision(owner.api, org.id);
+  const mk = (lastName: string) =>
+    owner.api.players.create(org.id, { firstName: 'Dee', lastName, gender: 'OTHER' });
+  const [p1, p2, p3] = [await mk('Aaa'), await mk('Bbb'), await mk('Ccc')];
+  await owner.api.competitions.setSquad(org.id, season.id, team!.id, [
+    { playerId: p1.id, shirtNumber: 4, position: 'DEF' },
+    { playerId: p2.id, shirtNumber: 5 },
+  ]);
+  const members = async () =>
+    (await owner.api.competitions.squad(org.id, season.id, team!.id)).members;
+
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}/seasons/${season.id}/teams/${team!.id}`);
+  const squad = form(page, 'Squad');
+  const first = squad.getByRole('listitem').filter({ hasText: 'Dee Aaa' });
+  await first.getByLabel('Shirt number').fill('9');
+  await first.getByLabel('Position').selectOption('GK');
+  await squad.getByLabel('Remove Dee Bbb').check();
+
+  // Enter in the search box searches; nothing is saved by it.
+  await squad.getByRole('searchbox', { name: 'Search players' }).fill('ccc');
+  await squad.getByRole('searchbox', { name: 'Search players' }).press('Enter');
+  await expect(squad.getByRole('button', { name: 'Add Dee Ccc' })).toBeVisible();
+  await expect(first.getByLabel('Shirt number')).toHaveValue('9');
+  await expect(first.getByLabel('Position')).toHaveValue('GK');
+  await expect(squad.getByLabel('Remove Dee Bbb')).toBeChecked();
+  await expect(squad.getByLabel('Remove Dee Aaa')).not.toBeChecked();
+  expect((await members()).map((m) => m.playerId).sort()).toEqual([p1.id, p2.id].sort());
+
+  await squad.getByRole('button', { name: 'Add Dee Ccc' }).click();
+  await expect(squad.getByLabel('Remove Dee Ccc')).toBeVisible();
+  await expect
+    .poll(async () => (await members()).map((m) => m.playerId).sort())
+    .toEqual([p1.id, p3.id].sort());
+  expect((await members()).find((m) => m.playerId === p1.id)).toMatchObject({
+    shirtNumber: 9,
+    position: 'GK',
+  });
 });
 
 test('a scorer sees competitions read-only; unknown or foreign ids are not found', async ({

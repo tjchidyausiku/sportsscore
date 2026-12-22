@@ -19,15 +19,20 @@ interface Props {
   results?: { id: string; name: string }[];
   /** More players matched than the search shows. */
   moreResults?: boolean;
-  /** The search the results came from, carried through a save so the next add can follow. */
+  /** The search box's text. */
   q?: string;
+  /** This page's URL: a search is a GET of the whole form to it, so the rows' edits ride along. */
+  searchUrl: string;
+  /** Edits not saved yet, carried through a search: field values by name, and the ticked removals. */
+  draft: { values: Record<string, string>; remove: string[] };
   saved: boolean;
 }
 
 /**
- * One form for the whole squad: rows to edit, tick-to-remove, Save, then the search
- * results with an Add button each. Save comes before every Add button in the page,
- * so it is what pressing Enter in a field submits.
+ * One form for the whole squad: the search box, rows to edit, tick-to-remove, Save, then
+ * the search results with an Add button each. Search comes first, so it is what pressing
+ * Enter submits. It is a GET of the whole form (never a save), and the page hands the rows'
+ * values back as `draft`, so a search loses no edit. Add saves the rows with one more player.
  */
 export function SquadEditor({
   locale,
@@ -38,11 +43,14 @@ export function SquadEditor({
   results,
   moreResults,
   q,
+  searchUrl,
+  draft,
   saved,
 }: Props) {
   const t = createTranslator(locale);
   const [state, formAction, pending] = useActionState(action, {});
-  const typed = state.values;
+  const typed = state.values ?? draft.values;
+  const removed = state.values ? undefined : draft.remove;
 
   return (
     <form action={formAction} aria-label={label} className="flex flex-col gap-4" noValidate>
@@ -56,7 +64,20 @@ export function SquadEditor({
           {t('common.saved')}
         </p>
       )}
-      {q && <input type="hidden" name="q" value={q} />}
+      <div role="search" className="flex max-w-xl gap-2">
+        <input
+          className="input flex-1"
+          type="search"
+          name="q"
+          defaultValue={q ?? ''}
+          aria-label={t('players.searchLabel')}
+          placeholder={t('players.searchLabel')}
+          maxLength={100}
+        />
+        <button type="submit" className="btn" formMethod="get" formAction={searchUrl}>
+          {t('common.search')}
+        </button>
+      </div>
 
       {members.length === 0 ? (
         <p className="text-slate-600">{t('squads.empty')}</p>
@@ -101,6 +122,7 @@ export function SquadEditor({
                   name="remove"
                   value={m.playerId}
                   aria-label={t('squads.removeFor', { name: m.name })}
+                  defaultChecked={removed?.includes(m.playerId)}
                 />
                 {t('squads.remove')}
               </label>

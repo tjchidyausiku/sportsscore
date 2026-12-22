@@ -8,7 +8,7 @@ import { localeParams } from '@/lib/i18n';
 import { canManage, loadOrg } from '@/lib/workspace';
 import { saveSquad } from '../../../actions';
 
-type Query = { q?: string | string[]; saved?: string | string[] };
+type Query = Record<string, string | string[] | undefined>;
 
 const first = (value: string | string[] | undefined): string | undefined =>
   Array.isArray(value) ? value[0] : value;
@@ -28,6 +28,17 @@ export default async function SquadPage({
   const q = first(query.q)?.trim() || undefined;
   const saved = first(query.saved) === '1';
   const base = `/${locale}/orgs/${org.id}`;
+  // A search sends the form's unsaved edits back in the URL: shirt numbers, positions, ticked removals.
+  const draft = {
+    values: Object.fromEntries(
+      Object.entries(query).flatMap(([key, value]) =>
+        /^(shirt|position):/.test(key) && first(value) !== undefined
+          ? [[key, first(value) as string]]
+          : [],
+      ),
+    ),
+    remove: [query.remove ?? []].flat(),
+  };
 
   const api = await serverApi();
   const { season, competition } = await loadSeason(api, locale, org.id, seasonId);
@@ -62,25 +73,6 @@ export default async function SquadPage({
 
       {manage ? (
         <>
-          <form
-            action={`${base}/seasons/${season.id}/teams/${team.id}`}
-            method="get"
-            role="search"
-            className="flex max-w-xl gap-2"
-          >
-            <input
-              className="input flex-1"
-              type="search"
-              name="q"
-              defaultValue={q ?? ''}
-              aria-label={t('players.searchLabel')}
-              placeholder={t('players.searchLabel')}
-              maxLength={100}
-            />
-            <button type="submit" className="btn">
-              {t('common.search')}
-            </button>
-          </form>
           <SquadEditor
             locale={locale}
             action={saveSquad.bind(null, locale, org.id, season.id, team.id)}
@@ -97,6 +89,8 @@ export default async function SquadPage({
               .map((p) => ({ id: p.id, name: fullName(p) }))}
             moreResults={found?.nextCursor != null}
             q={q}
+            searchUrl={`${base}/seasons/${season.id}/teams/${team.id}`}
+            draft={draft}
             saved={saved}
           />
         </>

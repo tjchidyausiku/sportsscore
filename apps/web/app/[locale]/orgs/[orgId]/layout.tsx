@@ -19,7 +19,12 @@ export default async function OrgWorkspaceLayout({
     { key: 'teams', href: `${base}/teams` },
     { key: 'players', href: `${base}/players` },
     { key: 'venues', href: `${base}/venues` },
-    { key: 'competitions', href: `${base}/competitions` },
+    {
+      key: 'competitions',
+      href: `${base}/competitions`,
+      // Seasons, divisions and fixtures are reached through a competition.
+      also: [`${base}/seasons`, `${base}/divisions`, `${base}/fixtures`],
+    },
   ].map((item) => ({ ...item, label: t(`workspace.nav.${item.key}`) }));
 
   return (
