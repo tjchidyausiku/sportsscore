@@ -17,7 +17,25 @@ if (process.env.NODE_ENV !== 'production') globalForPrisma.__ssPrisma = prisma;
  * the Prisma schema. Organisation itself is not tenant-scoped.
  * See docs/architecture/tenancy.md.
  */
-export const TENANT_MODELS = ['Membership', 'Invitation', 'AuditLog'] as const;
+export const TENANT_MODELS = [
+  'Membership',
+  'Invitation',
+  'AuditLog',
+  'Venue',
+  'Team',
+  'Player',
+  'Competition',
+  'Season',
+  'Division',
+  'DivisionEntry',
+  'SquadMember',
+  'Fixture',
+  'LineupEntry',
+  'MatchEvent',
+  'PlayerMatchStat',
+  'StandingsSnapshot',
+  'StandingAdjustment',
+] as const;
 export type TenantModel = (typeof TENANT_MODELS)[number];
 
 /**

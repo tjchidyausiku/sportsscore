@@ -8,13 +8,33 @@ Follow these rules for every new model and route.
 ## Tenant models
 
 - A **tenant model** is any model whose rows belong to one organisation. Today:
-  `Membership`, `Invitation`, `AuditLog`. `Organisation` itself is not one.
+  `Membership`, `Invitation`, `AuditLog`, and the competition models `Venue`,
+  `Team`, `Player`, `Competition`, `Season`, `Division`, `DivisionEntry`,
+  `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `PlayerMatchStat`,
+  `StandingsSnapshot`, `StandingAdjustment`. `Organisation` itself is not one.
 - Every model with an `organisationId` field **must** be listed in
   `TENANT_MODELS` (`packages/db/src/index.ts`). The only way out is the
   `TENANT_EXEMPT` allowlist next to it (empty today), with a comment saying why.
 - `packages/db/test/tenant.test.ts` enforces this from the Prisma schema
   (DMMF): it fails when a model has `organisationId` but is not registered, or
   when a `TENANT_MODELS` entry has no `organisationId`.
+
+## Same-tenant composite foreign keys
+
+Competition models never reference each other by `id` alone. Every
+intra-tenant reference is a composite relation
+`fields: [organisationId, xId], references: [organisationId, id]`, backed by a
+`@@unique([organisationId, id])` on the target. The database therefore rejects
+(`P2003`) any row that points at another organisation's row, even if a service
+check is missed.
+
+- Intra-tenant relations use `onDelete: NoAction` (or `Cascade` for owned
+  children such as Season -> Division -> Fixture). NO ACTION is checked at the
+  end of the statement, so deleting an Organisation or Competition still
+  cascades through the whole graph, while deleting a team that is in use fails.
+- Composite FKs cannot use `SetNull` (it would null the shared
+  `organisationId`); the API blocks deleting a used venue instead.
+- New tenant models must follow the same pattern.
 
 ## Org-scoped API routes
 
