@@ -1,8 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { roundRobin } from '../src';
+import { roundRobin, type RoundRobinFixture } from '../src';
 
 const ids = (n: number): string[] => Array.from({ length: n }, (_, i) => `t${i + 1}`);
 const pairKey = (a: string, b: string): string => [a, b].sort().join('|');
+
+/** A team's longest unbroken run of home games or of away games, in round order. */
+function longestRun(fixtures: RoundRobinFixture[], team: string): number {
+  const venues = fixtures
+    .filter((x) => x.homeTeamId === team || x.awayTeamId === team)
+    .sort((a, b) => a.round - b.round)
+    .map((x) => x.homeTeamId === team);
+  let longest = 0;
+  let run = 0;
+  venues.forEach((home, i) => {
+    run = i > 0 && home === venues[i - 1] ? run + 1 : 1;
+    longest = Math.max(longest, run);
+  });
+  return longest;
+}
 
 describe('roundRobin named cases', () => {
   it('4 teams single: 3 rounds x 2 fixtures, every pair once', () => {
@@ -92,5 +107,15 @@ describe.each(Array.from({ length: 19 }, (_, i) => i + 2))('roundRobin propertie
       single.map((x) => ({ round: x.round + rounds, homeTeamId: x.awayTeamId, awayTeamId: x.homeTeamId })),
     );
     expect(new Set(d.map((x) => `${x.homeTeamId}>${x.awayTeamId}`)).size).toBe(n * (n - 1));
+  });
+
+  // A bye is not a match, so it does not break a run.
+  it('home/away alternates: runs of at most 2 in a cycle, 3 across the halfway point', () => {
+    const d = roundRobin(teams, { doubleRound: true });
+    for (const t of teams) {
+      expect(longestRun(single, t)).toBeLessThanOrEqual(2);
+      expect(longestRun(d.filter((x) => x.round > rounds), t)).toBeLessThanOrEqual(2);
+      expect(longestRun(d, t)).toBeLessThanOrEqual(3);
+    }
   });
 });
