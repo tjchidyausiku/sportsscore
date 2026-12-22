@@ -28,9 +28,23 @@ export function sideResultSchema(def: SportDefinition): z.ZodType<SideResult> {
   return z.object(shape).strict() as unknown as z.ZodType<SideResult>;
 }
 
+const own = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+
+/** Own-property safe numeric accumulate; keeps the result an ordinary object. */
+const put = (target: Record<string, number>, k: string, v: number): void => {
+  Object.defineProperty(target, k, {
+    value: v,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+};
+
 const add = (target: Record<string, number>, delta: Record<string, number> | undefined): void => {
   if (!delta) return;
-  for (const [k, v] of Object.entries(delta)) target[k] = (target[k] ?? 0) + v;
+  for (const [k, v] of Object.entries(delta)) {
+    put(target, k, (own(target, k) ? (target[k] as number) : 0) + v);
+  }
 };
 
 interface Resolved {
@@ -51,6 +65,14 @@ export function reduceMatch(
     away: new Set(input.lineups.away.map((p) => p.playerId)),
   };
 
+  const seen = new Set<string>();
+  for (const side of ['home', 'away'] as const) {
+    for (const p of input.lineups[side]) {
+      if (seen.has(p.playerId)) throw new MatchError('results.duplicatePlayer');
+      seen.add(p.playerId);
+    }
+  }
+
   const bySeq = input.events.filter((e) => !e.voided).sort((a, b) => a.seq - b.seq);
 
   const results: Record<Side, SideResult> = {
@@ -58,7 +80,7 @@ export function reduceMatch(
     away: { score: 0 },
   };
   for (const side of ['home', 'away'] as const) {
-    for (const f of def.sideFields) results[side][f] = 0;
+    for (const f of def.sideFields) put(results[side], f, 0);
   }
   const stats = new Map<string, Record<string, number>>();
   const statsFor = (side: Side, id: string): Record<string, number> => {
@@ -73,6 +95,9 @@ export function reduceMatch(
 
   const resolved: Resolved[] = [];
   for (const ev of bySeq) {
+    if (!Number.isInteger(ev.clockMs) || ev.clockMs < 0) {
+      throw new MatchError('results.invalidClock');
+    }
     const action = actions.get(ev.type);
     if (!action) throw new MatchError('results.unknownAction');
     if (action.requiresPlayer && !ev.playerId) throw new MatchError('results.playerRequired');
@@ -100,7 +125,8 @@ export function reduceMatch(
   let lengthMs = regulationMs;
   if (otMs > 0) {
     const last = resolved.reduce((m, r) => Math.max(m, r.ev.clockMs), 0);
-    if (last > regulationMs) lengthMs = regulationMs + Math.ceil((last - regulationMs) / otMs) * otMs;
+    if (last > regulationMs)
+      lengthMs = regulationMs + Math.ceil((last - regulationMs) / otMs) * otMs;
   }
   const clamp = (ms: number): number => Math.min(Math.max(ms, 0), lengthMs);
 
