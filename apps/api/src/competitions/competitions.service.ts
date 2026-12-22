@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '@ss/db';
 import {
+  BASE_VARIABLES,
   EquationError,
   tableConfigSchema,
   validateTableConfig,
@@ -79,8 +80,6 @@ export interface SquadView {
     player: SquadPlayerView;
   }[];
 }
-
-const BASE_VARIABLES = ['P', 'W', 'D', 'L', 'F', 'A'];
 
 const competitionView = (c: Prisma.CompetitionGetPayload<object>): CompetitionView => ({
   id: c.id,

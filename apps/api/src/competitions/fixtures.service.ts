@@ -20,6 +20,7 @@ import {
   orgTimezone,
   requireVenue,
   TEAM_NOT_FOUND,
+  VENUE_NOT_FOUND,
 } from './common';
 import type {
   CreateFixtureDto,
@@ -104,6 +105,47 @@ function kickoff(date: string, time: string, timeZone: string): Date {
   }
 }
 
+/**
+ * A foreign key that fails because a referenced row vanished after it was checked.
+ * Prisma names the constraint (`Fixture_organisationId_venueId_fkey`), which tells venue from team.
+ */
+function mapForeignKey(err: unknown): unknown {
+  if (prismaCode(err) !== 'P2003') return err;
+  const field = (err as Prisma.PrismaClientKnownRequestError).meta?.field_name;
+  return notFound(
+    typeof field === 'string' && field.includes('venueId') ? VENUE_NOT_FOUND : TEAM_NOT_FOUND,
+  );
+}
+
+/**
+ * Opaque page cursor: the (kickoffAt, id) position after the last row of a page.
+ * It holds no org data, and every query it feeds is scoped to the org and division.
+ * Because it is a position and not a row reference, moving or deleting that row
+ * between pages cannot make the next page skip or repeat anything.
+ */
+function encodeCursor(row: { kickoffAt: Date; id: string }): string {
+  return Buffer.from(JSON.stringify({ k: row.kickoffAt.toISOString(), i: row.id })).toString(
+    'base64url',
+  );
+}
+
+function decodeCursor(cursor: string): { kickoffAt: Date; id: string } {
+  const bad = new BadRequestException({ message: 'fixtures.invalidCursor' });
+  if (!/^[A-Za-z0-9_-]{1,200}$/.test(cursor)) throw bad;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+  } catch {
+    throw bad;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw bad;
+  const { k, i } = parsed as { k?: unknown; i?: unknown };
+  if (typeof k !== 'string' || !isId(i)) throw bad;
+  const kickoffAt = new Date(k);
+  if (Number.isNaN(kickoffAt.getTime()) || kickoffAt.toISOString() !== k) throw bad;
+  return { kickoffAt, id: i };
+}
+
 @Injectable()
 export class FixturesService {
   private async readOne(db: TenantTx, id: string): Promise<FixtureView> {
@@ -128,18 +170,11 @@ export class FixturesService {
     const and: Prisma.FixtureWhereInput[] = [{ divisionId }];
     if (query.round !== undefined) and.push({ round: query.round });
     if (query.cursor !== undefined) {
-      const anchor = isId(query.cursor)
-        ? await ctx.db.fixture.findFirst({
-            where: { id: query.cursor, divisionId },
-            select: { id: true, kickoffAt: true },
-          })
-        : null;
-      if (!anchor) throw new BadRequestException({ message: 'fixtures.invalidCursor' });
-      // Keyset paging on (kickoffAt, id): rows changing between pages cannot skip or repeat.
+      const after = decodeCursor(query.cursor);
       and.push({
         OR: [
-          { kickoffAt: { gt: anchor.kickoffAt } },
-          { kickoffAt: anchor.kickoffAt, id: { gt: anchor.id } },
+          { kickoffAt: { gt: after.kickoffAt } },
+          { kickoffAt: after.kickoffAt, id: { gt: after.id } },
         ],
       });
     }
@@ -152,7 +187,10 @@ export class FixturesService {
     const items = rows.slice(0, limit);
     return {
       items: items.map(toView),
-      nextCursor: rows.length > limit ? (items[items.length - 1]?.id ?? null) : null,
+      nextCursor:
+        rows.length > limit && items.length > 0
+          ? encodeCursor(items[items.length - 1] as { kickoffAt: Date; id: string })
+          : null,
     };
   }
 
@@ -163,6 +201,19 @@ export class FixturesService {
     dto: GenerateFixturesDto,
   ): Promise<FixtureView[]> {
     const timeZone = await orgTimezone(ctx);
+    try {
+      return await this.generateIn(ctx, divisionId, dto, timeZone);
+    } catch (err) {
+      throw mapForeignKey(err);
+    }
+  }
+
+  private generateIn(
+    ctx: ClubCtx,
+    divisionId: string,
+    dto: GenerateFixturesDto,
+    timeZone: string,
+  ): Promise<FixtureView[]> {
     return ctx.db.$transaction(async (tx) => {
       await lockDivision(tx, divisionId);
       if (!isSupportedDate(dto.firstRoundDate)) throw invalid('fixtures.invalidDate');
@@ -250,9 +301,7 @@ export class FixturesService {
         return this.readOne(tx, created.id);
       });
     } catch (err) {
-      const code = prismaCode(err);
-      if (code === 'P2003') throw notFound(TEAM_NOT_FOUND);
-      throw err;
+      throw mapForeignKey(err);
     }
   }
 
@@ -262,7 +311,29 @@ export class FixturesService {
       dto.kickoffDate !== undefined || dto.kickoffTime !== undefined
         ? await orgTimezone(ctx)
         : null;
+    try {
+      return await this.updateIn(ctx, id, dto, timeZone);
+    } catch (err) {
+      throw mapForeignKey(err);
+    }
+  }
+
+  private updateIn(
+    ctx: ClubCtx,
+    id: string,
+    dto: UpdateFixtureDto,
+    timeZone: string | null,
+  ): Promise<FixtureView> {
     return ctx.db.$transaction(async (tx) => {
+      if (timeZone !== null) {
+        // A date-only and a time-only edit each read the other half from the row, so
+        // they must not overlap: take the fixture's row lock before reading it.
+        const locked = await tx.fixture.updateMany({
+          where: { id },
+          data: { updatedAt: new Date() },
+        });
+        if (locked.count === 0) throw notFound(FIXTURE_NOT_FOUND);
+      }
       const current = await tx.fixture.findUnique({
         where: { id },
         select: { status: true, kickoffAt: true },

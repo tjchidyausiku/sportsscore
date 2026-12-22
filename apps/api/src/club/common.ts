@@ -20,8 +20,11 @@ export const Ctx = createParamDecorator((_data: unknown, ec: ExecutionContext): 
 
 export type TenantTx = Parameters<Parameters<TenantPrismaClient['$transaction']>[0]>[0];
 
-/** No C0/C1 control characters (Postgres also rejects NUL in text). */
-export const NO_CONTROL_CHARS = /^[^\p{Cc}]*$/u;
+/**
+ * No C0/C1 control characters (Postgres rejects NUL in text) and no unpaired
+ * surrogates (Prisma rejects them): text that cannot be stored is refused.
+ */
+export const NO_CONTROL_CHARS = /^[^\p{Cc}\p{Cs}]*$/u;
 
 /** cuid-like ids; anything else cannot exist, so it is "not found" without a query. */
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;

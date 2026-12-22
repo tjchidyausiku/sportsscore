@@ -44,7 +44,11 @@ export interface StandingsInput {
   adjustments?: StandingsAdjustment[];
 }
 
-const BASE_VARIABLES = ['P', 'W', 'D', 'L', 'F', 'A'];
+/** The variable names every sport's table equations can use. */
+export const BASE_VARIABLES: readonly string[] = ['P', 'W', 'D', 'L', 'F', 'A'];
+
+/** Plain text only: no control characters (Postgres rejects NUL) and no unpaired surrogates (Prisma rejects them). */
+const PLAIN_TEXT = /^[^\p{Cc}\p{Cs}]*$/u;
 const MAX_COLUMNS = 30;
 const MAX_SORT_KEYS = 10;
 const MAX_LABEL = 100;
@@ -53,7 +57,7 @@ const FORM_LENGTH = 5;
 const columnSchema = z
   .object({
     key: z.string().regex(/^[A-Za-z][A-Za-z0-9]*$/),
-    labelKey: z.string().min(1).max(MAX_LABEL),
+    labelKey: z.string().min(1).max(MAX_LABEL).regex(PLAIN_TEXT),
     kind: z.enum(['sum', 'derived', 'gamesBack']),
     expr: z.string().optional(),
     format: z.enum(['int', 'dec1', 'dec3']),

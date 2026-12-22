@@ -573,6 +573,21 @@ describe('Competitions, seasons, divisions, squads and fixtures', () => {
     });
 
     it.each([
+      ['a NUL character', 'a\u0000b'],
+      ['a lone high surrogate', 'a\ud800b'],
+      ['a lone low surrogate', 'a\udc00b'],
+      ['a newline', 'a\nb'],
+    ])('a labelKey with %s is 400 seasons.invalidTableConfig, not a 500', async (_n, labelKey) => {
+      const s = await mkSeason((await mkCompetition()).id);
+      const config = {
+        ...footballTable,
+        columns: footballTable.columns.map((c, i) => (i === 0 ? { ...c, labelKey } : c)),
+      };
+      const res = await put(s.id, { config }).expect(400);
+      expect(res.body).toEqual({ message: 'seasons.invalidTableConfig' });
+    });
+
+    it.each([
       ['string', 'x'],
       ['number', 5],
       ['array', []],
@@ -1556,10 +1571,56 @@ describe('Competitions, seasons, divisions, squads and fixtures', () => {
         otherFixtures[0]?.id ?? '',
         "x'y",
         'a'.repeat(65),
+        Buffer.from('{"k":"x","i":"y"}').toString('base64url'),
+        Buffer.from('not json').toString('base64url'),
+        Buffer.from('{"k":"2027-03-06T13:00:00.000Z"}').toString('base64url'),
+        Buffer.from('[]').toString('base64url'),
+        '',
       ]) {
         const res = await list(`?cursor=${encodeURIComponent(cursor)}`).expect(400);
         expect(res.body).toEqual({ message: 'fixtures.invalidCursor' });
       }
+    });
+
+    it('a cursor is opaque and a foreign position cannot reveal another division', async () => {
+      const first = await list('?limit=1').expect(200);
+      const cursor = (first.body as FixturePage).nextCursor as string;
+      expect(all.map((f) => f.id)).not.toContain(cursor);
+      // Same shape of cursor, pointing at the other org's fixture position.
+      const foreign = Buffer.from(
+        JSON.stringify({ k: '2000-01-01T00:00:00.000Z', i: otherFixtureId }),
+      ).toString('base64url');
+      const res = await list(`?cursor=${foreign}&limit=100`).expect(200);
+      const ids = (res.body as FixturePage).items.map((f) => f.id);
+      expect(ids).not.toContain(otherFixtureId);
+      expect(new Set(ids)).toEqual(new Set(all.map((f) => f.id)));
+    });
+
+    it('moving the cursor fixture between pages does not skip rows', async () => {
+      const s = await setup(5);
+      const everything = await generated(s.division.id);
+      const listIn = (q: string) =>
+        http()
+          .get(`${base()}/divisions/${s.division.id}/fixtures${q}`)
+          .set(...as(owner));
+      const p1 = (await listIn('?limit=3').expect(200)).body as FixturePage;
+      const last = p1.items[2] as FixtureBody;
+      // Move the cursor fixture far into the future.
+      await http()
+        .patch(`${base()}/fixtures/${last.id}`)
+        .set(...as(owner))
+        .send({ kickoffDate: '2027-12-01' })
+        .expect(200);
+      const rest: string[] = [];
+      let cursor: string | null = p1.nextCursor;
+      while (cursor) {
+        const page = (await listIn(`?limit=2&cursor=${cursor}`).expect(200)).body as FixturePage;
+        rest.push(...page.items.map((f) => f.id));
+        cursor = page.nextCursor;
+      }
+      const seen = new Set([...p1.items.map((f) => f.id), ...rest]);
+      expect(seen).toEqual(new Set(everything.map((f) => f.id)));
+      expect(new Set(rest).size).toBe(rest.length);
     });
 
     it('404 divisions.notFound for foreign or malformed divisions', async () => {
@@ -1714,6 +1775,19 @@ describe('Competitions, seasons, divisions, squads and fixtures', () => {
         200,
       );
       expect((both.body as FixtureBody).kickoffAt).toBe('2027-04-02T07:05:00.000Z');
+    });
+
+    it('concurrent date-only and time-only edits both stick', async () => {
+      for (let i = 0; i < 5; i++) {
+        const f = await oneFixture(); // 2027-03-06 15:00 Harare
+        const [a, b] = await Promise.all([
+          patch(f.id, { kickoffDate: '2027-04-10' }),
+          patch(f.id, { kickoffTime: '18:30' }),
+        ]);
+        expect([a.status, b.status]).toEqual([200, 200]);
+        const row = await db.fixture.findUniqueOrThrow({ where: { id: f.id } });
+        expect(row.kickoffAt.toISOString()).toBe('2027-04-10T16:30:00.000Z');
+      }
     });
 
     it('around local midnight the UTC date differs, but the local date is kept', async () => {

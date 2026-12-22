@@ -760,6 +760,30 @@ describe('Sports catalogue, venues, teams and players', () => {
         .expect(400);
     });
 
+    it.each([
+      ['NUL', 'a\u0000b'],
+      ['lone high surrogate', 'a\ud800b'],
+      ['lone low surrogate', 'a\udc00b'],
+    ])('rejects a team name with %s (400, not a 500)', async (_n, name) => {
+      await http()
+        .post(`${base()}/teams`)
+        .set(...as(owner))
+        .send({ name, sport: 'football', gender: 'MEN' })
+        .expect(400);
+      await http()
+        .post(`${base()}/players`)
+        .set(...as(owner))
+        .send({ firstName: name, lastName: 'B', gender: 'MALE' })
+        .expect(400);
+    });
+
+    it('a player search that decodes to a lone surrogate is never a 500', async () => {
+      const res = await http()
+        .get(`${base()}/players?q=a%ED%A0%80b`)
+        .set(...as(owner));
+      expect(res.status).toBeLessThan(500);
+    });
+
     it('accepts a leap day and today', async () => {
       await mkPlayer({ dateOfBirth: '2004-02-29' });
       await mkPlayer({ dateOfBirth: new Date().toISOString().slice(0, 10) });

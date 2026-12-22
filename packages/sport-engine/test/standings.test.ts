@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
-import { EquationError, computeStandings, tableConfigSchema, validateTableConfig } from '../src';
+import { BASE_VARIABLES, EquationError, computeStandings, tableConfigSchema, validateTableConfig } from '../src';
 import type { CompletedMatch, SideResult, TableColumn, TableConfig } from '../src';
 
 const col = (key: string, kind: TableColumn['kind'], expr?: string): TableColumn => ({
@@ -527,6 +527,10 @@ describe('validateTableConfig and tableConfigSchema', () => {
     ['key starting with digit', mut((c) => { c.columns.push(col('1x', 'sum', 'W')); })],
     ['empty labelKey', mut((c) => { (c.columns[0] as TableColumn).labelKey = ''; })],
     ['long labelKey', mut((c) => { (c.columns[0] as TableColumn).labelKey = 'x'.repeat(101); })],
+    ['labelKey with a NUL character', mut((c) => { (c.columns[0] as TableColumn).labelKey = 'a\u0000b'; })],
+    ['labelKey with a control character', mut((c) => { (c.columns[0] as TableColumn).labelKey = 'a\nb'; })],
+    ['labelKey with a lone high surrogate', mut((c) => { (c.columns[0] as TableColumn).labelKey = 'a\ud800b'; })],
+    ['labelKey with a lone low surrogate', mut((c) => { (c.columns[0] as TableColumn).labelKey = 'a\udc00b'; })],
     ['sum without expr', mut((c) => { c.columns[0] = { key: 'P', labelKey: 'p', kind: 'sum', format: 'int' }; })],
     ['gamesBack with expr', mut((c) => { c.columns.push(col('GB', 'gamesBack', 'W')); })],
     ['no PTS', mut((c) => { c.columns = c.columns.filter((x) => x.key !== 'PTS'); c.sort = [{ column: 'P', dir: 'desc' }]; })],
@@ -538,6 +542,15 @@ describe('validateTableConfig and tableConfigSchema', () => {
   ];
   it.each(bad)('rejects %s with a ZodError', (_name, cfg) => {
     expect(() => validateTableConfig(cfg, names)).toThrow(ZodError);
+  });
+
+  it('still accepts plain-text labels, including astral characters', () => {
+    const cfg = mut((c) => { (c.columns[0] as TableColumn).labelKey = 'Pts \u00e9 \u{1F600}'; });
+    expect(tableConfigSchema.safeParse(cfg).success).toBe(true);
+  });
+
+  it('exports the base variable names', () => {
+    expect([...BASE_VARIABLES]).toEqual(['P', 'W', 'D', 'L', 'F', 'A']);
   });
 
   it('rejects unknown properties (strict)', () => {
