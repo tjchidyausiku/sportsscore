@@ -60,4 +60,12 @@ describe('i18n', () => {
     expect(isLocale('')).toBe(false);
     expect(isLocale('constructor')).toBe(false);
   });
+
+  it('uses unambiguous labels for football goals and league points columns', () => {
+    const t = createTranslator('en');
+    expect(t('sports.football.column.F')).toBe('Goals for');
+    expect(t('sports.football.column.A')).toBe('Goals against');
+    expect(t('sports.rugby.column.PTS')).toBe('League points');
+    expect(t('sports.basketball.column.PTS')).toBe('League points');
+  });
 });

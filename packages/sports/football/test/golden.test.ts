@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeStandings } from '@ss/sport-engine';
+import { computeStandings, reduceMatch } from '@ss/sport-engine';
 import type { CompletedMatch, FantasyContext, PlayerLine } from '@ss/sport-engine';
 import { football } from '../src';
 
@@ -75,5 +75,31 @@ describe('football fantasy', () => {
   it('penalties for misses, cards and own goals', () => {
     const stats = { penaltyMisses: 1, yellowCards: 1, redCards: 1, ownGoals: 1 };
     expect(pts(line({ minutesPlayed: 90, stats }), ctx({ group: 'FWD', sideConceded: 1 }))).toBe(2 - 2 - 1 - 3 - 2);
+  });
+});
+
+describe('football match reduction', () => {
+  const lineups = {
+    home: [{ playerId: 'h', starter: true, position: 'DEF' }],
+    away: [{ playerId: 'a', starter: true, position: 'FWD' }],
+  };
+  it('an own goal gives the opponent the goal', () => {
+    const r = reduceMatch(football, {
+      lineups,
+      events: [{ id: 'e', seq: 1, type: 'ownGoal', side: 'home', playerId: 'h', clockMs: 600000 }],
+    });
+    expect(r.home.score).toBe(0);
+    expect(r.away.score).toBe(1);
+    expect(r.players.find((p) => p.playerId === 'h')?.stats).toMatchObject({ ownGoals: 1 });
+  });
+  it('a red card sets sentOff and stops minutes', () => {
+    const r = reduceMatch(football, {
+      lineups,
+      events: [{ id: 'e', seq: 1, type: 'redCard', side: 'home', playerId: 'h', clockMs: 30 * 60000 }],
+    });
+    const h = r.players.find((p) => p.playerId === 'h');
+    expect(h?.sentOff).toBe(true);
+    expect(h?.minutesPlayed).toBe(30);
+    expect(r.players.find((p) => p.playerId === 'a')?.minutesPlayed).toBe(90);
   });
 });

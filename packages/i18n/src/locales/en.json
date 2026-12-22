@@ -88,7 +88,7 @@
   "sports.basketball.column.PD": "Points difference",
   "sports.basketball.column.PCT": "Win percentage",
   "sports.basketball.column.GB": "Games back",
-  "sports.basketball.column.PTS": "Points",
+  "sports.basketball.column.PTS": "League points",
   "sports.basketball.side.score": "Score",
   "sports.football": "Football",
   "sports.football.position.GK": "Goalkeeper",
@@ -106,8 +106,8 @@
   "sports.football.column.W": "Won",
   "sports.football.column.D": "Drawn",
   "sports.football.column.L": "Lost",
-  "sports.football.column.F": "For",
-  "sports.football.column.A": "Against",
+  "sports.football.column.F": "Goals for",
+  "sports.football.column.A": "Goals against",
   "sports.football.column.GD": "Goal difference",
   "sports.football.column.PTS": "Points",
   "sports.football.side.score": "Score",
@@ -162,7 +162,7 @@
   "sports.rugby.column.TF": "Tries for",
   "sports.rugby.column.TB": "Try bonus",
   "sports.rugby.column.LB": "Losing bonus",
-  "sports.rugby.column.PTS": "Points",
+  "sports.rugby.column.PTS": "League points",
   "sports.rugby.side.score": "Score",
   "sports.rugby.side.tries": "Tries"
 }

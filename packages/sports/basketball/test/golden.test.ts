@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeStandings } from '@ss/sport-engine';
+import { computeStandings, reduceMatch } from '@ss/sport-engine';
 import type { CompletedMatch, FantasyContext, PlayerLine } from '@ss/sport-engine';
 import { basketball } from '../src';
 
@@ -46,5 +46,16 @@ describe('basketball fantasy', () => {
   it('steals, blocks and turnovers; missing stats are 0', () => {
     expect(basketball.fantasy.pointsFor(line({ stats: { steals: 2, blocks: 1, turnovers: 3 } }), ctx)).toBe(6 + 3 - 3);
     expect(basketball.fantasy.pointsFor(line({}), ctx)).toBe(0);
+  });
+});
+
+describe('basketball match reduction', () => {
+  it('a three-pointer scores 3 and credits points, field goal and three-pointer', () => {
+    const r = reduceMatch(basketball, {
+      lineups: { home: [{ playerId: 'p', starter: true }], away: [] },
+      events: [{ id: 'e', seq: 1, type: 'threePointer', side: 'home', playerId: 'p', clockMs: 1000 }],
+    });
+    expect(r.home.score).toBe(3);
+    expect(r.players[0]?.stats).toMatchObject({ points: 3, fieldGoals: 1, threePointers: 1 });
   });
 });
