@@ -1,5 +1,12 @@
 import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { createSportRegistry, type SportDefinition } from '@ss/sport-engine';
+import { SPORTS } from '@ss/sports';
 import request from 'supertest';
+import { configureApp } from '../src/app';
+import { AppModule } from '../src/app.module';
+import type { AppConfig } from '../src/config';
+import { SPORT_REGISTRY } from '../src/sports/sport-registry.provider';
 
 /** Shared e2e helpers: boot is done by each spec via createApp(loadConfig()). */
 
@@ -85,4 +92,25 @@ export async function inviteTokenFor(to: string, webOrigin: string): Promise<str
   const match = /^[A-Za-z0-9_-]+/.exec(body.slice(at + prefix.length));
   if (!match) throw new Error('malformed invite link');
   return match[0];
+}
+
+// --- App with extra sports ------------------------------------------------
+
+/**
+ * The app with its sport registry replaced (Nest's `overrideProvider`), so a test
+ * can prove a new sport needs only a definition: no migration, no API change.
+ */
+export async function createAppWithSports(
+  config: AppConfig,
+  extra: SportDefinition[],
+): Promise<INestApplication> {
+  const registry = createSportRegistry([...SPORTS.list(), ...extra]);
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule.forRoot(config)] })
+    .overrideProvider(SPORT_REGISTRY)
+    .useValue(registry)
+    .compile();
+  const app = moduleRef.createNestApplication({ logger: ['error', 'warn'] });
+  configureApp(app, config);
+  await app.init();
+  return app;
 }

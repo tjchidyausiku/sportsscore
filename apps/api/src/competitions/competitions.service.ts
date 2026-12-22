@@ -11,6 +11,8 @@ import {
 } from '@ss/sport-engine';
 import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
 import { toTeamView, type TeamView } from '../club/teams.service';
+import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
+import { StandingsQueueService } from '../matches/standings-queue.service';
 import { requireSport, SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import {
   COMPETITION_NOT_FOUND,
@@ -18,7 +20,6 @@ import {
   DIVISION_NOT_FOUND,
   fromDateOnly,
   invalid,
-  lockDivision,
   lockSeason,
   PLAYER_NOT_FOUND,
   SEASON_NOT_FOUND,
@@ -111,7 +112,10 @@ const divisionView = (d: Prisma.DivisionGetPayload<object>): DivisionView => ({
 
 @Injectable()
 export class CompetitionsService {
-  constructor(@Inject(SPORT_REGISTRY) private readonly registry: SportRegistry) {}
+  constructor(
+    @Inject(SPORT_REGISTRY) private readonly registry: SportRegistry,
+    private readonly queue: StandingsQueueService,
+  ) {}
 
   // ---------------------------------------------------------- competitions
 
@@ -227,14 +231,24 @@ export class CompetitionsService {
       value = parsed.data as unknown as Prisma.InputJsonValue;
     }
     try {
-      const row = await ctx.db.$transaction(async (tx) => {
+      const { row, bumped } = await ctx.db.$transaction(async (tx) => {
+        // Lock order: the season's divisions (by id), then the season row.
+        const divisions = await tx.division.findMany({
+          where: { seasonId },
+          select: { id: true },
+        });
+        const bumpedNow = await bumpDivisions(
+          tx,
+          divisions.map((d) => d.id),
+        );
         const updated = await tx.season.update({
           where: { id: seasonId },
           data: { tableConfig: value },
         });
         await audit(tx, ctx, 'season.tableConfig', 'Season', seasonId, { custom: config !== null });
-        return updated;
+        return { row: updated, bumped: bumpedNow };
       });
+      await enqueueBumped(this.queue, ctx.orgId, bumped);
       return seasonView(row);
     } catch (err) {
       if (prismaCode(err) === 'P2025') throw notFound(SEASON_NOT_FOUND);
@@ -304,9 +318,11 @@ export class CompetitionsService {
 
   /** Replaces the entries. Runs under the division's row lock, like fixture generation. */
   async setEntries(ctx: ClubCtx, divisionId: string, teamIds: string[]): Promise<TeamView[]> {
+    let bumped: BumpedDivision[];
     try {
-      await ctx.db.$transaction(async (tx) => {
-        await lockDivision(tx, divisionId);
+      bumped = await ctx.db.$transaction(async (tx) => {
+        // Raising the version takes the division's row lock, like lockDivision does.
+        const raised = await bumpDivisions(tx, [divisionId]);
         if (new Set(teamIds).size !== teamIds.length) throw invalid('divisions.duplicateTeams');
         const sport = await sportOfDivision(tx, divisionId);
         if (!teamIds.every(isId)) throw notFound(TEAM_NOT_FOUND);
@@ -352,11 +368,13 @@ export class CompetitionsService {
           added: added.sort(compareText),
           removed: removed.sort(compareText),
         });
+        return raised;
       });
     } catch (err) {
       if (prismaCode(err) === 'P2003') throw notFound(TEAM_NOT_FOUND);
       throw err;
     }
+    await enqueueBumped(this.queue, ctx.orgId, bumped);
     return this.readEntries(ctx.db, divisionId);
   }
 

@@ -59,7 +59,10 @@ describe('TeamsService.create', () => {
       },
     });
   const svc = () =>
-    new TeamsService({ get: () => undefined, list: () => [{ key: 'football' }] } as never);
+    new TeamsService(
+      { get: () => undefined, list: () => [{ key: 'football' }] } as never,
+      { enqueue: async () => undefined } as never,
+    );
 
   it('maps P2002 to 409 teams.duplicate', async () => {
     const err = await svc()

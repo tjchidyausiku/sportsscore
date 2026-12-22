@@ -30,6 +30,16 @@ describe('loadConfig', () => {
     );
   });
 
+  it('defaults QUEUE_PREFIX to ss and accepts an override', () => {
+    expect(loadConfig(valid).QUEUE_PREFIX).toBe('ss');
+    expect(loadConfig({ ...valid, QUEUE_PREFIX: 'ss-test' }).QUEUE_PREFIX).toBe('ss-test');
+  });
+
+  it('rejects a QUEUE_PREFIX that is empty or has unsafe characters', () => {
+    expect(() => loadConfig({ ...valid, QUEUE_PREFIX: '' })).toThrow(/QUEUE_PREFIX/);
+    expect(() => loadConfig({ ...valid, QUEUE_PREFIX: 'a b*' })).toThrow(/QUEUE_PREFIX/);
+  });
+
   it('coerces PORT and rejects invalid values', () => {
     expect(loadConfig({ ...valid, PORT: '5000' }).PORT).toBe(5000);
     expect(() => loadConfig({ ...valid, PORT: 'abc' })).toThrow(/PORT/);

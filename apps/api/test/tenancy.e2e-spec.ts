@@ -29,6 +29,7 @@ describe('Tenancy (OrgAccessGuard)', () => {
   // Not playerA: the players routes archive that one, and archived players can't join squads.
   let squadPlayerA: string;
   let footballTeamsA: string[];
+  let eventA: string;
 
   const http = () => request(app.getHttpServer());
 
@@ -317,6 +318,93 @@ describe('Tenancy (OrgAccessGuard)', () => {
       ],
       ['GET /v1/orgs/:orgId/fixtures/:fixtureId', 200, get(() => `/fixtures/${fixtureA}`)],
       [
+        'PUT /v1/orgs/:orgId/fixtures/:fixtureId/lineups/:teamId',
+        200,
+        send(
+          'put',
+          () => `/fixtures/${fixtureA}/lineups/${footballTeamsA[0]}`,
+          () => ({ entries: [{ playerId: squadPlayerA, starter: true }] }),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/fixtures/:fixtureId/lineups/:teamId',
+        200,
+        get(() => `/fixtures/${fixtureA}/lineups/${footballTeamsA[0]}`),
+      ],
+      [
+        'POST /v1/orgs/:orgId/fixtures/:fixtureId/events',
+        201,
+        send(
+          'post',
+          () => `/fixtures/${fixtureA}/events`,
+          () => ({
+            type: 'goal',
+            teamId: footballTeamsA[0],
+            playerId: squadPlayerA,
+            clockMs: 1000,
+          }),
+        ),
+      ],
+      [
+        'POST /v1/orgs/:orgId/fixtures/:fixtureId/events/:eventId/void',
+        200,
+        send(
+          'post',
+          () => `/fixtures/${fixtureA}/events/${eventA}/void`,
+          () => ({}),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/fixtures/:fixtureId/events',
+        200,
+        get(() => `/fixtures/${fixtureA}/events`),
+      ],
+      [
+        'PUT /v1/orgs/:orgId/fixtures/:fixtureId/result',
+        200,
+        send(
+          'put',
+          () => `/fixtures/${fixtureA}/result`,
+          () => ({ home: { score: 1 }, away: { score: 0 } }),
+        ),
+      ],
+      [
+        'POST /v1/orgs/:orgId/fixtures/:fixtureId/result/from-events',
+        200,
+        send(
+          'post',
+          () => `/fixtures/${fixtureA}/result/from-events`,
+          () => ({}),
+        ),
+      ],
+      [
+        'DELETE /v1/orgs/:orgId/fixtures/:fixtureId/result',
+        200,
+        (orgId, token) =>
+          http()
+            .delete(`/v1/orgs/${orgId}/fixtures/${fixtureA}/result`)
+            .set(...bearer(token)),
+      ],
+      [
+        'GET /v1/orgs/:orgId/divisions/:divisionId/standings',
+        200,
+        get(() => `/divisions/${divisionA}/standings`),
+      ],
+      [
+        'POST /v1/orgs/:orgId/divisions/:divisionId/adjustments',
+        201,
+        send(
+          'post',
+          () => `/divisions/${divisionA}/adjustments`,
+          () => ({ teamId: footballTeamsA[0], column: 'PTS', delta: -1, reason: 'Tenancy check' }),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/divisions/:divisionId/adjustments',
+        200,
+        get(() => `/divisions/${divisionA}/adjustments`),
+      ],
+      [
         'PATCH /v1/orgs/:orgId/fixtures/:fixtureId',
         200,
         send(
@@ -383,6 +471,13 @@ describe('Tenancy (OrgAccessGuard)', () => {
       })
       .expect(201);
     fixtureA = (generated.body as { id: string }[])[0]?.id ?? '';
+    // The void route needs an event; the events route logs more later.
+    const logged = await http()
+      .post(`/v1/orgs/${orgA}/fixtures/${fixtureA}/events`)
+      .set(...bearer(ownerA.accessToken))
+      .send({ type: 'goal', teamId: footballTeamsA[0], playerId: squadPlayerA, clockMs: 500 })
+      .expect(201);
+    eventA = (logged.body as { id: string }).id;
   });
 
   afterAll(async () => {

@@ -198,5 +198,19 @@
   "fixtures.invalidCursor": "That page cursor is not valid",
   "fixtures.useResultEndpoint": "Enter or correct the result to complete a fixture or change a completed one",
   "fixtures.invalidStatus": "The fixture can't change to that status",
-  "fixtures.statusChanged": "The fixture status was changed by someone else. Reload and try again."
+  "fixtures.statusChanged": "The fixture status was changed by someone else. Reload and try again.",
+  "fixtures.notPlayable": "This fixture is postponed or cancelled, so it can't take a result or events",
+  "fixtures.teamNotInFixture": "That team is not playing in this fixture",
+  "results.invalid": "Each side needs a whole-number score from 0 to 99999, plus only the fields this sport uses",
+  "results.drawNotAllowed": "This sport does not allow a drawn result",
+  "results.notEntered": "This fixture has no result to clear",
+  "results.eventNotFound": "Event not found on this fixture",
+  "results.duplicatePlayer": "A player can only be in one lineup of a fixture, once",
+  "results.invalidClock": "An event's clock must be a whole number of milliseconds from the start",
+  "results.unknownAction": "That event type does not exist in this sport",
+  "results.playerRequired": "This event needs a player (a substitution needs the player coming on too)",
+  "results.playerNotInLineup": "An event names a player who is not in that team's lineup",
+  "results.positionCannotScore": "A player in that position cannot do this",
+  "standings.invalidColumn": "Adjustments can only change a total column of the table",
+  "standings.teamNotInDivision": "That team is not entered in this division"
 }

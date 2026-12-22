@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
+import { MatchesModule } from '../matches/matches.module';
 import { OrgsModule } from '../orgs/orgs.module';
 import { SportsModule } from '../sports/sports.module';
 import { PlayersController } from './players.controller';
@@ -10,7 +11,7 @@ import { VenuesController } from './venues.controller';
 import { VenuesService } from './venues.service';
 
 @Module({
-  imports: [AuthModule, OrgsModule, SportsModule],
+  imports: [AuthModule, OrgsModule, SportsModule, MatchesModule],
   controllers: [VenuesController, TeamsController, PlayersController],
   providers: [VenuesService, TeamsService, PlayersService],
 })

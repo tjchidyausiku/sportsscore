@@ -17,6 +17,7 @@ import {
   FIXTURE_NOT_FOUND,
   invalid,
   lockDivision,
+  lockFixture,
   orgTimezone,
   requireVenue,
   TEAM_NOT_FOUND,
@@ -29,6 +30,8 @@ import type {
   UpdateFixtureDto,
 } from './dto';
 import { isSupportedDate, localParts, roundKickoff } from './fixture-time';
+import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
+import { StandingsQueueService } from '../matches/standings-queue.service';
 
 export interface FixtureView {
   id: string;
@@ -53,7 +56,7 @@ export interface FixturePage {
 
 const DEFAULT_LIMIT = 50;
 
-const WITH_NAMES = {
+export const WITH_NAMES = {
   homeTeam: { select: { id: true, name: true, sport: true } },
   awayTeam: { select: { id: true, name: true } },
   venue: { select: { id: true, name: true } },
@@ -61,7 +64,7 @@ const WITH_NAMES = {
 
 type FixtureRow = Prisma.FixtureGetPayload<{ include: typeof WITH_NAMES }>;
 
-function toView(f: FixtureRow): FixtureView {
+export function toView(f: FixtureRow): FixtureView {
   return {
     id: f.id,
     divisionId: f.divisionId,
@@ -149,12 +152,19 @@ function decodeCursor(cursor: string): { kickoffAt: Date; id: string } {
   return { kickoffAt, id: i };
 }
 
+/** One fixture as the API shows it, or 404 fixtures.notFound. */
+export async function readFixtureView(db: TenantTx, id: string): Promise<FixtureView> {
+  const row = await db.fixture.findUnique({ where: { id }, include: WITH_NAMES });
+  if (!row) throw notFound(FIXTURE_NOT_FOUND);
+  return toView(row);
+}
+
 @Injectable()
 export class FixturesService {
-  private async readOne(db: TenantTx, id: string): Promise<FixtureView> {
-    const row = await db.fixture.findUnique({ where: { id }, include: WITH_NAMES });
-    if (!row) throw notFound(FIXTURE_NOT_FOUND);
-    return toView(row);
+  constructor(private readonly queue: StandingsQueueService) {}
+
+  private readOne(db: TenantTx, id: string): Promise<FixtureView> {
+    return readFixtureView(db, id);
   }
 
   async get(ctx: ClubCtx, id: string): Promise<FixtureView> {
@@ -314,11 +324,14 @@ export class FixturesService {
       dto.kickoffDate !== undefined || dto.kickoffTime !== undefined
         ? await orgTimezone(ctx)
         : null;
+    let outcome: { view: FixtureView; bumped: BumpedDivision[] };
     try {
-      return await this.updateIn(ctx, id, dto, timeZone);
+      outcome = await this.updateIn(ctx, id, dto, timeZone);
     } catch (err) {
       throw mapForeignKey(err);
     }
+    await enqueueBumped(this.queue, ctx.orgId, outcome.bumped);
+    return outcome.view;
   }
 
   private updateIn(
@@ -326,32 +339,36 @@ export class FixturesService {
     id: string,
     dto: UpdateFixtureDto,
     timeZone: string | null,
-  ): Promise<FixtureView> {
+  ): Promise<{ view: FixtureView; bumped: BumpedDivision[] }> {
     return ctx.db.$transaction(async (tx) => {
       if (timeZone !== null) {
         // A date-only and a time-only edit each read the other half from the row, so
-        // they must not overlap: take the fixture's row lock before reading it.
-        const locked = await tx.fixture.updateMany({
-          where: { id },
-          data: { updatedAt: new Date() },
-        });
-        if (locked.count === 0) throw notFound(FIXTURE_NOT_FOUND);
+        // they must not overlap: take the fixture's row lock before reading it. A
+        // completed fixture's kickoff feeds the table, so lock order is the same as
+        // for results: the division first, then the fixture.
+        const where = await tx.fixture.findUnique({ where: { id }, select: { divisionId: true } });
+        if (!where) throw notFound(FIXTURE_NOT_FOUND);
+        await lockDivision(tx, where.divisionId);
+        await lockFixture(tx, id);
       }
       const current = await tx.fixture.findUnique({
         where: { id },
-        select: { status: true, kickoffAt: true },
+        select: { status: true, kickoffAt: true, divisionId: true },
       });
       if (!current) throw notFound(FIXTURE_NOT_FOUND);
       const data: Prisma.FixtureUncheckedUpdateManyInput = {};
+      let kickoffChanged = false;
 
       if (timeZone !== null) {
         // A missing part stays as it is shown in the org's zone.
         const shown = localParts(current.kickoffAt, timeZone);
-        data.kickoffAt = kickoff(
+        const next = kickoff(
           dto.kickoffDate ?? shown.date,
           dto.kickoffTime ?? shown.time,
           timeZone,
         );
+        data.kickoffAt = next;
+        kickoffChanged = next.getTime() !== current.kickoffAt.getTime();
       }
       if (dto.venueId !== undefined) {
         if (dto.venueId !== null) await requireVenue(tx, dto.venueId);
@@ -361,7 +378,7 @@ export class FixturesService {
         checkStatusMove(current.status, dto.status);
         data.status = dto.status;
       }
-      if (Object.keys(data).length === 0) return this.readOne(tx, id);
+      if (Object.keys(data).length === 0) return { view: await this.readOne(tx, id), bumped: [] };
 
       if (data.status !== undefined) {
         // Only if nobody changed the status since it was read.
@@ -375,11 +392,16 @@ export class FixturesService {
       } else {
         await tx.fixture.update({ where: { id }, data });
       }
+      // A completed fixture's kickoff orders the table's form and head-to-head columns.
+      const bumped =
+        kickoffChanged && current.status === 'COMPLETED'
+          ? await bumpDivisions(tx, [current.divisionId])
+          : [];
       await audit(tx, ctx, 'fixture.update', 'Fixture', id, {
         fields: fieldNames(data),
         ...(data.status === undefined ? {} : { statusFrom: current.status, statusTo: dto.status }),
       } as Prisma.InputJsonObject);
-      return this.readOne(tx, id);
+      return { view: await this.readOne(tx, id), bumped };
     });
   }
 }

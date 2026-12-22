@@ -40,7 +40,7 @@ const gen = {
 const keyOf = (e: unknown) => (e as NotFoundException).getResponse();
 
 describe('fixture writes: a foreign key that fails because a row vanished', () => {
-  const svc = () => new FixturesService();
+  const svc = () => new FixturesService({ enqueue: async () => undefined } as never);
 
   it.each([
     ['update', (e: unknown) => svc().update(ctx(e), 'f1', { venueId: 'v1' })],

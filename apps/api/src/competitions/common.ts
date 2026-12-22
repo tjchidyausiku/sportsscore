@@ -30,6 +30,28 @@ export async function lockDivision(tx: TenantTx, divisionId: string): Promise<vo
   if (touched.count === 0) throw notFound(DIVISION_NOT_FOUND);
 }
 
+/**
+ * Lock several divisions in one fixed order (by id), so two transactions that
+ * need the same divisions can never wait on each other. 404 when any is missing.
+ */
+export async function lockDivisions(tx: TenantTx, divisionIds: readonly string[]): Promise<void> {
+  for (const id of [...new Set(divisionIds)].sort(compareText)) await lockDivision(tx, id);
+}
+
+/**
+ * Updates the Fixture row, taking its row lock until the transaction ends. Take it
+ * before reading a fixture you are about to change, and only after the division
+ * locks (Division rows by id, then the Fixture row, then writes). 404 when missing.
+ */
+export async function lockFixture(tx: TenantTx, fixtureId: string): Promise<void> {
+  if (!isId(fixtureId)) throw notFound(FIXTURE_NOT_FOUND);
+  const touched = await tx.fixture.updateMany({
+    where: { id: fixtureId },
+    data: { updatedAt: new Date() },
+  });
+  if (touched.count === 0) throw notFound(FIXTURE_NOT_FOUND);
+}
+
 /** Same for a season (squads). */
 export async function lockSeason(tx: TenantTx, seasonId: string): Promise<void> {
   if (!isId(seasonId)) throw notFound(SEASON_NOT_FOUND);

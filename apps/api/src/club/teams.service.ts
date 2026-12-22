@@ -1,6 +1,8 @@
 import { ConflictException, Inject, Injectable } from '@nestjs/common';
 import type { Prisma } from '@ss/db';
 import type { SportRegistry } from '@ss/sport-engine';
+import { bumpDivisions, enqueueBumped } from '../matches/results-version';
+import { StandingsQueueService } from '../matches/standings-queue.service';
 import { requireSport, SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import { audit, fieldNames, isId, notFound, prismaCode, type ClubCtx } from './common';
 import type { CreateTeamDto, ListTeamsQuery, UpdateTeamDto } from './dto';
@@ -41,7 +43,10 @@ export function toTeamView(t: TeamRow): TeamView {
 
 @Injectable()
 export class TeamsService {
-  constructor(@Inject(SPORT_REGISTRY) private readonly registry: SportRegistry) {}
+  constructor(
+    @Inject(SPORT_REGISTRY) private readonly registry: SportRegistry,
+    private readonly queue: StandingsQueueService,
+  ) {}
 
   /** Relation writes are refused by the scoped client, so check the scalar id by hand. */
   private async requireVenue(ctx: ClubCtx, venueId: string): Promise<void> {
@@ -119,11 +124,25 @@ export class TeamsService {
     }
     if (Object.keys(data).length === 0) return this.get(ctx, id);
     try {
-      const row = await ctx.db.$transaction(async (tx) => {
+      const { row, bumped } = await ctx.db.$transaction(async (tx) => {
+        // Tables show team names: a rename recomputes every division the team is in.
+        // Division locks (by id) come before the team row is written.
+        let raised: Awaited<ReturnType<typeof bumpDivisions>> = [];
+        if (dto.name !== undefined) {
+          const entries = await tx.divisionEntry.findMany({
+            where: { teamId: id },
+            select: { divisionId: true },
+          });
+          raised = await bumpDivisions(
+            tx,
+            entries.map((e) => e.divisionId),
+          );
+        }
         const updated = await tx.team.update({ where: { id }, data });
         await audit(tx, ctx, 'team.update', 'Team', id, { fields: fieldNames(data) });
-        return updated;
+        return { row: updated, bumped: raised };
       });
+      await enqueueBumped(this.queue, ctx.orgId, bumped);
       return toTeamView(row);
     } catch (err) {
       throw this.mapWriteError(err);
