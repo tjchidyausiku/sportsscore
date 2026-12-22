@@ -4,6 +4,7 @@ import { createTranslator, type Locale } from '@ss/i18n';
 import { PLAYER_GENDERS } from '@ss/sdk';
 import { useActionState } from 'react';
 import type { FormState } from '@/lib/forms';
+import { FormSelect } from './FormSelect';
 
 interface Props {
   locale: Locale;
@@ -69,8 +70,7 @@ export function PlayerForm({ locale, action, label, submitLabel, initial }: Prop
       </label>
       <label className="field">
         {t('players.gender')}
-        <select
-          className="input"
+        <FormSelect
           name="gender"
           required
           defaultValue={value('gender', initial?.gender ?? 'UNDISCLOSED')}
@@ -80,7 +80,7 @@ export function PlayerForm({ locale, action, label, submitLabel, initial }: Prop
               {t(`players.gender.${g}`)}
             </option>
           ))}
-        </select>
+        </FormSelect>
       </label>
       <label className="field">
         {t('players.dateOfBirth')}

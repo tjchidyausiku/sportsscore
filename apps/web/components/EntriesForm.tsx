@@ -2,11 +2,11 @@
 
 import { createTranslator, type Locale } from '@ss/i18n';
 import { useActionState } from 'react';
-import type { FormState } from '@/lib/forms';
+import type { EntriesState } from '@/lib/forms';
 
 interface Props {
   locale: Locale;
-  action: (state: FormState, form: FormData) => Promise<FormState>;
+  action: (state: EntriesState, form: FormData) => Promise<EntriesState>;
   label: string;
   /**
    * Every team that can be ticked: the sport's active teams plus any entered team
@@ -43,7 +43,8 @@ export function EntriesForm({ locale, action, label, teams, saved }: Props) {
                   type="checkbox"
                   name="teamId"
                   value={team.id}
-                  defaultChecked={team.entered}
+                  // After a failed save: the ticks as posted, not the stored entries.
+                  defaultChecked={state.teamIds?.includes(team.id) ?? team.entered}
                 />
                 {team.name}
                 {team.archived && (

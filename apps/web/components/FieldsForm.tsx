@@ -3,6 +3,7 @@
 import { createTranslator, type Locale } from '@ss/i18n';
 import { useActionState } from 'react';
 import type { FormState } from '@/lib/forms';
+import { FormSelect } from './FormSelect';
 
 /** Labels are already translated by the page: this component only lays the fields out. */
 export type Field =
@@ -67,13 +68,13 @@ export function FieldsForm({ locale, action, label, submitLabel, fields, hint }:
           return (
             <label key={field.name} className="field">
               {field.label}
-              <select className="input" name={field.name} required defaultValue={value}>
+              <FormSelect name={field.name} required defaultValue={value}>
                 {field.options.map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
                   </option>
                 ))}
-              </select>
+              </FormSelect>
             </label>
           );
         }

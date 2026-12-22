@@ -3,12 +3,13 @@
 import { createTranslator, type Locale } from '@ss/i18n';
 import { ORG_TYPES, type OrgType } from '@ss/sdk';
 import { useActionState, useState } from 'react';
-import type { CreateOrgState } from '@/app/[locale]/orgs/new/actions';
+import type { FormState } from '@/lib/forms';
 import { parentsForType, type ParentOption } from '@/lib/parents';
+import { FormSelect } from './FormSelect';
 
 interface Props {
   locale: Locale;
-  action: (state: CreateOrgState, form: FormData) => Promise<CreateOrgState>;
+  action: (state: FormState, form: FormData) => Promise<FormState>;
   /** Orgs the user may attach a child to (see lib/parents.ts). */
   parents: ParentOption[];
   countries: { code: string; name: string }[];
@@ -19,6 +20,10 @@ export function OrgForm({ locale, action, parents, countries }: Props) {
   const [state, formAction, pending] = useActionState(action, {});
   const [type, setType] = useState<OrgType>('LEAGUE');
   const parentOptions = parentsForType(type, parents);
+  // After a failed save the form shows what was posted.
+  const typed = state.values;
+  // A parent belongs to the type it was chosen for: another type starts at "None".
+  const parentId = (typed?.type === type && typed.parentId) || '';
 
   return (
     <form action={formAction} className="flex flex-col gap-4" noValidate>
@@ -29,10 +34,9 @@ export function OrgForm({ locale, action, parents, countries }: Props) {
       )}
       <label className="field">
         {t('orgs.typeLabel')}
-        <select
-          className="input"
+        <FormSelect
           name="type"
-          value={type}
+          defaultValue={typed?.type ?? 'LEAGUE'}
           onChange={(e) => setType(e.target.value as OrgType)}
           required
         >
@@ -41,11 +45,17 @@ export function OrgForm({ locale, action, parents, countries }: Props) {
               {t(`orgs.type.${type}`)}
             </option>
           ))}
-        </select>
+        </FormSelect>
       </label>
       <label className="field">
         {t('orgs.name')}
-        <input className="input" name="name" required maxLength={120} />
+        <input
+          className="input"
+          name="name"
+          required
+          maxLength={120}
+          defaultValue={typed?.name ?? ''}
+        />
       </label>
       <label className="field">
         {t('orgs.slug')}
@@ -53,6 +63,7 @@ export function OrgForm({ locale, action, parents, countries }: Props) {
           className="input"
           name="slug"
           required
+          defaultValue={typed?.slug ?? ''}
           minLength={3}
           maxLength={40}
           pattern="[a-z0-9\-]{3,40}"
@@ -66,26 +77,26 @@ export function OrgForm({ locale, action, parents, countries }: Props) {
       </label>
       <label className="field">
         {t('orgs.country')}
-        <select className="input" name="countryCode" defaultValue="ZW" required>
+        <FormSelect name="countryCode" defaultValue={typed?.countryCode ?? 'ZW'} required>
           {countries.map((c) => (
             <option key={c.code} value={c.code}>
               {c.name}
             </option>
           ))}
-        </select>
+        </FormSelect>
       </label>
       {type !== 'FEDERATION' && (
         <label className="field">
           {t('orgs.parent')}
           {/* Keyed by type: changing the type resets the choice to "None". */}
-          <select key={type} className="input" name="parentId" defaultValue="">
+          <FormSelect key={type} name="parentId" defaultValue={parentId}>
             <option value="">{t('orgs.parentNone')}</option>
             {parentOptions.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
             ))}
-          </select>
+          </FormSelect>
         </label>
       )}
       <button type="submit" className="btn" disabled={pending}>

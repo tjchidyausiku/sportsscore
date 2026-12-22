@@ -326,6 +326,65 @@ test('errors from the API reach the form as translated keys', async ({ page }) =
   expect(err).toMatchObject({ status: 404, message: 'players.notFound' });
 });
 
+test('a refused team or player keeps every choice, and the retry stores them', async ({ page }) => {
+  const { owner, org } = await leagueWithOwner('keep');
+  const venue = await owner.api.venues.create(org.id, { name: 'Keep Park' });
+  await login(page, owner.email);
+
+  await page.goto(`/en/orgs/${org.id}/teams/new`);
+  const team = form(page, 'New team');
+  await team.getByLabel('Sport').selectOption('rugby');
+  await team.getByLabel('Gender').selectOption('WOMEN');
+  await team.getByLabel('Home venue').selectOption(venue.id);
+  await team.getByRole('button', { name: 'Create team' }).click();
+  await expect(team.getByRole('alert')).toBeVisible();
+  await expect(team.getByLabel('Sport')).toHaveValue('rugby');
+  await expect(team.getByLabel('Gender')).toHaveValue('WOMEN');
+  await expect(team.getByLabel('Home venue')).toHaveValue(venue.id);
+  await team.getByLabel('Name', { exact: true }).fill('Keepers');
+  await team.getByRole('button', { name: 'Create team' }).click();
+  await expect(teamRow(page, 'Keepers')).toBeVisible();
+  expect(await owner.api.teams.list(org.id)).toMatchObject([
+    { name: 'Keepers', sport: 'rugby', gender: 'WOMEN', homeVenueId: venue.id },
+  ]);
+
+  await page.goto(`/en/orgs/${org.id}/players/new`);
+  const player = form(page, 'New player');
+  await player.getByLabel('First name').fill('Rudo');
+  await player.getByLabel('Gender').selectOption('FEMALE');
+  await player.getByRole('button', { name: 'Create player' }).click();
+  await expect(player.getByRole('alert')).toBeVisible();
+  await expect(player.getByLabel('Gender')).toHaveValue('FEMALE');
+  await player.getByLabel('Last name').fill('Motsi');
+  await player.getByRole('button', { name: 'Create player' }).click();
+  await expect(page.getByRole('list', { name: 'Players' }).getByText('Rudo Motsi')).toBeVisible();
+  expect((await owner.api.players.list(org.id)).items).toMatchObject([
+    { lastName: 'Motsi', gender: 'FEMALE' },
+  ]);
+});
+
+test('a refused organisation keeps its type, parent and text', async ({ page }) => {
+  const { owner, org } = await leagueWithOwner('orgform');
+  await login(page, owner.email);
+  await page.goto('/en/orgs/new');
+  await page.getByLabel('Type').selectOption('CLUB');
+  await page.getByLabel('Name', { exact: true }).fill('Kept Club');
+  await page.getByLabel('Slug').fill(org.slug);
+  await page.getByLabel('Parent organisation').selectOption(org.id);
+  await page.getByRole('button', { name: 'Create organisation' }).click();
+  await expect(page.locator('form').getByRole('alert')).toHaveText('That slug is already taken');
+  await expect(page.getByLabel('Type')).toHaveValue('CLUB');
+  await expect(page.getByLabel('Parent organisation')).toHaveValue(org.id);
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Kept Club');
+  await expect(page.getByLabel('Slug')).toHaveValue(org.slug);
+
+  await page.getByLabel('Slug').fill(`${org.slug}-c`);
+  await page.getByRole('button', { name: 'Create organisation' }).click();
+  await expect(page).toHaveURL(/\/en\/dashboard$/);
+  const club = (await owner.api.orgs.list()).find((o) => o.slug === `${org.slug}-c`);
+  expect(club).toMatchObject({ type: 'CLUB', name: 'Kept Club', parentId: org.id });
+});
+
 test('the player list pages with the API cursor, kept opaque in the URL', async ({ page }) => {
   const { owner, org } = await leagueWithOwner('paging');
   const names = Array.from({ length: 52 }, (_, i) => `P${String(i).padStart(2, '0')}`);

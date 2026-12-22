@@ -12,6 +12,11 @@ export interface FormState {
   problem?: EquationProblem;
 }
 
+/** The division teams form's state: a failed save hands back the ticked team ids. */
+export interface EntriesState extends Pick<FormState, 'error'> {
+  teamIds?: string[];
+}
+
 export function langOf(locale: string): Locale {
   return isLocale(locale) ? locale : 'en';
 }

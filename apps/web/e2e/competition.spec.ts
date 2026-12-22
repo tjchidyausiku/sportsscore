@@ -301,6 +301,55 @@ test('the entries editor keeps entered teams it would otherwise not show, and of
   expect(saved).toEqual([a!.id, b!.id, c!.id, d!.id].sort());
 });
 
+test('a refused entries save keeps the ticks as they were posted', async ({ page }) => {
+  const { owner, org } = await leagueWithOwner('ticks');
+  const [a, b, c] = await createTeams(owner.api, org.id, ['Ash FC', 'Birch FC', 'Cedar FC']);
+  const { division } = await seasonWithDivision(owner.api, org.id);
+  await owner.api.competitions.setEntries(org.id, division.id, [a!.id, b!.id]);
+  await owner.api.fixtures.generate(org.id, division.id, {
+    doubleRound: false,
+    firstRoundDate: '2027-03-06',
+    daysBetweenRounds: 7,
+    kickoffTime: '15:00',
+    useHomeVenues: false,
+  });
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}/divisions/${division.id}`);
+  const entries = form(page, 'Division teams');
+  // A team that has fixtures can't leave the division.
+  await entries.getByLabel('Birch FC').uncheck();
+  await entries.getByLabel('Cedar FC').check();
+  await entries.getByRole('button', { name: 'Save teams' }).click();
+  await expect(entries.getByRole('alert')).toBeVisible();
+  await expect(entries.getByLabel('Ash FC')).toBeChecked();
+  await expect(entries.getByLabel('Birch FC')).not.toBeChecked();
+  await expect(entries.getByLabel('Cedar FC')).toBeChecked();
+
+  await entries.getByLabel('Birch FC').check();
+  await entries.getByRole('button', { name: 'Save teams' }).click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect(entries.getByRole('alert')).toHaveCount(0);
+  const stored = (await owner.api.competitions.entries(org.id, division.id)).map((t) => t.id);
+  expect(stored.sort()).toEqual([a!.id, b!.id, c!.id].sort());
+});
+
+test('a refused competition keeps the chosen sport, and the retry stores it', async ({ page }) => {
+  const { owner, org } = await leagueWithOwner('sport');
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}/competitions/new`);
+  const create = form(page, 'New competition');
+  await create.getByLabel('Sport').selectOption('rugby');
+  await create.getByRole('button', { name: 'Create competition' }).click();
+  await expect(create.getByRole('alert')).toBeVisible();
+  await expect(create.getByLabel('Sport')).toHaveValue('rugby');
+  await create.getByLabel('Name', { exact: true }).fill('Rugby Cup');
+  await create.getByRole('button', { name: 'Create competition' }).click();
+  await expect(page.getByRole('heading', { name: 'Rugby Cup', level: 2 })).toBeVisible();
+  expect(await owner.api.competitions.list(org.id)).toMatchObject([
+    { name: 'Rugby Cup', sport: 'rugby' },
+  ]);
+});
+
 test('the squad editor keeps members it would otherwise not show, such as archived players', async ({
   page,
 }) => {

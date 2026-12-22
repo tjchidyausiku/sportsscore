@@ -2,22 +2,22 @@
 
 import { redirect } from 'next/navigation';
 import { serverApi } from '@/lib/api';
-import { attempt, invalid, langOf, readForm, type FormState } from '@/lib/forms';
+import { attempt, invalid, langOf, readForm, type EntriesState, type FormState } from '@/lib/forms';
 
 /** Replaces the division's teams with the ticked ones. */
 export async function saveEntries(
   locale: string,
   orgId: string,
   divisionId: string,
-  _prev: FormState,
+  _prev: EntriesState,
   form: FormData,
-): Promise<FormState> {
+): Promise<EntriesState> {
   const lang = langOf(locale);
   const teamIds = form.getAll('teamId').filter((id): id is string => typeof id === 'string');
   const failed = await attempt(lang, {}, async () =>
     (await serverApi({ canSetCookies: true })).competitions.setEntries(orgId, divisionId, teamIds),
   );
-  if (failed) return failed;
+  if (failed) return { error: failed.error, teamIds };
   redirect(`/${lang}/orgs/${orgId}/divisions/${divisionId}?saved=1`);
 }
 

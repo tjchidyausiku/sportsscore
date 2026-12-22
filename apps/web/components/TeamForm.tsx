@@ -4,6 +4,7 @@ import { createTranslator, type Locale } from '@ss/i18n';
 import { TEAM_GENDERS } from '@ss/sdk';
 import { useActionState } from 'react';
 import type { FormState } from '@/lib/forms';
+import { FormSelect } from './FormSelect';
 
 interface Props {
   locale: Locale;
@@ -76,18 +77,13 @@ export function TeamForm({
       {mode === 'create' ? (
         <label className="field">
           {t('teams.sport')}
-          <select
-            className="input"
-            name="sport"
-            required
-            defaultValue={value('sport', sports[0]?.key)}
-          >
+          <FormSelect name="sport" required defaultValue={value('sport', sports[0]?.key)}>
             {sports.map((s) => (
               <option key={s.key} value={s.key}>
                 {s.name}
               </option>
             ))}
-          </select>
+          </FormSelect>
         </label>
       ) : (
         <label className="field">
@@ -106,18 +102,13 @@ export function TeamForm({
       )}
       <label className="field">
         {t('teams.gender')}
-        <select
-          className="input"
-          name="gender"
-          required
-          defaultValue={value('gender', initial?.gender ?? 'MEN')}
-        >
+        <FormSelect name="gender" required defaultValue={value('gender', initial?.gender ?? 'MEN')}>
           {TEAM_GENDERS.map((g) => (
             <option key={g} value={g}>
               {t(`teams.gender.${g}`)}
             </option>
           ))}
-        </select>
+        </FormSelect>
       </label>
       <label className="field">
         {t('teams.ageGroup')}
@@ -134,18 +125,14 @@ export function TeamForm({
       </label>
       <label className="field">
         {t('teams.homeVenue')}
-        <select
-          className="input"
-          name="homeVenueId"
-          defaultValue={value('homeVenueId', initial?.homeVenueId)}
-        >
+        <FormSelect name="homeVenueId" defaultValue={value('homeVenueId', initial?.homeVenueId)}>
           <option value="">{t('teams.homeVenueNone')}</option>
           {venues.map((v) => (
             <option key={v.id} value={v.id}>
               {v.name}
             </option>
           ))}
-        </select>
+        </FormSelect>
       </label>
       <div>
         <button type="submit" className="btn" disabled={pending}>

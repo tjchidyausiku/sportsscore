@@ -360,6 +360,39 @@ test('an admin adds an adjustment from the standings page', async ({ page }) => 
   await expect(adjust.getByLabel('Reason')).toHaveValue('Nothing');
 });
 
+test('a refused adjustment keeps the chosen team and column, and the retry stores them', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('retry');
+  const { division, teams } = await league(owner.api, org.id, 'football', ['Alpha FC', 'Bravo FC']);
+  const bravo = teams.find((t) => t.name === 'Bravo FC')!;
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}/divisions/${division.id}/standings`);
+  const adjust = form(page, 'Add adjustment');
+  // Neither is the first option of its list.
+  await adjust.getByLabel('Team').selectOption(bravo.id);
+  await adjust.getByLabel('Column').selectOption('PTS');
+  await adjust.getByLabel('Reason').fill('Walkover awarded');
+  // Twice: the second failure posts the same choices as the first.
+  for (let i = 0; i < 2; i++) {
+    await adjust.getByLabel('Change').fill('0');
+    const posted = page.waitForResponse((r) => r.request().method() === 'POST');
+    await adjust.getByRole('button', { name: 'Add adjustment' }).click();
+    await posted;
+    await expect(adjust.getByRole('button', { name: 'Add adjustment' })).toBeEnabled();
+    await expect(adjust.getByRole('alert')).toBeVisible();
+    await expect(adjust.getByLabel('Team')).toHaveValue(bravo.id);
+    await expect(adjust.getByLabel('Column')).toHaveValue('PTS');
+  }
+  await adjust.getByLabel('Change').fill('3');
+  await adjust.getByRole('button', { name: 'Add adjustment' }).click();
+  await expect(page.getByRole('list', { name: 'Adjustments' })).toContainText('Walkover awarded');
+  await expect(adjust.getByRole('alert')).toHaveCount(0);
+  const stored = await owner.api.standings.adjustments(org.id, division.id);
+  expect(stored).toHaveLength(1);
+  expect(stored[0]).toMatchObject({ teamId: bravo.id, column: 'PTS', delta: 3 });
+});
+
 test('unknown or foreign fixtures, divisions and seasons are not found', async ({ page }) => {
   const { owner, org } = await leagueWithOwner('mine');
   const other = await leagueWithOwner('theirs');
