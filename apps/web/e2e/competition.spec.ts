@@ -1,0 +1,399 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { ApiClient, DivisionView, SeasonView, TeamView } from '@ss/sdk';
+import {
+  inviteAndReadLink,
+  leagueWithOwner as makeLeague,
+  login,
+  registerViaApi as makeUser,
+} from './helpers';
+
+const leagueWithOwner = (tag: string) => makeLeague('cp', tag);
+
+const nav = (page: Page) => page.getByRole('navigation', { name: 'Organisation' });
+const form = (scope: Page | Locator, name: string) => scope.getByRole('form', { name });
+const round = (page: Page, n: number) =>
+  page.getByRole('list', { name: `Round ${n}`, exact: true });
+
+const TEAM_NAMES = ['Dynamos FC', 'Highlanders FC', 'CAPS United', 'Ngezi Platinum'];
+
+/** Teams of one sport, created in small parallel batches. */
+async function createTeams(
+  api: ApiClient,
+  orgId: string,
+  names: string[],
+  sport = 'football',
+): Promise<TeamView[]> {
+  const teams: TeamView[] = [];
+  for (let i = 0; i < names.length; i += 12) {
+    teams.push(
+      ...(await Promise.all(
+        names
+          .slice(i, i + 12)
+          .map((name) => api.teams.create(orgId, { name, sport, gender: 'MEN' })),
+      )),
+    );
+  }
+  return teams;
+}
+
+/** A football competition with a 2027 season and one division, built through the API. */
+async function seasonWithDivision(
+  api: ApiClient,
+  orgId: string,
+): Promise<{ competitionId: string; season: SeasonView; division: DivisionView }> {
+  const competition = await api.competitions.create(orgId, {
+    name: 'Premier League',
+    sport: 'football',
+  });
+  const season = await api.competitions.createSeason(orgId, competition.id, {
+    name: '2027',
+    startsOn: '2027-03-01',
+    endsOn: '2027-11-30',
+  });
+  const division = await api.competitions.createDivision(orgId, season.id, { name: 'Main' });
+  return { competitionId: competition.id, season, division };
+}
+
+test('an admin runs a league: competition, season, division, entries, fixtures and a squad', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('journey');
+  await createTeams(owner.api, org.id, TEAM_NAMES);
+  await owner.api.players.create(org.id, { firstName: 'Tino', lastName: 'Moyo', gender: 'MALE' });
+  await owner.api.players.create(org.id, {
+    firstName: 'Rudo',
+    lastName: 'Motsi',
+    gender: 'FEMALE',
+  });
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}`);
+
+  // Competition.
+  await nav(page).getByRole('link', { name: 'Competitions' }).click();
+  await expect(page).toHaveURL(`/en/orgs/${org.id}/competitions`);
+  await page.getByRole('link', { name: 'New competition' }).click();
+  const newCompetition = form(page, 'New competition');
+  await newCompetition.getByLabel('Name', { exact: true }).fill('Harare Premier League');
+  await expect(newCompetition.getByLabel('Sport').locator('option')).toContainText([
+    'Football',
+    'Rugby',
+  ]);
+  await newCompetition.getByLabel('Sport').selectOption('football');
+  await newCompetition.getByRole('button', { name: 'Create competition' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Harare Premier League', level: 2 }),
+  ).toBeVisible();
+
+  // Season.
+  const newSeason = form(page, 'New season');
+  await newSeason.getByLabel('Name', { exact: true }).fill('2027');
+  await newSeason.getByLabel('Starts on').fill('2027-03-01');
+  await newSeason.getByLabel('Ends on').fill('2027-11-30');
+  await newSeason.getByRole('button', { name: 'Create season' }).click();
+  await expect(page.getByRole('heading', { name: '2027', level: 2 })).toBeVisible();
+  await expect(page.getByText('2027-03-01')).toBeVisible();
+
+  // Division.
+  const newDivision = form(page, 'New division');
+  await newDivision.getByLabel('Name', { exact: true }).fill('Main');
+  await newDivision.getByRole('button', { name: 'Create division' }).click();
+  await expect(page.getByRole('heading', { name: 'Main', level: 2 })).toBeVisible();
+
+  // Entries: only football teams are offered; all four are entered.
+  const entries = form(page, 'Division teams');
+  await expect(entries.getByRole('checkbox')).toHaveCount(4);
+  for (const name of TEAM_NAMES) await entries.getByLabel(name).check();
+  await entries.getByRole('button', { name: 'Save teams' }).click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  for (const name of TEAM_NAMES) await expect(entries.getByLabel(name)).toBeChecked();
+
+  // Fixtures: a double round on 2027-03-06 at 15:00, a week apart.
+  const generate = form(page, 'Generate fixtures');
+  await generate.getByLabel('Double round').check();
+  await generate.getByLabel('First round date').fill('2027-03-06');
+  await generate.getByLabel('Days between rounds').fill('7');
+  await generate.getByLabel('Kickoff time').fill('15:00');
+  await generate.getByRole('button', { name: 'Generate fixtures' }).click();
+  await expect(page).toHaveURL(/\/divisions\/[^/]+\/fixtures$/);
+  await expect(page.getByRole('heading', { name: /^Round \d+$/ })).toHaveText([
+    'Round 1',
+    'Round 2',
+    'Round 3',
+    'Round 4',
+    'Round 5',
+    'Round 6',
+  ]);
+  for (let n = 1; n <= 6; n++) await expect(round(page, n).getByRole('listitem')).toHaveCount(2);
+  await expect(round(page, 1).getByRole('listitem').first()).toContainText('Mar 6, 2027, 15:00');
+  await expect(round(page, 2).getByRole('listitem').first()).toContainText('Mar 13, 2027, 15:00');
+  await expect(round(page, 1).getByRole('listitem').first()).toContainText('Scheduled');
+
+  // Back on the division page, generating is no longer offered; fixtures and standings are linked.
+  await page.getByRole('link', { name: 'Main' }).click();
+  await expect(form(page, 'Generate fixtures')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Fixtures' })).toHaveAttribute(
+    'href',
+    /\/divisions\/[^/]+\/fixtures$/,
+  );
+  await expect(page.getByRole('link', { name: 'Standings' })).toHaveAttribute(
+    'href',
+    /\/divisions\/[^/]+\/standings$/,
+  );
+
+  // Squad: search, add, set shirt number and position, save, reload.
+  await page.getByRole('link', { name: '2027' }).click();
+  await page
+    .getByRole('list', { name: 'Squads' })
+    .getByRole('link', { name: 'Dynamos FC' })
+    .click();
+  const squad = form(page, 'Squad');
+  await page.getByRole('searchbox', { name: 'Search players' }).fill('moyo');
+  await page.getByRole('button', { name: 'Search' }).click();
+  await squad.getByRole('button', { name: 'Add Tino Moyo' }).click();
+  await expect(squad.getByRole('button', { name: 'Add Tino Moyo' })).toHaveCount(0);
+  const row = squad.getByRole('listitem').filter({ hasText: 'Tino Moyo' });
+  await row.getByLabel('Shirt number').fill('1');
+  await row.getByLabel('Position').selectOption('GK');
+  await squad.getByRole('button', { name: 'Save squad' }).click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await page.reload();
+  const saved = page
+    .getByRole('form', { name: 'Squad' })
+    .getByRole('listitem')
+    .filter({ hasText: 'Tino Moyo' });
+  await expect(saved.getByLabel('Position')).toHaveValue('GK');
+  await expect(saved.getByLabel('Position').locator('option:checked')).toHaveText('Goalkeeper');
+  await expect(saved.getByLabel('Shirt number')).toHaveValue('1');
+});
+
+test('a long season lists every fixture, and a round on a page boundary is whole', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('paging');
+  const teams = await createTeams(
+    owner.api,
+    org.id,
+    Array.from({ length: 12 }, (_, i) => `Side ${String.fromCharCode(65 + i)}`),
+  );
+  const { division } = await seasonWithDivision(owner.api, org.id);
+  await owner.api.competitions.setEntries(
+    org.id,
+    division.id,
+    teams.map((t) => t.id),
+  );
+  const generated = await owner.api.fixtures.generate(org.id, division.id, {
+    doubleRound: true,
+    firstRoundDate: '2027-03-06',
+    daysBetweenRounds: 7,
+    kickoffTime: '15:00',
+    useHomeVenues: false,
+  });
+  expect(generated).toHaveLength(132);
+  // The API pages at 100, so round 17 (fixtures 97-102) is split across two pages.
+  expect(
+    (await owner.api.fixtures.list(org.id, division.id, { limit: 100 })).nextCursor,
+  ).not.toBeNull();
+
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}/divisions/${division.id}/fixtures`);
+  await expect(page.getByRole('heading', { name: /^Round \d+$/ })).toHaveCount(22);
+  await expect(page.getByRole('list', { name: /^Round \d+$/ }).getByRole('listitem')).toHaveCount(
+    132,
+  );
+  await expect(round(page, 17).getByRole('listitem')).toHaveCount(6);
+  await expect(round(page, 22).getByRole('listitem')).toHaveCount(6);
+});
+
+test('a completed fixture shows its status and score, and links to its page', async ({ page }) => {
+  const { owner, org } = await leagueWithOwner('score');
+  const teams = await createTeams(owner.api, org.id, ['Alpha FC', 'Bravo FC']);
+  const { division } = await seasonWithDivision(owner.api, org.id);
+  await owner.api.competitions.setEntries(
+    org.id,
+    division.id,
+    teams.map((t) => t.id),
+  );
+  const [fixture] = await owner.api.fixtures.generate(org.id, division.id, {
+    doubleRound: false,
+    firstRoundDate: '2027-03-06',
+    daysBetweenRounds: 7,
+    kickoffTime: '09:30',
+    useHomeVenues: false,
+  });
+  await owner.api.fixtures.setResult(org.id, fixture!.id, {
+    home: { score: 3 },
+    away: { score: 1 },
+  });
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}/divisions/${division.id}/fixtures`);
+  const item = round(page, 1).getByRole('listitem');
+  await expect(item).toContainText('Mar 6, 2027, 09:30');
+  await expect(item).toContainText('Completed');
+  await expect(item).toContainText('3 – 1');
+  await expect(item.getByRole('link')).toHaveAttribute(
+    'href',
+    `/en/orgs/${org.id}/fixtures/${fixture!.id}`,
+  );
+});
+
+test('generating with fewer than two teams shows the translated error and keeps the input', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('few');
+  const [only] = await createTeams(owner.api, org.id, ['Lonely FC']);
+  const { division } = await seasonWithDivision(owner.api, org.id);
+  await owner.api.competitions.setEntries(org.id, division.id, [only!.id]);
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}/divisions/${division.id}`);
+  const generate = form(page, 'Generate fixtures');
+  await generate.getByLabel('First round date').fill('2027-04-03');
+  await generate.getByLabel('Kickoff time').fill('14:00');
+  await generate.getByLabel('Double round').check();
+  await generate.getByRole('button', { name: 'Generate fixtures' }).click();
+  await expect(generate.getByRole('alert')).toHaveText(
+    'At least two teams are needed to create fixtures',
+  );
+  await expect(generate.getByLabel('First round date')).toHaveValue('2027-04-03');
+  await expect(generate.getByLabel('Kickoff time')).toHaveValue('14:00');
+  await expect(generate.getByLabel('Double round')).toBeChecked();
+});
+
+test('the entries editor keeps entered teams it would otherwise not show, and offers only the sport', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('entries');
+  const [a, b, c, d] = await createTeams(owner.api, org.id, [
+    'Ash FC',
+    'Birch FC',
+    'Cedar FC',
+    'Dune FC',
+  ]);
+  await createTeams(owner.api, org.id, ['Rugby Rovers'], 'rugby');
+  const { division } = await seasonWithDivision(owner.api, org.id);
+  await owner.api.competitions.setEntries(org.id, division.id, [a!.id, b!.id, c!.id]);
+  await owner.api.teams.archive(org.id, c!.id);
+
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}/divisions/${division.id}`);
+  const entries = form(page, 'Division teams');
+  await expect(entries.getByLabel('Rugby Rovers')).toHaveCount(0);
+  // The archived team is still entered: shown, checked and marked.
+  await expect(entries.getByLabel('Cedar FC')).toBeChecked();
+  await expect(entries.getByText('Archived')).toBeVisible();
+  await entries.getByLabel('Dune FC').check();
+  await entries.getByRole('button', { name: 'Save teams' }).click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+
+  const saved = (await owner.api.competitions.entries(org.id, division.id)).map((t) => t.id).sort();
+  expect(saved).toEqual([a!.id, b!.id, c!.id, d!.id].sort());
+});
+
+test('the squad editor keeps members it would otherwise not show, such as archived players', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('squad');
+  const [team] = await createTeams(owner.api, org.id, ['Squad FC']);
+  const { season } = await seasonWithDivision(owner.api, org.id);
+  const mk = (lastName: string) =>
+    owner.api.players.create(org.id, { firstName: 'Sam', lastName, gender: 'OTHER' });
+  const [p1, p2, p3] = [await mk('Aaa'), await mk('Bbb'), await mk('Ccc')];
+  await owner.api.competitions.setSquad(org.id, season.id, team!.id, [
+    { playerId: p1.id, shirtNumber: 4, position: 'DEF' },
+    { playerId: p2.id, shirtNumber: 5 },
+  ]);
+  await owner.api.players.archive(org.id, p2.id);
+
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}/seasons/${season.id}/teams/${team!.id}`);
+  const squad = form(page, 'Squad');
+  await expect(squad.getByRole('listitem')).toHaveCount(2);
+  await expect(squad.getByRole('listitem').filter({ hasText: 'Sam Bbb' })).toBeVisible();
+
+  const memberIds = async () =>
+    (await owner.api.competitions.squad(org.id, season.id, team!.id)).members
+      .map((m) => m.playerId)
+      .sort();
+
+  // Adding saves the rows as they are, so the archived member stays.
+  await page.getByRole('searchbox', { name: 'Search players' }).fill('ccc');
+  await page.getByRole('button', { name: 'Search' }).click();
+  await squad.getByRole('button', { name: 'Add Sam Ccc' }).click();
+  await expect(squad.getByLabel('Remove Sam Ccc')).toBeVisible();
+  await expect.poll(memberIds).toEqual([p1.id, p2.id, p3.id].sort());
+  const members = (await owner.api.competitions.squad(org.id, season.id, team!.id)).members;
+  expect(members.find((m) => m.playerId === p1.id)).toMatchObject({
+    shirtNumber: 4,
+    position: 'DEF',
+  });
+
+  // Removing a member is explicit: tick it and save.
+  await squad.getByLabel('Remove Sam Bbb').check();
+  await squad.getByRole('button', { name: 'Save squad' }).click();
+  await expect.poll(memberIds).toEqual([p1.id, p3.id].sort());
+  await expect(squad.getByRole('listitem').filter({ hasText: 'Sam Bbb' })).toHaveCount(0);
+});
+
+test('a scorer sees competitions read-only; unknown or foreign ids are not found', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('ro');
+  const other = await leagueWithOwner('ro-other');
+  const teams = await createTeams(owner.api, org.id, ['Read FC', 'Only FC']);
+  const { competitionId, season, division } = await seasonWithDivision(owner.api, org.id);
+  await owner.api.competitions.setEntries(
+    org.id,
+    division.id,
+    teams.map((t) => t.id),
+  );
+  const theirs = await seasonWithDivision(other.owner.api, other.org.id);
+
+  const scorer = await makeUser('cp', 'scorer');
+  const link = await inviteAndReadLink(owner.api, org.id, scorer.email, 'SCORER');
+  await login(page, scorer.email);
+  await page.goto(link);
+  await page.getByRole('button', { name: 'Accept invitation' }).click();
+  await expect(page).toHaveURL(/\/en\/dashboard$/);
+
+  const base = `/en/orgs/${org.id}`;
+  await page.goto(`${base}/competitions`);
+  await expect(page.getByRole('link', { name: 'Premier League' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'New competition' })).toHaveCount(0);
+  await page.goto(`${base}/competitions/new`);
+  await expect(page).toHaveURL(`${base}/competitions`);
+  await page.goto(`${base}/competitions/${competitionId}`);
+  await expect(form(page, 'New season')).toHaveCount(0);
+  await page.goto(`${base}/seasons/${season.id}`);
+  await expect(form(page, 'New division')).toHaveCount(0);
+  await page.goto(`${base}/divisions/${division.id}`);
+  await expect(page.getByRole('heading', { name: 'Main', level: 2 })).toBeVisible();
+  await expect(page.getByText('Read FC')).toBeVisible();
+  await expect(form(page, 'Division teams')).toHaveCount(0);
+  await expect(form(page, 'Generate fixtures')).toHaveCount(0);
+  await page.goto(`${base}/seasons/${season.id}/teams/${teams[0]!.id}`);
+  await expect(form(page, 'Squad')).toHaveCount(0);
+  await expect(page.getByRole('searchbox', { name: 'Search players' })).toHaveCount(0);
+
+  // Unknown ids, and ids of another org's rows, are the same 404.
+  for (const path of [
+    `${base}/competitions/missing`,
+    `${base}/competitions/${theirs.competitionId}`,
+    `${base}/seasons/missing`,
+    `${base}/seasons/${theirs.season.id}`,
+    `${base}/divisions/missing`,
+    `${base}/divisions/${theirs.division.id}`,
+    `${base}/divisions/${theirs.division.id}/fixtures`,
+    `${base}/divisions/missing/fixtures`,
+    `${base}/seasons/${season.id}/teams/missing`,
+    `${base}/seasons/missing/teams/${teams[0]!.id}`,
+    `${base}/seasons/${theirs.season.id}/teams/${teams[0]!.id}`,
+    `${base}/competitions/${'a'.repeat(30)}`,
+  ]) {
+    const res = await page.goto(path);
+    expect(res?.status(), path).toBe(404);
+    await expect(page.getByRole('heading', { name: 'Page not found' }), path).toBeVisible();
+  }
+  // A team of another sport has no squad in this season.
+  const [rugby] = await createTeams(owner.api, org.id, ['Rugby Side'], 'rugby');
+  const res = await page.goto(`${base}/seasons/${season.id}/teams/${rugby!.id}`);
+  expect(res?.status()).toBe(404);
+});

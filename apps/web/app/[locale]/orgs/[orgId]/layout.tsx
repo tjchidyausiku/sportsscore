@@ -14,15 +14,13 @@ export default async function OrgWorkspaceLayout({
   const { locale, t } = await localeParams(params);
   const org = await loadOrg(locale, (await params).orgId);
   const base = `/${locale}/orgs/${org.id}`;
-  const soon = t('workspace.comingSoon');
   const items: NavItem[] = [
-    { key: 'overview', href: base, ready: true },
-    { key: 'teams', href: `${base}/teams`, ready: true },
-    { key: 'players', href: `${base}/players`, ready: true },
-    { key: 'venues', href: `${base}/venues`, ready: true },
-    // Its pages arrive with the competitions work: shown now, linked then.
-    { key: 'competitions', href: `${base}/competitions`, ready: false },
-  ].map((item) => ({ ...item, label: t(`workspace.nav.${item.key}`), soon }));
+    { key: 'overview', href: base },
+    { key: 'teams', href: `${base}/teams` },
+    { key: 'players', href: `${base}/players` },
+    { key: 'venues', href: `${base}/venues` },
+    { key: 'competitions', href: `${base}/competitions` },
+  ].map((item) => ({ ...item, label: t(`workspace.nav.${item.key}`) }));
 
   return (
     <div className="flex flex-col gap-6">

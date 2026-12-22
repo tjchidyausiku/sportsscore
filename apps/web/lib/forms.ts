@@ -38,25 +38,34 @@ export function oneOf<T extends string>(value: string | undefined, list: readonl
 }
 
 /**
- * Runs an API call for a form. Resolves null when it worked; an API error
- * comes back as form state (an expired session goes to login). Anything else
- * is a bug and is rethrown.
+ * Runs an API call for a form and keeps its result. An API error comes back as
+ * form state (an expired session goes to login). Anything else is a bug and is
+ * rethrown.
  */
+export async function attemptWith<T>(
+  locale: Locale,
+  values: Record<string, string>,
+  call: () => Promise<T>,
+): Promise<{ result: T } | { failed: FormState }> {
+  try {
+    return { result: await call() };
+  } catch (err) {
+    if (err instanceof ApiError) {
+      if (err.status === 401) redirect(`/${locale}/login`);
+      return { failed: { error: err.message, values } };
+    }
+    throw err;
+  }
+}
+
+/** Like `attemptWith`, for a call whose result is not needed: null when it worked. */
 export async function attempt(
   locale: Locale,
   values: Record<string, string>,
   call: () => Promise<unknown>,
 ): Promise<FormState | null> {
-  try {
-    await call();
-    return null;
-  } catch (err) {
-    if (err instanceof ApiError) {
-      if (err.status === 401) redirect(`/${locale}/login`);
-      return { error: err.message, values };
-    }
-    throw err;
-  }
+  const outcome = await attemptWith(locale, values, call);
+  return 'failed' in outcome ? outcome.failed : null;
 }
 
 export const invalid = (values: Record<string, string>): FormState => ({

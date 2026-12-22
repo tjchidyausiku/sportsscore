@@ -1,45 +1,20 @@
 import { expect, test, type Page } from '@playwright/test';
-import { ApiError, createApiClient, type ApiClient, type Org } from '@ss/sdk';
-import { inviteAndReadLink } from './helpers';
-import { API_URL } from './servers.cjs';
+import { ApiError } from '@ss/sdk';
+import {
+  client,
+  inviteAndReadLink,
+  leagueWithOwner as makeLeague,
+  login,
+  PASSWORD,
+  registerViaApi as makeUser,
+  run,
+  uniqueEmail as makeEmail,
+} from './helpers';
+import { WEB_URL } from './servers.cjs';
 
-const PASSWORD = 'correct-horse-battery';
-const run = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-let n = 0;
-const uniqueEmail = (tag: string) => `e2e-ws-${tag}-${run}-${++n}@example.com`;
-
-function client(token: string | null = null): ApiClient {
-  return createApiClient({ baseUrl: API_URL, getAccessToken: () => token });
-}
-
-async function registerViaApi(tag: string) {
-  const email = uniqueEmail(tag);
-  const result = await client().auth.register({ displayName: tag, email, password: PASSWORD });
-  return { email, api: client(result.accessToken) };
-}
-
-/** An owner with a league, created through the API. */
-async function leagueWithOwner(tag: string): Promise<{
-  owner: { email: string; api: ApiClient };
-  org: Org;
-}> {
-  const owner = await registerViaApi(`${tag}-owner`);
-  const org = await owner.api.orgs.create({
-    type: 'LEAGUE',
-    name: `WS ${tag} ${run}`,
-    slug: `ws-${tag}-${run}-${++n}`,
-    countryCode: 'ZW',
-  });
-  return { owner, org };
-}
-
-async function login(page: Page, email: string) {
-  await page.goto('/en/login');
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Log in' }).click();
-  await expect(page).toHaveURL(/\/en\/dashboard$/);
-}
+const uniqueEmail = (tag: string) => makeEmail('ws', tag);
+const registerViaApi = (tag: string) => makeUser('ws', tag);
+const leagueWithOwner = (tag: string) => makeLeague('ws', tag);
 
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Organisation' });
 const form = (page: Page, name: string) => page.getByRole('form', { name });
@@ -74,7 +49,13 @@ test('an admin builds a workspace: venue, teams, player, search; a scorer sees i
   const orgUrl = page.url();
   const orgId = orgUrl.split('/').pop()!;
   await expect(page.getByRole('heading', { name: orgName, level: 1 })).toBeVisible();
-  await expect(nav(page).getByRole('link')).toHaveText(['Overview', 'Teams', 'Players', 'Venues']);
+  await expect(nav(page).getByRole('link')).toHaveText([
+    'Overview',
+    'Teams',
+    'Players',
+    'Venues',
+    'Competitions',
+  ]);
 
   // Venue.
   await nav(page).getByRole('link', { name: 'Venues' }).click();
@@ -133,7 +114,7 @@ test('an admin builds a workspace: venue, teams, player, search; a scorer sees i
   const owner = await client().auth.login({ email, password: PASSWORD });
   const scorer = await registerViaApi('scorer');
   const link = await inviteAndReadLink(client(owner.accessToken), orgId, scorer.email, 'SCORER');
-  const ctx = await browser.newContext({ baseURL: 'http://localhost:3100' });
+  const ctx = await browser.newContext({ baseURL: WEB_URL });
   try {
     const sp = await ctx.newPage();
     await sp.goto(link);
@@ -169,17 +150,15 @@ test('an admin builds a workspace: venue, teams, player, search; a scorer sees i
   }
 });
 
-test('Competitions is shown in the nav but is not a link until its pages exist', async ({
-  page,
-}) => {
+test('the workspace nav links every section, Competitions included', async ({ page }) => {
   const { owner, org } = await leagueWithOwner('nav');
   await login(page, owner.email);
   await page.goto(`/en/orgs/${org.id}`);
-  const item = nav(page).getByText('Competitions');
-  await expect(item).toBeVisible();
-  await expect(nav(page).getByRole('link', { name: /Competitions/ })).toHaveCount(0);
-  await expect(item).toHaveAttribute('aria-disabled', 'true');
-  await expect(nav(page).getByText('Coming soon')).toBeVisible();
+  await expect(nav(page).getByRole('link', { name: 'Competitions' })).toHaveAttribute(
+    'href',
+    `/en/orgs/${org.id}/competitions`,
+  );
+  await expect(nav(page).locator('[aria-disabled]')).toHaveCount(0);
 });
 
 test('unknown or foreign orgs, teams and players render not-found', async ({ page }) => {

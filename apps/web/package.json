@@ -25,6 +25,7 @@
     "vitest": "^2.1.8"
   },
   "dependencies": {
+    "@ss/core": "workspace:*",
     "@ss/i18n": "workspace:*",
     "@ss/sdk": "workspace:*",
     "next": "^15",

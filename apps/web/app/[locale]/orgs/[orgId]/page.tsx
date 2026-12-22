@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { localeParams } from '@/lib/i18n';
 import { loadOrg } from '@/lib/workspace';
 
-const SECTIONS = ['teams', 'players', 'venues'] as const;
+const SECTIONS = ['teams', 'players', 'venues', 'competitions'] as const;
 
 export default async function OrgOverviewPage({
   params,
@@ -37,7 +37,7 @@ export default async function OrgOverviewPage({
           </dd>
         </dl>
       </section>
-      <ul className="grid gap-4 sm:grid-cols-3">
+      <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {SECTIONS.map((key) => (
           <li key={key} className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
             <Link className="font-semibold text-emerald-800 underline" href={`${base}/${key}`}>

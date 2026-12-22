@@ -129,6 +129,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@ss/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@ss/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
