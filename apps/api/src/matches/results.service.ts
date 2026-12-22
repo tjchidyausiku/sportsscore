@@ -54,6 +54,20 @@ function checkSides(def: SportDefinition, sides: Sides): Sides {
 
 const json = (side: SideResult): Prisma.InputJsonObject => ({ ...side });
 
+/** Both sides of a stored result as audit data; null when no result is entered. */
+function storedSides(
+  home: Prisma.JsonValue,
+  away: Prisma.JsonValue,
+): Prisma.InputJsonObject | null {
+  if (home === null || away === null) return null;
+  return { home: home as Prisma.InputJsonObject, away: away as Prisma.InputJsonObject };
+}
+
+const newSides = (sides: Sides): Prisma.InputJsonObject => ({
+  home: json(sides.home),
+  away: json(sides.away),
+});
+
 @Injectable()
 export class ResultsService {
   constructor(
@@ -66,7 +80,7 @@ export class ResultsService {
     const divisionId = await divisionOfFixture(ctx.db, fixtureId);
     const sport = await sportDefinitionOfDivision(ctx.db, this.registry, divisionId);
     const sides = parseSides(sport, body);
-    return this.commit(ctx, fixtureId, divisionId, async (tx, version) => {
+    return this.commit(ctx, fixtureId, divisionId, async (tx, version, fixture) => {
       await tx.playerMatchStat.deleteMany({ where: { fixtureId } });
       await tx.fixture.update({
         where: { id: fixtureId },
@@ -78,7 +92,12 @@ export class ResultsService {
           resultEnteredAt: new Date(),
         },
       });
-      await audit(tx, ctx, 'result.set', 'Fixture', fixtureId, { source: 'MANUAL', version });
+      await audit(tx, ctx, 'result.set', 'Fixture', fixtureId, {
+        source: 'MANUAL',
+        version,
+        previous: storedSides(fixture.homeResult, fixture.awayResult),
+        next: newSides(sides),
+      });
     });
   }
 
@@ -146,6 +165,8 @@ export class ResultsService {
         source: 'EVENTS',
         version,
         events: events.length,
+        previous: storedSides(fixture.homeResult, fixture.awayResult),
+        next: newSides(sides),
       });
     });
   }
@@ -172,7 +193,11 @@ export class ResultsService {
             resultEnteredAt: null,
           },
         });
-        await audit(tx, ctx, 'result.clear', 'Fixture', fixtureId, { version });
+        await audit(tx, ctx, 'result.clear', 'Fixture', fixtureId, {
+          version,
+          previous: storedSides(fixture.homeResult, fixture.awayResult),
+          next: null,
+        });
       },
       false,
     );

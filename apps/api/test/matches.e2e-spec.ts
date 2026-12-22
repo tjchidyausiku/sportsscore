@@ -516,6 +516,25 @@ describe('Lineups, match events, results and the standings queue', () => {
       await putResult(m.fixtureId, { home: { score: -5 }, away: { score: 0 } }).expect(400);
       expect(await auditRows('result.set', m.fixtureId)).toHaveLength(2);
     });
+
+    it('records the previous and new side results in the audit data', async () => {
+      const m = await mkMatch();
+      await putResult(m.fixtureId, { home: { score: 1 }, away: { score: 0 } }).expect(200);
+      await putResult(m.fixtureId, { home: { score: 5 }, away: { score: 2 } }).expect(200);
+      const rows = (await auditRows('result.set', m.fixtureId)).sort(
+        (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id),
+      );
+      expect(rows.map((r) => r.data)).toEqual([
+        expect.objectContaining({
+          previous: null,
+          next: { home: { score: 1 }, away: { score: 0 } },
+        }),
+        expect.objectContaining({
+          previous: { home: { score: 1 }, away: { score: 0 } },
+          next: { home: { score: 5 }, away: { score: 2 } },
+        }),
+      ]);
+    });
   });
 
   // ----------------------------------------------------------------- clearing
@@ -543,6 +562,17 @@ describe('Lineups, match events, results and the standings queue', () => {
       expect(await version(m.divisionId)).toBe(before + 1);
       expect(await jobFor(m.divisionId, before + 1)).toBeTruthy();
       expect(await auditRows('result.clear', m.fixtureId)).toHaveLength(1);
+    });
+
+    it('records the removed result in the audit data', async () => {
+      const m = await mkMatch();
+      await putResult(m.fixtureId, { home: { score: 3 }, away: { score: 1 } }).expect(200);
+      await clearResult(m.fixtureId).expect(200);
+      const [row] = await auditRows('result.clear', m.fixtureId);
+      expect(row?.data).toMatchObject({
+        previous: { home: { score: 3 }, away: { score: 1 } },
+        next: null,
+      });
     });
 
     it('answers 409 results.notEntered when there is no result, and changes nothing', async () => {
@@ -810,6 +840,35 @@ describe('Lineups, match events, results and the standings queue', () => {
       expect(res.body).toMatchObject({ message: 'results.playerRequired' });
     });
 
+    it('treats a null playerId or secondaryPlayerId as "none", not as a missing player', async () => {
+      const m = await mkMatch();
+      await lineupFootball(m);
+      const ok = await logEvent(m.fixtureId, {
+        type: 'goal',
+        teamId: m.homeId,
+        playerId: m.p1,
+        secondaryPlayerId: null,
+        clockMs: 1,
+      }).expect(201);
+      expect(ok.body).toMatchObject({ playerId: m.p1, secondaryPlayerId: null });
+      let res = await logEvent(m.fixtureId, {
+        type: 'goal',
+        teamId: m.homeId,
+        playerId: null,
+        clockMs: 2,
+      }).expect(400);
+      expect(res.body).toMatchObject({ message: 'results.playerRequired' });
+      res = await logEvent(m.fixtureId, {
+        type: 'substitution',
+        teamId: m.homeId,
+        playerId: m.p1,
+        secondaryPlayerId: null,
+        clockMs: 3,
+      }).expect(400);
+      expect(res.body).toMatchObject({ message: 'results.playerRequired' });
+      expect(await db.matchEvent.count({ where: { fixtureId: m.fixtureId } })).toBe(1);
+    });
+
     it('answers 404 players.notFound for players of another org, in either slot', async () => {
       const m = await mkMatch();
       let res = await logEvent(m.fixtureId, {
@@ -1026,6 +1085,11 @@ describe('Lineups, match events, results and the standings queue', () => {
       expect(await version(m.divisionId)).toBe(1);
       expect(await jobFor(m.divisionId, 1)).toBeTruthy();
       expect(await auditRows('result.fromEvents', m.fixtureId)).toHaveLength(1);
+      const [row] = await auditRows('result.fromEvents', m.fixtureId);
+      expect(row?.data).toMatchObject({
+        previous: null,
+        next: { home: { score: 2 }, away: { score: 0 } },
+      });
     });
 
     it('re-finalising after voiding the second goal gives score 1 and a new version', async () => {
@@ -1190,6 +1254,12 @@ describe('Lineups, match events, results and the standings queue', () => {
       expect(await version(m.divisionId)).toBe(1);
       expect(await jobFor(m.divisionId, 1)).toBeTruthy();
       expect(await auditRows('standings.adjust', body.id)).toHaveLength(1);
+      const [adjustAudit] = await auditRows('standings.adjust', body.id);
+      expect(adjustAudit?.data).toMatchObject({
+        column: 'PTS',
+        delta: -3,
+        reason: 'Fielded an ineligible player',
+      });
       const s = (await standings(m.divisionId).expect(200)).body as StandingsBody;
       expect(s.version).toBe(1);
       const list = (

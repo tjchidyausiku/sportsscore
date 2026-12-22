@@ -56,7 +56,7 @@ export interface FixturePage {
 
 const DEFAULT_LIMIT = 50;
 
-export const WITH_NAMES = {
+const WITH_NAMES = {
   homeTeam: { select: { id: true, name: true, sport: true } },
   awayTeam: { select: { id: true, name: true } },
   venue: { select: { id: true, name: true } },
@@ -64,7 +64,7 @@ export const WITH_NAMES = {
 
 type FixtureRow = Prisma.FixtureGetPayload<{ include: typeof WITH_NAMES }>;
 
-export function toView(f: FixtureRow): FixtureView {
+function toView(f: FixtureRow): FixtureView {
   return {
     id: f.id,
     divisionId: f.divisionId,

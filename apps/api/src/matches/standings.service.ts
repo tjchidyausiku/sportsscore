@@ -134,6 +134,7 @@ export class StandingsService {
           teamId: dto.teamId,
           column: column.key,
           delta: dto.delta,
+          reason: dto.reason,
           version: raised[0]?.version ?? 0,
         });
         return { row: created, bumped: raised };

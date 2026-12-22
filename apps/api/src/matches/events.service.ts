@@ -94,8 +94,9 @@ export class EventsService {
         ) {
           throw invalid('results.playerRequired');
         }
+        // null (like absent) means "none".
         const playerIds = [dto.playerId, dto.secondaryPlayerId].filter(
-          (id): id is string => id !== undefined,
+          (id): id is string => typeof id === 'string',
         );
         if (!playerIds.every(isId)) throw notFound(PLAYER_NOT_FOUND);
         const distinct = [...new Set(playerIds)];

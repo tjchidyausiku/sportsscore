@@ -62,12 +62,12 @@ export class LogEventDto {
   @IsOptional()
   @IsString()
   @MaxLength(64)
-  playerId?: string;
+  playerId?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(64)
-  secondaryPlayerId?: string;
+  secondaryPlayerId?: string | null;
 
   @IsInt()
   @Min(0)
