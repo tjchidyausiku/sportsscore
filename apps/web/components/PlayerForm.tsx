@@ -1,0 +1,105 @@
+'use client';
+
+import { createTranslator, type Locale } from '@ss/i18n';
+import { PLAYER_GENDERS } from '@ss/sdk';
+import { useActionState } from 'react';
+import type { FormState } from '@/lib/forms';
+
+interface Props {
+  locale: Locale;
+  action: (state: FormState, form: FormData) => Promise<FormState>;
+  label: string;
+  submitLabel: string;
+  initial?: {
+    firstName: string;
+    lastName: string;
+    displayName: string | null;
+    dateOfBirth: string | null;
+    gender: string;
+  };
+}
+
+export function PlayerForm({ locale, action, label, submitLabel, initial }: Props) {
+  const t = createTranslator(locale);
+  const [state, formAction, pending] = useActionState(action, {});
+  const value = (name: string, fallback: string | null | undefined): string =>
+    state.values?.[name] ?? fallback ?? '';
+
+  return (
+    <form action={formAction} aria-label={label} className="flex flex-col gap-4" noValidate>
+      {state.error && (
+        <p role="alert" className="alert">
+          {t(state.error)}
+        </p>
+      )}
+      <div className="grid grid-cols-2 gap-4">
+        <label className="field">
+          {t('players.firstName')}
+          <input
+            className="input"
+            name="firstName"
+            required
+            maxLength={100}
+            defaultValue={value('firstName', initial?.firstName)}
+          />
+        </label>
+        <label className="field">
+          {t('players.lastName')}
+          <input
+            className="input"
+            name="lastName"
+            required
+            maxLength={100}
+            defaultValue={value('lastName', initial?.lastName)}
+          />
+        </label>
+      </div>
+      <label className="field">
+        {t('players.displayName')}
+        <input
+          className="input"
+          name="displayName"
+          maxLength={100}
+          aria-describedby="display-name-hint"
+          defaultValue={value('displayName', initial?.displayName)}
+        />
+        <span id="display-name-hint" className="text-xs font-normal text-slate-500">
+          {t('players.displayNameHint')}
+        </span>
+      </label>
+      <label className="field">
+        {t('players.gender')}
+        <select
+          className="input"
+          name="gender"
+          required
+          defaultValue={value('gender', initial?.gender ?? 'UNDISCLOSED')}
+        >
+          {PLAYER_GENDERS.map((g) => (
+            <option key={g} value={g}>
+              {t(`players.gender.${g}`)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        {t('players.dateOfBirth')}
+        <input
+          className="input"
+          type="date"
+          name="dateOfBirth"
+          aria-describedby="dob-hint"
+          defaultValue={value('dateOfBirth', initial?.dateOfBirth)}
+        />
+        <span id="dob-hint" className="text-xs font-normal text-slate-500">
+          {t('players.dateOfBirthHint')}
+        </span>
+      </label>
+      <div>
+        <button type="submit" className="btn" disabled={pending}>
+          {submitLabel}
+        </button>
+      </div>
+    </form>
+  );
+}

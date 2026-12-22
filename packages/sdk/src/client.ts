@@ -1,15 +1,51 @@
 import type {
   AcceptInvitationResult,
+  AdjustmentInput,
+  AdjustmentView,
   AuthResult,
+  CompetitionView,
+  CreateCompetitionInput,
+  CreateDivisionInput,
+  CreateFixtureInput,
   CreateInvitationInput,
   CreateOrgInput,
+  CreatePlayerInput,
+  CreateSeasonInput,
+  CreateTeamInput,
+  CreateVenueInput,
+  DivisionView,
+  EventView,
+  FixturePage,
+  FixtureView,
+  GenerateFixturesInput,
   Invitation,
+  LineupEntryInput,
+  LineupView,
+  ListFixturesQuery,
+  ListPlayersQuery,
+  ListTeamsQuery,
+  LogEventInput,
   LoginInput,
   Me,
   Org,
   OrgWithRoles,
+  PlayerPage,
+  PlayerView,
   RegisterInput,
+  SeasonView,
+  SetResultInput,
+  SportView,
+  SquadMemberInput,
+  SquadView,
+  StandingsView,
+  TableConfig,
+  TeamView,
   TokenPair,
+  UpdateFixtureInput,
+  UpdatePlayerInput,
+  UpdateTeamInput,
+  UpdateVenueInput,
+  VenueView,
 } from './types';
 
 /** Minimal fetch surface the client needs (keeps the package free of DOM typings). */
@@ -26,7 +62,12 @@ export interface FetchInit {
 }
 export type FetchLike = (url: string, init: FetchInit) => Promise<FetchResponseLike>;
 
-/** A failed API call. `message` is an i18n key (e.g. `auth.invalidCredentials`). */
+/**
+ * A failed API call. `message` is an i18n key (e.g. `auth.invalidCredentials`).
+ * `details` holds what came with it: the validation messages of a 400, or the
+ * extra fields of a keyed error (`equations.invalid` adds `column`, `position`
+ * and `code`). It is never set on a 5xx.
+ */
 export class ApiError extends Error {
   readonly status: number;
   readonly details?: unknown;
@@ -58,7 +99,7 @@ export interface ApiClientOptions {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   /** Send the bearer token and refresh on 401. False for credential endpoints. */
   authed?: boolean;
@@ -80,6 +121,16 @@ function parseBody(text: string): unknown {
 /** Shape of an i18n key such as `orgs.slugTaken`: lowercase namespace, dot-separated words. */
 const I18N_KEY = /^[a-z]+(\.[A-Za-z]+)+$/;
 
+/** Fields of an error body besides the framework's own (`message`, `statusCode`, `error`). */
+function extraFields(body: unknown): Record<string, unknown> | undefined {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return undefined;
+  const extra: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(body)) {
+    if (key !== 'message' && key !== 'statusCode' && key !== 'error') extra[key] = value;
+  }
+  return Object.keys(extra).length > 0 ? extra : undefined;
+}
+
 /**
  * Only i18n keys from a 4xx reach callers as `message`. Server errors (5xx)
  * and raw framework messages ("Internal server error", "Cannot POST /x")
@@ -88,7 +139,9 @@ const I18N_KEY = /^[a-z]+(\.[A-Za-z]+)+$/;
 function toApiError(status: number, body: unknown): ApiError {
   if (status >= 500) return new ApiError(status, UNKNOWN_ERROR);
   const message = (body as { message?: unknown } | undefined)?.message;
-  if (typeof message === 'string' && I18N_KEY.test(message)) return new ApiError(status, message);
+  if (typeof message === 'string' && I18N_KEY.test(message)) {
+    return new ApiError(status, message, extraFields(body));
+  }
   if (Array.isArray(message)) return new ApiError(status, VALIDATION_ERROR, message);
   if (typeof message === 'string' && message.length > 0) {
     return new ApiError(status, VALIDATION_ERROR);
@@ -166,6 +219,14 @@ export function createApiClient(options: ApiClientOptions) {
   }
 
   const seg = encodeURIComponent;
+  /** `?a=1&b=2` from the defined values (order kept), or '' when there are none. */
+  const qs = (params: object = {}): string => {
+    const parts = Object.entries(params as Record<string, string | number | boolean | undefined>)
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => `${seg(k)}=${seg(String(v))}`);
+    return parts.length > 0 ? `?${parts.join('&')}` : '';
+  };
+  const org = (orgId: string) => `/orgs/${seg(orgId)}`;
 
   return {
     auth: {
@@ -191,6 +252,160 @@ export function createApiClient(options: ApiClientOptions) {
         request<Invitation>(`/orgs/${seg(orgId)}/invitations`, { method: 'POST', body: input }),
       acceptInvite: (token: string) =>
         request<AcceptInvitationResult>(`/invitations/${seg(token)}/accept`, { method: 'POST' }),
+    },
+    sports: {
+      list: () => request<SportView[]>('/sports'),
+    },
+    venues: {
+      list: (orgId: string) => request<VenueView[]>(`${org(orgId)}/venues`),
+      create: (orgId: string, input: CreateVenueInput) =>
+        request<VenueView>(`${org(orgId)}/venues`, { method: 'POST', body: input }),
+      update: (orgId: string, venueId: string, input: UpdateVenueInput) =>
+        request<VenueView>(`${org(orgId)}/venues/${seg(venueId)}`, {
+          method: 'PATCH',
+          body: input,
+        }),
+      /** 204: resolves with nothing. `venues.inUse` (409) while a team or fixture uses it. */
+      remove: (orgId: string, venueId: string) =>
+        request<void>(`${org(orgId)}/venues/${seg(venueId)}`, { method: 'DELETE' }),
+    },
+    teams: {
+      list: (orgId: string, query?: ListTeamsQuery) =>
+        request<TeamView[]>(`${org(orgId)}/teams${qs(query)}`),
+      get: (orgId: string, teamId: string) =>
+        request<TeamView>(`${org(orgId)}/teams/${seg(teamId)}`),
+      create: (orgId: string, input: CreateTeamInput) =>
+        request<TeamView>(`${org(orgId)}/teams`, { method: 'POST', body: input }),
+      update: (orgId: string, teamId: string, input: UpdateTeamInput) =>
+        request<TeamView>(`${org(orgId)}/teams/${seg(teamId)}`, { method: 'PATCH', body: input }),
+      archive: (orgId: string, teamId: string) =>
+        request<TeamView>(`${org(orgId)}/teams/${seg(teamId)}/archive`, { method: 'POST' }),
+    },
+    players: {
+      list: (orgId: string, query?: ListPlayersQuery) =>
+        request<PlayerPage>(`${org(orgId)}/players${qs(query)}`),
+      get: (orgId: string, playerId: string) =>
+        request<PlayerView>(`${org(orgId)}/players/${seg(playerId)}`),
+      create: (orgId: string, input: CreatePlayerInput) =>
+        request<PlayerView>(`${org(orgId)}/players`, { method: 'POST', body: input }),
+      update: (orgId: string, playerId: string, input: UpdatePlayerInput) =>
+        request<PlayerView>(`${org(orgId)}/players/${seg(playerId)}`, {
+          method: 'PATCH',
+          body: input,
+        }),
+      archive: (orgId: string, playerId: string) =>
+        request<PlayerView>(`${org(orgId)}/players/${seg(playerId)}/archive`, { method: 'POST' }),
+    },
+    competitions: {
+      list: (orgId: string) => request<CompetitionView[]>(`${org(orgId)}/competitions`),
+      get: (orgId: string, competitionId: string) =>
+        request<CompetitionView>(`${org(orgId)}/competitions/${seg(competitionId)}`),
+      create: (orgId: string, input: CreateCompetitionInput) =>
+        request<CompetitionView>(`${org(orgId)}/competitions`, { method: 'POST', body: input }),
+      seasons: (orgId: string, competitionId: string) =>
+        request<SeasonView[]>(`${org(orgId)}/competitions/${seg(competitionId)}/seasons`),
+      createSeason: (orgId: string, competitionId: string, input: CreateSeasonInput) =>
+        request<SeasonView>(`${org(orgId)}/competitions/${seg(competitionId)}/seasons`, {
+          method: 'POST',
+          body: input,
+        }),
+      getSeason: (orgId: string, seasonId: string) =>
+        request<SeasonView>(`${org(orgId)}/seasons/${seg(seasonId)}`),
+      /** `null` resets the season to the sport's default table. `equations.invalid` carries details. */
+      setTableConfig: (orgId: string, seasonId: string, config: TableConfig | null) =>
+        request<SeasonView>(`${org(orgId)}/seasons/${seg(seasonId)}/table-config`, {
+          method: 'PUT',
+          body: { config },
+        }),
+      divisions: (orgId: string, seasonId: string) =>
+        request<DivisionView[]>(`${org(orgId)}/seasons/${seg(seasonId)}/divisions`),
+      createDivision: (orgId: string, seasonId: string, input: CreateDivisionInput) =>
+        request<DivisionView>(`${org(orgId)}/seasons/${seg(seasonId)}/divisions`, {
+          method: 'POST',
+          body: input,
+        }),
+      getDivision: (orgId: string, divisionId: string) =>
+        request<DivisionView>(`${org(orgId)}/divisions/${seg(divisionId)}`),
+      entries: (orgId: string, divisionId: string) =>
+        request<TeamView[]>(`${org(orgId)}/divisions/${seg(divisionId)}/teams`),
+      /** Replaces the division's teams. */
+      setEntries: (orgId: string, divisionId: string, teamIds: string[]) =>
+        request<TeamView[]>(`${org(orgId)}/divisions/${seg(divisionId)}/teams`, {
+          method: 'PUT',
+          body: { teamIds },
+        }),
+      squad: (orgId: string, seasonId: string, teamId: string) =>
+        request<SquadView>(`${org(orgId)}/seasons/${seg(seasonId)}/teams/${seg(teamId)}/squad`),
+      /** Replaces the squad. */
+      setSquad: (orgId: string, seasonId: string, teamId: string, members: SquadMemberInput[]) =>
+        request<SquadView>(`${org(orgId)}/seasons/${seg(seasonId)}/teams/${seg(teamId)}/squad`, {
+          method: 'PUT',
+          body: { members },
+        }),
+    },
+    fixtures: {
+      generate: (orgId: string, divisionId: string, input: GenerateFixturesInput) =>
+        request<FixtureView[]>(`${org(orgId)}/divisions/${seg(divisionId)}/fixtures/generate`, {
+          method: 'POST',
+          body: input,
+        }),
+      create: (orgId: string, divisionId: string, input: CreateFixtureInput) =>
+        request<FixtureView>(`${org(orgId)}/divisions/${seg(divisionId)}/fixtures`, {
+          method: 'POST',
+          body: input,
+        }),
+      list: (orgId: string, divisionId: string, query?: ListFixturesQuery) =>
+        request<FixturePage>(`${org(orgId)}/divisions/${seg(divisionId)}/fixtures${qs(query)}`),
+      get: (orgId: string, fixtureId: string) =>
+        request<FixtureView>(`${org(orgId)}/fixtures/${seg(fixtureId)}`),
+      update: (orgId: string, fixtureId: string, input: UpdateFixtureInput) =>
+        request<FixtureView>(`${org(orgId)}/fixtures/${seg(fixtureId)}`, {
+          method: 'PATCH',
+          body: input,
+        }),
+      lineups: (orgId: string, fixtureId: string, teamId: string) =>
+        request<LineupView>(`${org(orgId)}/fixtures/${seg(fixtureId)}/lineups/${seg(teamId)}`),
+      /** Replaces the team's lineup. */
+      setLineup: (orgId: string, fixtureId: string, teamId: string, entries: LineupEntryInput[]) =>
+        request<LineupView>(`${org(orgId)}/fixtures/${seg(fixtureId)}/lineups/${seg(teamId)}`, {
+          method: 'PUT',
+          body: { entries },
+        }),
+      events: (orgId: string, fixtureId: string) =>
+        request<EventView[]>(`${org(orgId)}/fixtures/${seg(fixtureId)}/events`),
+      addEvent: (orgId: string, fixtureId: string, input: LogEventInput) =>
+        request<EventView>(`${org(orgId)}/fixtures/${seg(fixtureId)}/events`, {
+          method: 'POST',
+          body: input,
+        }),
+      voidEvent: (orgId: string, fixtureId: string, eventId: string) =>
+        request<EventView>(`${org(orgId)}/fixtures/${seg(fixtureId)}/events/${seg(eventId)}/void`, {
+          method: 'POST',
+        }),
+      setResult: (orgId: string, fixtureId: string, input: SetResultInput) =>
+        request<FixtureView>(`${org(orgId)}/fixtures/${seg(fixtureId)}/result`, {
+          method: 'PUT',
+          body: input,
+        }),
+      resultFromEvents: (orgId: string, fixtureId: string) =>
+        request<FixtureView>(`${org(orgId)}/fixtures/${seg(fixtureId)}/result/from-events`, {
+          method: 'POST',
+        }),
+      clearResult: (orgId: string, fixtureId: string) =>
+        request<FixtureView>(`${org(orgId)}/fixtures/${seg(fixtureId)}/result`, {
+          method: 'DELETE',
+        }),
+    },
+    standings: {
+      get: (orgId: string, divisionId: string) =>
+        request<StandingsView>(`${org(orgId)}/divisions/${seg(divisionId)}/standings`),
+      adjustments: (orgId: string, divisionId: string) =>
+        request<AdjustmentView[]>(`${org(orgId)}/divisions/${seg(divisionId)}/adjustments`),
+      addAdjustment: (orgId: string, divisionId: string, input: AdjustmentInput) =>
+        request<AdjustmentView>(`${org(orgId)}/divisions/${seg(divisionId)}/adjustments`, {
+          method: 'POST',
+          body: input,
+        }),
     },
   };
 }

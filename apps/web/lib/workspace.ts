@@ -1,0 +1,24 @@
+import 'server-only';
+import { ADMIN_ROLES, type OrgWithRoles, type Role } from '@ss/sdk';
+import { notFound } from 'next/navigation';
+import { cache } from 'react';
+import { serverApi } from './api';
+import { orLogin } from './guard';
+
+/**
+ * The org of a workspace URL, with the caller's roles. Looked up among the
+ * caller's own orgs, so an unknown id and someone else's org are the same
+ * not-found. Cached per request: the layout and the page share one call.
+ */
+export const loadOrg = cache(async (locale: string, orgId: string): Promise<OrgWithRoles> => {
+  const api = await serverApi();
+  const orgs = await orLogin(locale, () => api.orgs.list());
+  const org = orgs.find((o) => o.id === orgId);
+  if (!org) notFound();
+  return org;
+});
+
+/** Whether create, edit and archive controls are shown. The API enforces it too. */
+export function canManage(roles: readonly Role[]): boolean {
+  return roles.some((r) => (ADMIN_ROLES as readonly string[]).includes(r));
+}

@@ -14,6 +14,7 @@ function org(id: string, type: OrgType, roles: Role[]): OrgWithRoles {
     logoUrl: null,
     primaryColor: null,
     defaultLocale: 'en',
+    timezone: 'Africa/Harare',
     createdAt: '2026-12-21T00:00:00.000Z',
   };
 }

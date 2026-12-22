@@ -298,3 +298,394 @@ describe('createApiClient', () => {
     expect(onRefresh).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('resource groups', () => {
+  function setup(status = 200, body?: unknown) {
+    const { fetch, calls } = mockFetch(() => res(status, body));
+    const api = createApiClient({ baseUrl: 'http://api.test', getAccessToken: () => 'A1', fetch });
+    return { api, calls };
+  }
+  const base = 'http://api.test/v1/orgs/o1';
+
+  it('players.list sends q and limit as a query and types a paged response', async () => {
+    const page = { items: [], nextCursor: null };
+    const { api, calls } = setup(200, page);
+    const result = await api.players.list('o1', { q: 'mo', limit: 2 });
+    expect(calls[0]?.method).toBe('GET');
+    expect(calls[0]?.url).toBe(`${base}/players?q=mo&limit=2`);
+    // Compile-time: the page has `items` and a nullable string `nextCursor`.
+    const cursor: string | null = result.nextCursor;
+    expect(cursor).toBeNull();
+    expect(result.items).toEqual([]);
+  });
+
+  it('omits the query string when there is nothing to send', async () => {
+    const { api, calls } = setup(200, { items: [], nextCursor: null });
+    await api.players.list('o1');
+    await api.players.list('o1', { q: undefined, cursor: undefined });
+    expect(calls.map((c) => c.url)).toEqual([`${base}/players`, `${base}/players`]);
+  });
+
+  it('url-encodes path ids and query values (cursors are opaque)', async () => {
+    const { api, calls } = setup(200, { items: [], nextCursor: null });
+    await api.players.list('o/1', { q: 'a&b=c d', cursor: 'x/y?z#', includeArchived: true });
+    await api.players.get('o1', '../x');
+    await api.fixtures.list('o1', 'd 1', { round: 2, cursor: 'a+b/c', limit: 10 });
+    expect(calls.map((c) => c.url)).toEqual([
+      'http://api.test/v1/orgs/o%2F1/players?q=a%26b%3Dc%20d&cursor=x%2Fy%3Fz%23&includeArchived=true',
+      `${base}/players/..%2Fx`,
+      `${base}/divisions/d%201/fixtures?round=2&cursor=a%2Bb%2Fc&limit=10`,
+    ]);
+  });
+
+  it('maps every route to its method, path and body', async () => {
+    const { api, calls } = setup(200);
+    const table: [string, () => Promise<unknown>, string, string, unknown?][] = [
+      ['sports.list', () => api.sports.list(), 'GET', 'http://api.test/v1/sports'],
+      ['venues.list', () => api.venues.list('o1'), 'GET', `${base}/venues`],
+      [
+        'venues.create',
+        () => api.venues.create('o1', { name: 'Rufaro', capacity: 100 }),
+        'POST',
+        `${base}/venues`,
+        { name: 'Rufaro', capacity: 100 },
+      ],
+      [
+        'venues.update',
+        () => api.venues.update('o1', 'v1', { address: null }),
+        'PATCH',
+        `${base}/venues/v1`,
+        { address: null },
+      ],
+      ['venues.remove', () => api.venues.remove('o1', 'v1'), 'DELETE', `${base}/venues/v1`],
+      [
+        'teams.list',
+        () => api.teams.list('o1', { sport: 'football', includeArchived: false }),
+        'GET',
+        `${base}/teams?sport=football&includeArchived=false`,
+      ],
+      ['teams.get', () => api.teams.get('o1', 't1'), 'GET', `${base}/teams/t1`],
+      [
+        'teams.create',
+        () => api.teams.create('o1', { name: 'A', sport: 'football', gender: 'MEN' }),
+        'POST',
+        `${base}/teams`,
+        { name: 'A', sport: 'football', gender: 'MEN' },
+      ],
+      [
+        'teams.update',
+        () => api.teams.update('o1', 't1', { homeVenueId: null }),
+        'PATCH',
+        `${base}/teams/t1`,
+        { homeVenueId: null },
+      ],
+      ['teams.archive', () => api.teams.archive('o1', 't1'), 'POST', `${base}/teams/t1/archive`],
+      ['players.get', () => api.players.get('o1', 'p1'), 'GET', `${base}/players/p1`],
+      [
+        'players.create',
+        () => api.players.create('o1', { firstName: 'R', lastName: 'M', gender: 'FEMALE' }),
+        'POST',
+        `${base}/players`,
+        { firstName: 'R', lastName: 'M', gender: 'FEMALE' },
+      ],
+      [
+        'players.update',
+        () => api.players.update('o1', 'p1', { dateOfBirth: null }),
+        'PATCH',
+        `${base}/players/p1`,
+        { dateOfBirth: null },
+      ],
+      [
+        'players.archive',
+        () => api.players.archive('o1', 'p1'),
+        'POST',
+        `${base}/players/p1/archive`,
+      ],
+      ['competitions.list', () => api.competitions.list('o1'), 'GET', `${base}/competitions`],
+      [
+        'competitions.get',
+        () => api.competitions.get('o1', 'c1'),
+        'GET',
+        `${base}/competitions/c1`,
+      ],
+      [
+        'competitions.create',
+        () => api.competitions.create('o1', { name: 'HPL', sport: 'football' }),
+        'POST',
+        `${base}/competitions`,
+        { name: 'HPL', sport: 'football' },
+      ],
+      [
+        'competitions.seasons',
+        () => api.competitions.seasons('o1', 'c1'),
+        'GET',
+        `${base}/competitions/c1/seasons`,
+      ],
+      [
+        'competitions.createSeason',
+        () =>
+          api.competitions.createSeason('o1', 'c1', {
+            name: '2027',
+            startsOn: '2027-03-01',
+            endsOn: '2027-11-30',
+          }),
+        'POST',
+        `${base}/competitions/c1/seasons`,
+        { name: '2027', startsOn: '2027-03-01', endsOn: '2027-11-30' },
+      ],
+      [
+        'competitions.getSeason',
+        () => api.competitions.getSeason('o1', 's1'),
+        'GET',
+        `${base}/seasons/s1`,
+      ],
+      [
+        'competitions.setTableConfig(null)',
+        () => api.competitions.setTableConfig('o1', 's1', null),
+        'PUT',
+        `${base}/seasons/s1/table-config`,
+        { config: null },
+      ],
+      [
+        'competitions.divisions',
+        () => api.competitions.divisions('o1', 's1'),
+        'GET',
+        `${base}/seasons/s1/divisions`,
+      ],
+      [
+        'competitions.createDivision',
+        () => api.competitions.createDivision('o1', 's1', { name: 'Main' }),
+        'POST',
+        `${base}/seasons/s1/divisions`,
+        { name: 'Main' },
+      ],
+      [
+        'competitions.getDivision',
+        () => api.competitions.getDivision('o1', 'd1'),
+        'GET',
+        `${base}/divisions/d1`,
+      ],
+      [
+        'competitions.entries',
+        () => api.competitions.entries('o1', 'd1'),
+        'GET',
+        `${base}/divisions/d1/teams`,
+      ],
+      [
+        'competitions.setEntries',
+        () => api.competitions.setEntries('o1', 'd1', ['t1', 't2']),
+        'PUT',
+        `${base}/divisions/d1/teams`,
+        { teamIds: ['t1', 't2'] },
+      ],
+      [
+        'competitions.squad',
+        () => api.competitions.squad('o1', 's1', 't1'),
+        'GET',
+        `${base}/seasons/s1/teams/t1/squad`,
+      ],
+      [
+        'competitions.setSquad',
+        () =>
+          api.competitions.setSquad('o1', 's1', 't1', [
+            { playerId: 'p1', shirtNumber: 1, position: 'GK' },
+          ]),
+        'PUT',
+        `${base}/seasons/s1/teams/t1/squad`,
+        { members: [{ playerId: 'p1', shirtNumber: 1, position: 'GK' }] },
+      ],
+      [
+        'fixtures.generate',
+        () =>
+          api.fixtures.generate('o1', 'd1', {
+            doubleRound: true,
+            firstRoundDate: '2027-03-06',
+            daysBetweenRounds: 7,
+            kickoffTime: '15:00',
+            useHomeVenues: false,
+          }),
+        'POST',
+        `${base}/divisions/d1/fixtures/generate`,
+        {
+          doubleRound: true,
+          firstRoundDate: '2027-03-06',
+          daysBetweenRounds: 7,
+          kickoffTime: '15:00',
+          useHomeVenues: false,
+        },
+      ],
+      [
+        'fixtures.create',
+        () =>
+          api.fixtures.create('o1', 'd1', {
+            round: 1,
+            homeTeamId: 't1',
+            awayTeamId: 't2',
+            kickoffDate: '2027-03-06',
+            kickoffTime: '15:00',
+          }),
+        'POST',
+        `${base}/divisions/d1/fixtures`,
+        {
+          round: 1,
+          homeTeamId: 't1',
+          awayTeamId: 't2',
+          kickoffDate: '2027-03-06',
+          kickoffTime: '15:00',
+        },
+      ],
+      ['fixtures.get', () => api.fixtures.get('o1', 'f1'), 'GET', `${base}/fixtures/f1`],
+      [
+        'fixtures.update',
+        () => api.fixtures.update('o1', 'f1', { status: 'POSTPONED' }),
+        'PATCH',
+        `${base}/fixtures/f1`,
+        { status: 'POSTPONED' },
+      ],
+      [
+        'fixtures.lineups',
+        () => api.fixtures.lineups('o1', 'f1', 't1'),
+        'GET',
+        `${base}/fixtures/f1/lineups/t1`,
+      ],
+      [
+        'fixtures.setLineup',
+        () => api.fixtures.setLineup('o1', 'f1', 't1', [{ playerId: 'p1', starter: true }]),
+        'PUT',
+        `${base}/fixtures/f1/lineups/t1`,
+        { entries: [{ playerId: 'p1', starter: true }] },
+      ],
+      [
+        'fixtures.events',
+        () => api.fixtures.events('o1', 'f1'),
+        'GET',
+        `${base}/fixtures/f1/events`,
+      ],
+      [
+        'fixtures.addEvent',
+        () => api.fixtures.addEvent('o1', 'f1', { type: 'goal', teamId: 't1', clockMs: 1000 }),
+        'POST',
+        `${base}/fixtures/f1/events`,
+        { type: 'goal', teamId: 't1', clockMs: 1000 },
+      ],
+      [
+        'fixtures.voidEvent',
+        () => api.fixtures.voidEvent('o1', 'f1', 'e1'),
+        'POST',
+        `${base}/fixtures/f1/events/e1/void`,
+      ],
+      [
+        'fixtures.setResult',
+        () => api.fixtures.setResult('o1', 'f1', { home: { score: 2 }, away: { score: 0 } }),
+        'PUT',
+        `${base}/fixtures/f1/result`,
+        { home: { score: 2 }, away: { score: 0 } },
+      ],
+      [
+        'fixtures.resultFromEvents',
+        () => api.fixtures.resultFromEvents('o1', 'f1'),
+        'POST',
+        `${base}/fixtures/f1/result/from-events`,
+      ],
+      [
+        'fixtures.clearResult',
+        () => api.fixtures.clearResult('o1', 'f1'),
+        'DELETE',
+        `${base}/fixtures/f1/result`,
+      ],
+      [
+        'standings.get',
+        () => api.standings.get('o1', 'd1'),
+        'GET',
+        `${base}/divisions/d1/standings`,
+      ],
+      [
+        'standings.adjustments',
+        () => api.standings.adjustments('o1', 'd1'),
+        'GET',
+        `${base}/divisions/d1/adjustments`,
+      ],
+      [
+        'standings.addAdjustment',
+        () =>
+          api.standings.addAdjustment('o1', 'd1', {
+            teamId: 't1',
+            column: 'PTS',
+            delta: -3,
+            reason: 'Fielded an ineligible player',
+          }),
+        'POST',
+        `${base}/divisions/d1/adjustments`,
+        { teamId: 't1', column: 'PTS', delta: -3, reason: 'Fielded an ineligible player' },
+      ],
+    ];
+    for (const [name, call, method, url, body] of table) {
+      calls.length = 0;
+      await call();
+      expect(calls, name).toHaveLength(1);
+      expect(calls[0]?.method, name).toBe(method);
+      expect(calls[0]?.url, name).toBe(url);
+      expect(calls[0]?.body === undefined ? undefined : JSON.parse(calls[0].body), name).toEqual(
+        body,
+      );
+    }
+  });
+
+  it('resolves undefined for a 204 venue delete and the view for archive/void/clear (200)', async () => {
+    const { api } = setup(204);
+    await expect(api.venues.remove('o1', 'v1')).resolves.toBeUndefined();
+    const { api: ok } = setup(200, { id: 'f1' });
+    await expect(ok.fixtures.clearResult('o1', 'f1')).resolves.toEqual({ id: 'f1' });
+    await expect(ok.fixtures.voidEvent('o1', 'f1', 'e1')).resolves.toEqual({ id: 'f1' });
+  });
+
+  it('adds a 201 adjustment response body unchanged', async () => {
+    const { api } = setup(201, { id: 'a1' });
+    await expect(
+      api.standings.addAdjustment('o1', 'd1', {
+        teamId: 't',
+        column: 'PTS',
+        delta: 1,
+        reason: 'r',
+      }),
+    ).resolves.toEqual({ id: 'a1' });
+  });
+});
+
+describe('ApiError details', () => {
+  async function errorFor(status: number, body: unknown) {
+    const { fetch } = mockFetch(() => res(status, body));
+    const api = createApiClient({ baseUrl: 'http://x', getAccessToken: () => 'A1', fetch });
+    return api.competitions.setTableConfig('o1', 's1', null).catch((e: unknown) => e as ApiError);
+  }
+
+  it('carries the extra fields of an i18n-key error (equations.invalid)', async () => {
+    const err = await errorFor(400, {
+      message: 'equations.invalid',
+      column: 'PTS',
+      position: 4,
+      code: 'unknownVariable',
+      statusCode: 400,
+      error: 'Bad Request',
+    });
+    expect(err).toMatchObject({
+      status: 400,
+      message: 'equations.invalid',
+      details: { column: 'PTS', position: 4, code: 'unknownVariable' },
+    });
+  });
+
+  it('has no details when the body carries nothing extra', async () => {
+    const err = await errorFor(404, { message: 'seasons.notFound', statusCode: 404 });
+    expect(err).toMatchObject({ status: 404, message: 'seasons.notFound' });
+    expect((err as ApiError).details).toBeUndefined();
+  });
+
+  it('never exposes details for a 5xx or a raw message', async () => {
+    const serverErr = await errorFor(500, { message: 'equations.invalid', column: 'x' });
+    expect((serverErr as ApiError).details).toBeUndefined();
+    const raw = await errorFor(400, { message: 'Cannot PUT /x', column: 'x' });
+    expect(raw).toMatchObject({ message: 'errors.validation' });
+    expect((raw as ApiError).details).toBeUndefined();
+  });
+});
