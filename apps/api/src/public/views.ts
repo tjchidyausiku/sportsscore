@@ -7,6 +7,7 @@ import type {
   TableColumn,
 } from '@ss/sport-engine';
 import { fromDateOnly } from '../competitions/common';
+import { excerpt } from './excerpt';
 
 /**
  * What the public API returns, and the columns it reads for that. Every view
@@ -165,6 +166,28 @@ export interface PublicTeam extends PublicTeamListItem {
   squad: PublicSquadMember[] | null;
 }
 
+export interface PublicNewsListItem {
+  slug: string;
+  title: string;
+  excerpt: string;
+  /** UTC instant (ISO). */
+  publishedAt: string;
+}
+
+export interface PublicNewsPage {
+  items: PublicNewsListItem[];
+  nextCursor: string | null;
+}
+
+export interface PublicNewsPost {
+  slug: string;
+  title: string;
+  /** Plain text with `\n` line breaks: show it as text, never as HTML. */
+  body: string;
+  /** UTC instant (ISO). */
+  publishedAt: string;
+}
+
 export const PUBLIC_ORG_SELECT = {
   slug: true,
   name: true,
@@ -252,6 +275,19 @@ export const PUBLIC_EVENT_SELECT = {
   secondaryPlayerId: true,
   clockMs: true,
 } as const satisfies Prisma.MatchEventSelect;
+
+/** `id` only orders posts and makes cursors: it is not part of a view. */
+export const PUBLIC_NEWS_SELECT = {
+  id: true,
+  slug: true,
+  title: true,
+  body: true,
+  publishedAt: true,
+} as const satisfies Prisma.NewsPostSelect;
+
+export type PublicNewsRow = Prisma.NewsPostGetPayload<{ select: typeof PUBLIC_NEWS_SELECT }> & {
+  publishedAt: Date;
+};
 
 export type PublicFixtureRow = Prisma.FixtureGetPayload<{ select: typeof PUBLIC_FIXTURE_SELECT }>;
 type PublicTeamRow = Prisma.TeamGetPayload<{ select: typeof PUBLIC_TEAM_SELECT }>;
@@ -405,5 +441,23 @@ export function toPublicTables(stored: Prisma.JsonValue): StandingsTables {
     overall: tables.overall.map(toPublicStandingsRow),
     home: tables.home.map(toPublicStandingsRow),
     away: tables.away.map(toPublicStandingsRow),
+  };
+}
+
+export function toPublicNewsPost(post: PublicNewsRow): PublicNewsPost {
+  return {
+    slug: post.slug,
+    title: post.title,
+    body: post.body,
+    publishedAt: post.publishedAt.toISOString(),
+  };
+}
+
+export function toPublicNewsListItem(post: PublicNewsRow): PublicNewsListItem {
+  return {
+    slug: post.slug,
+    title: post.title,
+    excerpt: excerpt(post.body),
+    publishedAt: post.publishedAt.toISOString(),
   };
 }

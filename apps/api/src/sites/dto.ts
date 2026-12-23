@@ -10,7 +10,7 @@ import {
   ValidateBy,
   ValidateIf,
 } from 'class-validator';
-import { NO_CONTROL_CHARS, TrimOrNull } from '../club/common';
+import { NO_CONTROL_CHARS, Trim, TrimOrNull } from '../club/common';
 
 const NO_CONTROL = { message: 'must not contain control characters' };
 
@@ -135,4 +135,67 @@ export class UpdateSiteSettingsDto {
 
   @Link()
   youtubeUrl?: string | null;
+}
+
+/** A news title is one line: no control characters and no Unicode line breaks. */
+const ONE_LINE = /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]*$/u;
+
+/** A news body: MULTILINE_TEXT, with tabs too. */
+const BODY_TEXT = /^(?:[\n\t]|[^\p{Cc}\p{Cs}])*$/u;
+
+/**
+ * 1 to `max` code points. Unlike MaxLength, invisible variation selectors count,
+ * so they cannot be used to store an unlimited amount of text.
+ */
+const Characters = (max: number): PropertyDecorator =>
+  ValidateBy({
+    name: 'characters',
+    validator: {
+      validate: (value: unknown) =>
+        typeof value === 'string' && value !== '' && [...value].length <= max,
+      defaultMessage: () => `$property must be 1 to ${max} characters`,
+    },
+  });
+
+/** A required news title, trimmed. */
+function NewsTitle(): PropertyDecorator {
+  const decorators = [Trim(), Characters(160), Matches(ONE_LINE, NO_CONTROL)];
+  return (target, key) => decorators.forEach((decorate) => decorate(target, key));
+}
+
+/** A required news body: `\r\n` becomes `\n`, then trimmed. */
+function NewsBody(): PropertyDecorator {
+  const decorators = [
+    Transform(
+      ({ value }: { value: unknown }) =>
+        typeof value === 'string' ? value.replace(/\r\n/g, '\n').trim() : value,
+      { toClassOnly: true },
+    ),
+    Characters(20000),
+    Matches(BODY_TEXT, NO_CONTROL),
+  ];
+  return (target, key) => decorators.forEach((decorate) => decorate(target, key));
+}
+
+export class CreateNewsPostDto {
+  @NewsTitle()
+  title!: string;
+
+  @NewsBody()
+  body!: string;
+}
+
+/** PATCH: omitted = unchanged; none of the three can be cleared. */
+export class UpdateNewsPostDto {
+  @ValidateIf((o: UpdateNewsPostDto) => o.title !== undefined)
+  @NewsTitle()
+  title?: string;
+
+  @ValidateIf((o: UpdateNewsPostDto) => o.body !== undefined)
+  @NewsBody()
+  body?: string;
+
+  @ValidateIf((o: UpdateNewsPostDto) => o.published !== undefined)
+  @IsBoolean()
+  published?: boolean;
 }

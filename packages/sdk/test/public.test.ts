@@ -44,6 +44,19 @@ describe('createPublicClient', () => {
     ]);
   });
 
+  it('reads news', async () => {
+    const { client, fetch } = setup(async () => reply(200, {}));
+    const site = client.site('a');
+    await site.news();
+    await site.news({ cursor: 'x/y', limit: 3 });
+    await site.newsPost('p/1');
+    expect(fetch.mock.calls.map(([url]) => url.replace('http://api.test/v1/public', ''))).toEqual([
+      '/sites/a/news',
+      '/sites/a/news?cursor=x%2Fy&limit=3',
+      '/sites/a/news/p%2F1',
+    ]);
+  });
+
   it('only ever sends a GET without credentials', async () => {
     const { client, fetch } = setup(async () => reply(200, []));
     await client.site('a').get();

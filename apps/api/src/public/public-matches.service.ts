@@ -5,6 +5,7 @@ import { isId, notFound } from '../club/common';
 import { DIVISION_NOT_FOUND, FIXTURE_NOT_FOUND, invalid } from '../competitions/common';
 import { startOfDay } from '../competitions/fixture-time';
 import { decodeCursor, encodeCursor } from '../competitions/fixtures.service';
+import { parseLimit } from './paging';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import type { PublicSiteCtx } from './public-site.guard';
 import {
@@ -29,9 +30,8 @@ import { loadPublicPlayers } from './visibility';
 const VIEWS = ['upcoming', 'results', 'all'] as const;
 type View = (typeof VIEWS)[number];
 
-const DEFAULT_LIMIT = 20;
-const MAX_LIMIT = 100;
 const PAST_MEETINGS = 5;
+const INVALID_LIMIT = 'fixtures.invalidLimit';
 
 /** Fixtures whose competition is not archived: ANDed onto every fixture query here. */
 export const NOT_ARCHIVED = {
@@ -48,13 +48,6 @@ function parseView(value: unknown): View {
   return view;
 }
 
-function parseLimit(value: unknown): number {
-  if (value === undefined) return DEFAULT_LIMIT;
-  const limit = typeof value === 'string' && /^\d{1,3}$/.test(value) ? Number(value) : 0;
-  if (limit < 1 || limit > MAX_LIMIT) throw invalid('fixtures.invalidLimit');
-  return limit;
-}
-
 function parseCursor(value: unknown): { kickoffAt: Date; id: string } | null {
   if (value === undefined) return null;
   if (typeof value !== 'string') throw invalid('fixtures.invalidCursor');
@@ -67,7 +60,7 @@ export class PublicMatchesService {
 
   async list(site: PublicSiteCtx, query: RawFixturesQuery): Promise<PublicFixturePage> {
     const view = parseView(query.view);
-    const limit = parseLimit(query.limit);
+    const limit = parseLimit(query.limit, INVALID_LIMIT);
     const after = parseCursor(query.cursor);
     const { divisionId, teamId } = query;
 

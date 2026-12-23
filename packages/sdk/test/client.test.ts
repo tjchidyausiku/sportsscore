@@ -675,6 +675,23 @@ describe('resource groups', () => {
         `${base}/divisions/d1/adjustments`,
         { teamId: 't1', column: 'PTS', delta: -3, reason: 'Fielded an ineligible player' },
       ],
+      ['news.list', () => api.news.list('o1'), 'GET', `${base}/news`],
+      ['news.get', () => api.news.get('o1', 'p/1'), 'GET', `${base}/news/p%2F1`],
+      [
+        'news.create',
+        () => api.news.create('o1', { title: 'T', body: 'B' }),
+        'POST',
+        `${base}/news`,
+        { title: 'T', body: 'B' },
+      ],
+      [
+        'news.update',
+        () => api.news.update('o1', 'p1', { published: true }),
+        'PATCH',
+        `${base}/news/p1`,
+        { published: true },
+      ],
+      ['news.remove', () => api.news.remove('o1', 'p1'), 'DELETE', `${base}/news/p1`],
     ];
     for (const [name, call, method, url, body] of table) {
       calls.length = 0;

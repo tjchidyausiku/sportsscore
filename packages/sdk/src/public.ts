@@ -179,6 +179,31 @@ export interface PublicTeam extends PublicTeamListItem {
   squad: { player: PublicPlayer; shirtNumber: number | null; position: string | null }[] | null;
 }
 
+export interface PublicNewsListItem {
+  slug: string;
+  title: string;
+  /** The start of the body on one line, at most 200 characters. */
+  excerpt: string;
+  /** UTC instant (ISO). */
+  publishedAt: string;
+}
+
+export interface PublicNewsPost {
+  slug: string;
+  title: string;
+  /** Plain text with `\n` line breaks: show it as text, never as HTML. */
+  body: string;
+  /** UTC instant (ISO). */
+  publishedAt: string;
+}
+
+export interface PublicNewsQuery {
+  /** The previous page's `nextCursor`, unchanged. */
+  cursor?: string;
+  /** 1 to 100, default 20. */
+  limit?: number;
+}
+
 export interface PublicClientOptions {
   /** API origin, e.g. `http://localhost:4000`; the `/v1` prefix is added here. */
   baseUrl: string;
@@ -222,6 +247,10 @@ export function createPublicClient(options: PublicClientOptions) {
           get<PublicStandings>(`${site}/divisions/${seg(divisionId)}/standings`),
         teams: () => get<PublicTeamListItem[]>(`${site}/teams`),
         team: (id: string) => get<PublicTeam>(`${site}/teams/${seg(id)}`),
+        /** Newest first. */
+        news: (query?: PublicNewsQuery) =>
+          get<Page<PublicNewsListItem>>(`${site}/news${qs(query)}`),
+        newsPost: (postSlug: string) => get<PublicNewsPost>(`${site}/news/${seg(postSlug)}`),
       };
     },
   };

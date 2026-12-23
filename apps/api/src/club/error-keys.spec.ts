@@ -75,6 +75,10 @@ describe('club, sports and competitions error keys', () => {
       'media.notFound',
       'sites.notFound',
       'rate.limited',
+      'news.notFound',
+      'news.duplicate',
+      'news.invalidCursor',
+      'news.invalidLimit',
     ]) {
       expect(keys).toContain(k);
     }

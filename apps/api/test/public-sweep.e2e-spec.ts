@@ -50,6 +50,9 @@ const SENTINELS = {
   'another organisation’s team': 'Zqforeignteam',
 };
 
+/** The title of the published post: news routes must give it, or they were read empty. */
+const PUBLISHED_NEWS = 'Zqpublishednews';
+
 /** The full name of a visible adult: it must appear, or the sweep would prove nothing. */
 const ADULT_NAME = 'Zqopenfirst Zqopenlast';
 
@@ -74,14 +77,19 @@ const PRIVATE_FIELDS = [
 const spellings = (value: string): string[] =>
   /^\d{4}-\d{2}-\d{2}$/.test(value) ? [value, value.replace(/-/g, '')] : [value];
 
-/** The names of the sentinels and private fields in a raw response. */
-function leaks(raw: string): string[] {
+/**
+ * The names of the sentinels and private fields in a raw response. News alone
+ * gives `publishedAt`: when a post was published is part of the post.
+ */
+function leaks(raw: string, allowed: string[] = []): string[] {
   // A calendar folds long lines: join them, or a fold could hide a value.
   const text = raw.replace(/\r?\n[ \t]/g, '').toLowerCase();
   const values = Object.entries(SENTINELS)
     .filter(([, value]) => spellings(value).some((s) => text.includes(s.toLowerCase())))
     .map(([name]) => name);
-  const fields = PRIVATE_FIELDS.filter((f) => text.includes(`"${f.toLowerCase()}"`));
+  const fields = PRIVATE_FIELDS.filter(
+    (f) => !allowed.includes(f) && text.includes(`"${f.toLowerCase()}"`),
+  );
   return [...values, ...fields];
 }
 
@@ -96,6 +104,7 @@ describe('Privacy sweep of the public API', () => {
   let divisionId: string;
   let teamId: string;
   let fixtureId: string;
+  let postSlug: string;
   /** Ids of the players who may not be named: not even those are public. */
   let unnamedIds: string[];
   const slug = uniqueSlug('sweep');
@@ -111,6 +120,8 @@ describe('Privacy sweep of the public API', () => {
     '/v1/public/sites/:slug/teams': (s) => `/v1/public/sites/${s}/teams`,
     '/v1/public/sites/:slug/teams/:id': (s) => `/v1/public/sites/${s}/teams/${teamId}`,
     '/v1/public/sites/:slug/calendar.ics': (s) => `/v1/public/sites/${s}/calendar.ics`,
+    '/v1/public/sites/:slug/news': (s) => `/v1/public/sites/${s}/news`,
+    '/v1/public/sites/:slug/news/:postSlug': (s) => `/v1/public/sites/${s}/news/${postSlug}`,
     '/v1/public/media/:key': () => `/v1/public/media/${mediaKey}`,
   };
 
@@ -297,14 +308,16 @@ describe('Privacy sweep of the public API', () => {
       })),
     });
 
-    await db.newsPost.create({
-      data: {
-        organisationId: orgId,
-        slug: 'draft',
-        title: SENTINELS['a draft news title'],
-        body: SENTINELS['a draft news body'],
-      },
+    await add(`/${orgId}/news`, {
+      title: SENTINELS['a draft news title'],
+      body: SENTINELS['a draft news body'],
     });
+    const post = (await send('post', `/${orgId}/news`, {
+      title: PUBLISHED_NEWS,
+      body: 'For everyone.',
+    })) as { id: string; slug: string };
+    postSlug = post.slug;
+    await send('patch', `/${orgId}/news/${post.id}`, { published: true });
   });
 
   afterAll(async () => {
@@ -328,32 +341,36 @@ describe('Privacy sweep of the public API', () => {
       `/v1/orgs/${orgId}/competitions`,
       `/v1/orgs/${orgId}/divisions/${divisionId}/adjustments`,
       `/v1/orgs/${foreignOrgId}/teams`,
+      `/v1/orgs/${orgId}/news`,
     ];
     const pages = await Promise.all(paths.map((p) => raw(p, owner.accessToken)));
     expect(pages.map((p) => p.status)).toEqual(paths.map(() => 200));
     const inOrg = { where: { organisationId: orgId }, select: { name: true } };
-    const stored = [
-      await db.newsPost.findMany({ where: { organisationId: orgId } }),
-      await db.season.findMany(inOrg),
-      await db.division.findMany(inOrg),
-    ];
+    const stored = [await db.season.findMany(inOrg), await db.division.findMany(inOrg)];
     const found = leaks(pages.map((p) => p.text).join('\n') + JSON.stringify(stored));
     expect(found).toEqual(expect.arrayContaining(Object.keys(SENTINELS)));
     expect(leaks(rawText({ 'x-name': 'zqchildfirst' }, ''))).toEqual(['a child’s first name']);
     expect(leaks('SUMMARY:Zqchild\r\n first')).toEqual(['a child’s first name']);
   });
 
-  describe.each(READS)('%s', (_route, path) => {
+  describe.each(READS)('%s', (route, path) => {
     it('gives nothing private away', async () => {
       const res = await raw(path(slug));
       expect(res.status).toBe(200);
       expect(res.body.length).toBeGreaterThan(0);
-      expect(leaks(res.text)).toEqual([]);
+      expect(leaks(res.text, route.includes('/news') ? ['publishedAt'] : [])).toEqual([]);
       expect(unnamedIds.filter((id) => res.text.includes(id))).toEqual([]);
       expect(res.headers['cache-control']).toMatch(/^public, max-age=\d+/);
       expect(res.headers['set-cookie']).toBeUndefined();
     });
   });
+
+  it.each(READS.filter(([route]) => route.includes('/news')))(
+    '%s holds the published post',
+    async (_route, path) => {
+      expect((await raw(path(slug))).body).toContain(PUBLISHED_NEWS);
+    },
+  );
 
   // An empty calendar would give nothing away whatever the feed did.
   it.each(READS.filter(([route]) => route.includes('calendar.ics')))(

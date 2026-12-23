@@ -18,6 +18,7 @@ import type {
   CreateDivisionInput,
   CreateFixtureInput,
   CreateInvitationInput,
+  CreateNewsPostInput,
   CreateOrgInput,
   CreatePlayerInput,
   CreateSeasonInput,
@@ -38,6 +39,7 @@ import type {
   LoginInput,
   LogoResult,
   Me,
+  NewsPostView,
   Org,
   OrgWithRoles,
   PlayerPage,
@@ -54,6 +56,7 @@ import type {
   TeamView,
   TokenPair,
   UpdateFixtureInput,
+  UpdateNewsPostInput,
   UpdatePlayerInput,
   UpdateSiteSettingsInput,
   UpdateTeamInput,
@@ -188,6 +191,22 @@ export function createApiClient(options: ApiClientOptions) {
       setLogo: (orgId: string, bytes: Uint8Array, contentType: string) =>
         putLogo(`${org(orgId)}/site/logo`, bytes, contentType),
       removeLogo: (orgId: string) => deleteLogo(`${org(orgId)}/site/logo`),
+    },
+    news: {
+      /** The 100 newest posts, drafts included. */
+      list: (orgId: string) => request<NewsPostView[]>(`${org(orgId)}/news`),
+      get: (orgId: string, postId: string) =>
+        request<NewsPostView>(`${org(orgId)}/news/${seg(postId)}`),
+      create: (orgId: string, input: CreateNewsPostInput) =>
+        request<NewsPostView>(`${org(orgId)}/news`, { method: 'POST', body: input }),
+      update: (orgId: string, postId: string, input: UpdateNewsPostInput) =>
+        request<NewsPostView>(`${org(orgId)}/news/${seg(postId)}`, {
+          method: 'PATCH',
+          body: input,
+        }),
+      /** 204: resolves with nothing. */
+      remove: (orgId: string, postId: string) =>
+        request<void>(`${org(orgId)}/news/${seg(postId)}`, { method: 'DELETE' }),
     },
     sports: {
       list: () => request<SportView[]>('/sports'),

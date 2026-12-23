@@ -34,6 +34,8 @@ describe('Tenancy (OrgAccessGuard)', () => {
   let squadPlayerA: string;
   let footballTeamsA: string[];
   let eventA: string;
+  let postA: string;
+  let postToDeleteA: string;
   // Uploads go to a directory of their own, removed afterwards.
   let mediaDir: string;
   let png: Buffer;
@@ -87,6 +89,48 @@ describe('Tenancy (OrgAccessGuard)', () => {
           .patch(`/v1/orgs/${orgId}/site`)
           .set(...bearer(token))
           .send({ tagline: 'Tenancy' }),
+    ],
+    [
+      'GET /v1/orgs/:orgId/news',
+      200,
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/news`)
+          .set(...bearer(token)),
+    ],
+    [
+      'POST /v1/orgs/:orgId/news',
+      201,
+      (orgId, token) =>
+        http()
+          .post(`/v1/orgs/${orgId}/news`)
+          .set(...bearer(token))
+          .send({ title: 'Tenancy', body: 'Tenancy' }),
+    ],
+    [
+      'GET /v1/orgs/:orgId/news/:postId',
+      200,
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/news/${postA}`)
+          .set(...bearer(token)),
+    ],
+    [
+      'PATCH /v1/orgs/:orgId/news/:postId',
+      200,
+      (orgId, token) =>
+        http()
+          .patch(`/v1/orgs/${orgId}/news/${postA}`)
+          .set(...bearer(token))
+          .send({ published: true }),
+    ],
+    [
+      'DELETE /v1/orgs/:orgId/news/:postId',
+      204,
+      (orgId, token) =>
+        http()
+          .delete(`/v1/orgs/${orgId}/news/${postToDeleteA}`)
+          .set(...bearer(token)),
     ],
     [
       'PUT /v1/orgs/:orgId/site/logo',
@@ -507,6 +551,8 @@ describe('Tenancy (OrgAccessGuard)', () => {
     venueToDeleteA = await post('venues', { name: 'Doomed ground' });
     teamA = await post('teams', { name: 'Fixture team', sport: 'netball', gender: 'WOMEN' });
     playerA = await post('players', { firstName: 'Fix', lastName: 'Ture', gender: 'FEMALE' });
+    postA = await post('news', { title: 'Fixture news', body: 'Body' });
+    postToDeleteA = await post('news', { title: 'Doomed news', body: 'Body' });
     const put = async (path: string, body: object): Promise<void> => {
       await http()
         .put(`/v1/orgs/${orgA}/${path}`)

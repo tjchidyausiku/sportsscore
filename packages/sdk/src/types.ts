@@ -516,3 +516,26 @@ export interface SiteSettingsView {
 
 /** PATCH: omitted = unchanged, null or blank = clear. The logo is set by upload. */
 export type UpdateSiteSettingsInput = Partial<Omit<SiteSettingsView, 'logoUrl'>>;
+
+export interface NewsPostView {
+  id: string;
+  /** Made from the first title, and never changes. */
+  slug: string;
+  title: string;
+  /** Plain text with `\n` line breaks. */
+  body: string;
+  /** null while the post is a draft. */
+  publishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateNewsPostInput {
+  /** 1 to 160 characters, one line. */
+  title: string;
+  /** 1 to 20000 characters. */
+  body: string;
+}
+
+/** PATCH: omitted = unchanged. */
+export type UpdateNewsPostInput = Partial<CreateNewsPostInput> & { published?: boolean };
