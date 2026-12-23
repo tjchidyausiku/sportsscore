@@ -1,33 +1,56 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { liveScore, type SportRegistry } from '@ss/sport-engine';
+import { liveScore, type SportDefinition, type SportRegistry } from '@ss/sport-engine';
 import { notFound, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, sportOfDivision } from '../competitions/common';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import { toEventInput } from './common';
 
 /** A clock that nothing has updated for this long counts as stopped. */
-const MAX_CLOCK_RUN_MS = 3 * 60 * 60 * 1000;
+export const MAX_CLOCK_RUN_MS = 3 * 60 * 60 * 1000;
+
+export interface Score {
+  home: number;
+  away: number;
+}
 
 @Injectable()
 export class MatchStateService {
   constructor(@Inject(SPORT_REGISTRY) private readonly registry: SportRegistry) {}
 
   /** The score that the unvoided events make; 404 when the fixture is missing. Only reads. */
-  async liveScoreOf(tx: TenantTx, fixtureId: string): Promise<{ home: number; away: number }> {
+  async liveScoreOf(tx: TenantTx, fixtureId: string): Promise<Score> {
     const fixture = await tx.fixture.findUnique({
       where: { id: fixtureId },
       select: { divisionId: true, homeTeamId: true },
     });
     if (!fixture) throw notFound(FIXTURE_NOT_FOUND);
-    const key = await sportOfDivision(tx, fixture.divisionId);
+    const sport = await sportOfDivision(tx, fixture.divisionId);
+    const scoreOf = await this.liveScoresOf(tx, [
+      { id: fixtureId, homeTeamId: fixture.homeTeamId, sport },
+    ]);
+    return scoreOf(fixtureId);
+  }
+
+  /** `liveScoreOf` for many fixtures, with one query. `sport` is the sport's key. */
+  async liveScoresOf(
+    tx: TenantTx,
+    fixtures: readonly { id: string; homeTeamId: string; sport: string }[],
+  ): Promise<(fixtureId: string) => Score> {
+    const sports = new Map(this.registry.list().map((s) => [s.key, s]));
     // A sport that is no longer registered has no score, but its fixtures can still be moved.
-    const sport = this.registry.list().find((s) => s.key === key);
-    if (!sport) return { home: 0, away: 0 };
-    const events = await tx.matchEvent.findMany({ where: { fixtureId, voidedAt: null } });
-    return liveScore(
-      sport,
-      events.map((e) => toEventInput(e, fixture.homeTeamId)),
-    );
+    const known = fixtures.filter((f) => sports.has(f.sport));
+    const events =
+      known.length === 0
+        ? []
+        : await tx.matchEvent.findMany({
+            where: { fixtureId: { in: known.map((f) => f.id) }, voidedAt: null },
+          });
+    const scores = new Map<string, Score>();
+    for (const { id, homeTeamId, sport } of known) {
+      const own = events.filter((e) => e.fixtureId === id).map((e) => toEventInput(e, homeTeamId));
+      scores.set(id, liveScore(sports.get(sport) as SportDefinition, own));
+    }
+    return (fixtureId) => scores.get(fixtureId) ?? { home: 0, away: 0 };
   }
 
   /**

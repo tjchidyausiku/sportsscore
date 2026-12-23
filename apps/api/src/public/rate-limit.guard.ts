@@ -9,12 +9,13 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
 import { isIPv4, isIPv6 } from 'node:net';
 import { CONFIG, type AppConfig } from '../config';
 import { DeviceAuth } from '../devices/device-auth';
 import { RedisService } from '../redis.service';
 
-const RATE_LIMITED = 'rate.limited';
+export const RATE_LIMITED = 'rate.limited';
 const WINDOW_SECONDS = 60;
 const REGISTRATION_WINDOW_SECONDS = 60 * 60;
 /**
@@ -59,6 +60,20 @@ export function clientKey(address: string | undefined): string | null {
     .slice(0, 4)
     .map((g) => g.toString(16))
     .join(':')}::/64`;
+}
+
+/**
+ * Who a request counts as that did not come through Express, such as a socket's:
+ * the same as `address` below. `trustProxy` is TRUST_PROXY.
+ */
+export function clientOf(req: IncomingMessage, trustProxy: number): string {
+  // From the nearest: each trusted proxy vouches for the address before it.
+  const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',');
+  const hops = [req.socket.remoteAddress, ...forwarded.map((a) => a.trim()).reverse()].filter(
+    Boolean,
+  );
+  const ip = hops[Math.min(trustProxy, hops.length - 1)];
+  return clientKey(ip) ?? clientKey(req.socket.remoteAddress) ?? 'unknown';
 }
 
 const digest = (value: string): Buffer => createHash('sha256').update(value).digest();

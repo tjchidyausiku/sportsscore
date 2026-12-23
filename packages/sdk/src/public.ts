@@ -84,6 +84,22 @@ export interface PublicTeamRef {
   logoUrl: string | null;
 }
 
+/** The score and clock of a match in play. */
+export interface PublicLive {
+  home: number;
+  away: number;
+  /** From 1; 0 while no phone has set the clock. */
+  period: number;
+  /** A clock nobody has touched for 3 hours is given as stopped. */
+  running: boolean;
+  /** Tells a break between periods from a pause within one. */
+  periodEnded: boolean;
+  /** Time played in the period, at the moment `asOf`. A running clock goes on from there. */
+  elapsedMs: number;
+  /** The server's time (ISO), which may differ from this device's. */
+  asOf: string;
+}
+
 export interface PublicFixture {
   id: string;
   divisionId: string;
@@ -104,14 +120,21 @@ export interface PublicFixture {
   status: FixtureStatus;
   homeResult: SideResult | null;
   awayResult: SideResult | null;
+  /** Only while `status` is LIVE. */
+  live: PublicLive | null;
+  /**
+   * Rises when the match is scored; 0 before that. Never replace a match with one
+   * of a lower revision. A new kickoff or venue does not raise it.
+   */
+  revision: number;
 }
 
 export interface PublicFixturesQuery {
   /**
    * `upcoming`: from the start of today (in the site's `timezone`), oldest first,
-   * every status but COMPLETED, so also cancelled and abandoned matches: show the
-   * `status`. `results`: completed, newest first. `all` (the default): everything,
-   * oldest first.
+   * and matches still LIVE up to 24 hours after their kickoff. Every status but
+   * COMPLETED, so also cancelled and abandoned matches: show the `status`.
+   * `results`: completed, newest first. `all` (the default): everything, oldest first.
    */
   view?: 'upcoming' | 'results' | 'all';
   divisionId?: string;

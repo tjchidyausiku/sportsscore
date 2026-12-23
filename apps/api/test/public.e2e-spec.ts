@@ -521,6 +521,8 @@ describe('Public API', () => {
           status: 'COMPLETED',
           homeResult: { score: 2 },
           awayResult: { score: 1 },
+          live: null,
+          revision: 0,
         };
         expect(await list()).toEqual({ items: [fixture], nextCursor: null });
         expect(await read(`/fixtures/${id}`)).toEqual({
@@ -674,18 +676,17 @@ describe('Public API', () => {
         const count = () =>
           queriesOf(() => app.get(PublicMatchesService).list(site, { limit: '100' }));
         try {
-          await addFixture('2026-07-02T13:00:00Z');
+          // Live without a state: their scores come from the events, for all at once.
+          const live = async (more: object = {}) =>
+            addEvent(await addFixture('2026-07-01T11:00:00Z', { status: 'LIVE', ...more }));
+          await live();
           await count();
           const one = await count();
           expect(one).toBeGreaterThan(0);
           for (let i = 0; i < 8; i++) {
             const teams = [await addTeam(`H${i}`), await addTeam(`A${i}`)];
             const { divisionId } = await addCompetition(`Cup ${i}`, teams);
-            await addFixture('2026-07-03T13:00:00Z', {
-              divisionId,
-              homeTeamId: teams[0],
-              awayTeamId: teams[1],
-            });
+            await live({ divisionId, homeTeamId: teams[0], awayTeamId: teams[1] });
           }
           expect(await count()).toBe(one);
         } finally {

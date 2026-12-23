@@ -1,9 +1,11 @@
 import { HttpException, Logger, type ExecutionContext } from '@nestjs/common';
+import type { IncomingMessage } from 'node:http';
 import type { AppConfig } from '../config';
 import type { DeviceAuth } from '../devices/device-auth';
 import type { RedisService } from '../redis.service';
 import {
   clientKey,
+  clientOf,
   PHONE_ADDRESS_CEILING,
   RateLimitGuard,
   RegistrationLimitGuard,
@@ -243,5 +245,27 @@ describe('RateLimitGuard', () => {
     jest.spyOn(Date, 'now').mockReturnValue(NOW + 60_000);
     await g.canActivate(phone('secret'));
     expect(warn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('clientOf', () => {
+  const near = '10.0.0.1';
+  it.each([
+    ['no proxy is trusted', 0, '203.0.113.7', near],
+    ['one proxy', 1, '203.0.113.7', '203.0.113.7'],
+    ['one proxy, and the client made up an address', 1, '198.51.100.9, 203.0.113.7', '203.0.113.7'],
+    ['two proxies', 2, '198.51.100.9, 203.0.113.7,10.0.0.2', '203.0.113.7'],
+    ['fewer addresses than proxies', 3, '203.0.113.7', '203.0.113.7'],
+    ['no header', 1, undefined, near],
+    ['an IPv6 client counts as its /64', 1, '2001:db8:1:2:3::4', '2001:db8:1:2::/64'],
+    ['not an address', 1, 'unknown', near],
+  ])('%s', (_name, trustProxy, forwarded, expected) => {
+    const req = { headers: { 'x-forwarded-for': forwarded }, socket: { remoteAddress: near } };
+    expect(clientOf(req as unknown as IncomingMessage, trustProxy)).toBe(expected);
+  });
+
+  it('gives a name also to a connection that is already gone', () => {
+    const req = { headers: {}, socket: {} } as unknown as IncomingMessage;
+    expect(clientOf(req, 1)).toBe('unknown');
   });
 });

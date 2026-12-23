@@ -32,6 +32,7 @@ import type {
 import { isSupportedDate, roundKickoff } from './fixture-time';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
 import { StandingsQueueService } from '../matches/standings-queue.service';
+import { LivePublisher } from '../live/live-publisher.service';
 import { MatchStateService } from '../matches/match-state.service';
 
 export interface FixtureView {
@@ -174,11 +175,19 @@ export async function readFixtureViews(
   return rows.map(toView);
 }
 
+/** What an edit did, once it has committed. */
+interface FixtureUpdate {
+  view: FixtureView;
+  changed: boolean;
+  bumped: BumpedDivision[];
+}
+
 @Injectable()
 export class FixturesService {
   constructor(
     private readonly queue: StandingsQueueService,
     private readonly states: MatchStateService,
+    private readonly live: LivePublisher,
   ) {}
 
   private readOne(db: TenantTx, id: string): Promise<FixtureView> {
@@ -381,12 +390,13 @@ export class FixturesService {
       dto.kickoffDate !== undefined || dto.kickoffTime !== undefined
         ? await orgTimezone(ctx)
         : null;
-    let outcome: { view: FixtureView; bumped: BumpedDivision[] };
+    let outcome: FixtureUpdate;
     try {
       outcome = await this.updateIn(ctx, id, dto, timeZone);
     } catch (err) {
       throw mapForeignKey(err);
     }
+    if (outcome.changed) this.live.changed(ctx.orgId, id);
     await enqueueBumped(this.queue, ctx.orgId, outcome.bumped);
     return outcome.view;
   }
@@ -396,7 +406,7 @@ export class FixturesService {
     id: string,
     dto: UpdateFixtureDto,
     timeZone: string | null,
-  ): Promise<{ view: FixtureView; bumped: BumpedDivision[] }> {
+  ): Promise<FixtureUpdate> {
     return ctx.db.$transaction(async (tx) => {
       if (timeZone !== null) {
         // A date-only and a time-only edit each read the other half from the row, so
@@ -439,7 +449,9 @@ export class FixturesService {
         checkStatusMove(current.status, dto.status);
         data.status = dto.status;
       }
-      if (Object.keys(data).length === 0) return { view: await this.readOne(tx, id), bumped: [] };
+      if (Object.keys(data).length === 0) {
+        return { view: await this.readOne(tx, id), changed: false, bumped: [] };
+      }
 
       if (data.status !== undefined) {
         // Only if nobody changed the status since it was read.
@@ -467,7 +479,7 @@ export class FixturesService {
         fields: fieldNames(data),
         ...(data.status === undefined ? {} : { statusFrom: current.status, statusTo: dto.status }),
       } as Prisma.InputJsonObject);
-      return { view: await this.readOne(tx, id), bumped };
+      return { view: await this.readOne(tx, id), changed: true, bumped };
     });
   }
 }

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { MatchesModule } from '../matches/matches.module';
 import { SportsModule } from '../sports/sports.module';
 import { PublicCalendarController } from './public-calendar.controller';
 import { PublicCalendarService } from './public-calendar.service';
@@ -13,7 +14,7 @@ import { PublicTeamsService } from './public-teams.service';
 
 /** The API without a login: read-only, published organisations only. */
 @Module({
-  imports: [SportsModule],
+  imports: [SportsModule, MatchesModule],
   controllers: [
     PublicSitesController,
     PublicMatchesController,
@@ -28,5 +29,7 @@ import { PublicTeamsService } from './public-teams.service';
     PublicCalendarService,
     PublicNewsService,
   ],
+  // Live messages show the same match.
+  exports: [PublicMatchesService],
 })
 export class PublicModule {}

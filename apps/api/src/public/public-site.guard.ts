@@ -51,6 +51,17 @@ export function publicSiteOf(
   };
 }
 
+/** The public site at a slug as somebody sent it, or null. */
+export async function publicSiteBySlug(
+  prisma: PrismaService,
+  slug: unknown,
+): Promise<PublicSiteCtx | null> {
+  if (typeof slug !== 'string' || validateSlug(slug) !== 'ok') return null;
+  // Organisation is not a tenant model; its one settings row comes with it.
+  const org = await prisma.organisation.findUnique({ where: { slug }, select: SITE_ORG_SELECT });
+  return org && publicSiteOf(prisma, org);
+}
+
 type PublicSiteRequest = Request & { site?: PublicSiteCtx };
 
 /**
@@ -66,15 +77,7 @@ export class PublicSiteGuard implements CanActivate {
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<PublicSiteRequest>();
-    const slug = req.params.slug;
-    if (typeof slug !== 'string' || validateSlug(slug) !== 'ok') throw siteNotFound();
-
-    // Organisation is not a tenant model; its one settings row comes with it.
-    const org = await this.prisma.organisation.findUnique({
-      where: { slug },
-      select: SITE_ORG_SELECT,
-    });
-    const site = org && publicSiteOf(this.prisma, org);
+    const site = await publicSiteBySlug(this.prisma, req.params.slug);
     if (!site) throw siteNotFound();
 
     req.site = site;

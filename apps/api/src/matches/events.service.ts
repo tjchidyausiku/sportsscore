@@ -9,6 +9,7 @@ import {
 import { markIfAgeGroup } from '../club/age-group';
 import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, invalid, lockFixture, PLAYER_NOT_FOUND } from '../competitions/common';
+import { LivePublisher } from '../live/live-publisher.service';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import {
   assertPlayable,
@@ -80,6 +81,7 @@ export class EventsService {
   constructor(
     @Inject(SPORT_REGISTRY) private readonly registry: SportRegistry,
     private readonly states: MatchStateService,
+    private readonly live: LivePublisher,
   ) {}
 
   /** Every event of the fixture, voided ones included, in seq order. */
@@ -97,8 +99,10 @@ export class EventsService {
     return rows.map(toEventView);
   }
 
-  log(ctx: ClubCtx, fixtureId: string, dto: LogEventDto): Promise<EventView> {
-    return ctx.db.$transaction((tx) => this.logEventIn(tx, ctx, fixtureId, dto));
+  async log(ctx: ClubCtx, fixtureId: string, dto: LogEventDto): Promise<EventView> {
+    const event = await ctx.db.$transaction((tx) => this.logEventIn(tx, ctx, fixtureId, dto));
+    this.live.changed(ctx.orgId, fixtureId);
+    return event;
   }
 
   /**
@@ -187,8 +191,10 @@ export class EventsService {
   }
 
   /** Marks an event voided. Idempotent: the first voidedAt is kept and only the first call is audited. */
-  void(ctx: ClubCtx, fixtureId: string, eventId: string): Promise<EventView> {
-    return ctx.db.$transaction((tx) => this.voidEventIn(tx, ctx, fixtureId, eventId));
+  async void(ctx: ClubCtx, fixtureId: string, eventId: string): Promise<EventView> {
+    const event = await ctx.db.$transaction((tx) => this.voidEventIn(tx, ctx, fixtureId, eventId));
+    this.live.changed(ctx.orgId, fixtureId);
+    return event;
   }
 
   /** `void` inside the caller's transaction. */

@@ -129,14 +129,15 @@ Seasons are newest first. One season of each competition that has any is `curren
 
 `GET /v1/public/sites/:slug/fixtures`
 
-| Parameter              | Meaning                                                                                                                  |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `view`                 | `all` (default, oldest first), `results` (completed, newest first) or `upcoming` (from the start of today, oldest first) |
-| `divisionId`, `teamId` | Only those matches. An unknown id gives an empty list                                                                    |
-| `limit`, `cursor`      | Paging                                                                                                                   |
+| Parameter              | Meaning                                                                                                                                       |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `view`                 | `all` (default, oldest first), `results` (completed, newest first) or `upcoming` (from the start of today, and matches in play, oldest first) |
+| `divisionId`, `teamId` | Only those matches. An unknown id gives an empty list                                                                                         |
+| `limit`, `cursor`      | Paging                                                                                                                                        |
 
 `upcoming` holds every status except `COMPLETED`, so also postponed, cancelled and
-abandoned matches: show the `status`. Statuses are `SCHEDULED`, `LIVE`,
+abandoned matches: show the `status`. A match that is still `LIVE` stays in it for
+24 hours after its kickoff, also past midnight. Statuses are `SCHEDULED`, `LIVE`,
 `COMPLETED`, `POSTPONED`, `CANCELLED` and `ABANDONED`.
 
 `?view=results&limit=1`:
@@ -174,7 +175,9 @@ abandoned matches: show the `status`. Statuses are `SCHEDULED`, `LIVE`,
       "kickoffAt": "2026-12-13T13:00:00.000Z",
       "status": "COMPLETED",
       "homeResult": { "score": 2 },
-      "awayResult": { "score": 0 }
+      "awayResult": { "score": 0 },
+      "live": null,
+      "revision": 41
     }
   ],
   "nextCursor": "eyJrIjoiMjAyNi0xMi0xM1QxMzowMDowMC4wMDBaIiwiaSI6ImNteHp2MTM3aTAwMjNrc2J6a2Q2YjRiYWoifQ"
@@ -183,6 +186,30 @@ abandoned matches: show the `status`. Statuses are `SCHEDULED`, `LIVE`,
 
 A team's `gender` is `MEN`, `WOMEN`, `MIXED` or `OPEN`. `venue` and the results
 can be `null`. A result always has `score`; some sports add numbers such as `tries`.
+
+`live` is the score and clock while the `status` is `LIVE`, and `null` otherwise:
+
+```json
+{
+  "home": 1,
+  "away": 0,
+  "period": 2,
+  "running": true,
+  "periodEnded": false,
+  "elapsedMs": 754000,
+  "asOf": "2026-12-13T14:20:34.000Z"
+}
+```
+
+`elapsedMs` is the time played in the `period` at the moment `asOf`, by our clock.
+While `running` is true, count on from there with your own timer, starting when
+the answer arrived. `periodEnded` tells a break between periods from a pause.
+`period` is 0 when nobody keeps the clock: show the score alone. A clock that
+nobody has touched for 3 hours is given as stopped.
+
+`revision` goes up as the match is scored, and is 0 before that. Never replace a
+match with one of a lower `revision`: it is older. With equal ones the later
+answer wins, since a new kickoff time or venue does not raise it.
 
 ### One match
 
@@ -394,6 +421,57 @@ Address:       /v1/public/media/1504f08e-b588-4696-86b7-094e49a2e1a6.webp
 Content-Type: image/webp
 Cache-Control: public, max-age=31536000, immutable
 ```
+
+## Live matches
+
+Asking for a match again and again is slow and runs into the limit. To get each
+change within a second or so, connect with a [Socket.IO](https://socket.io) client
+(version 4) to the path `/v1/live`. It needs no key either.
+
+```js
+import { io } from 'socket.io-client';
+
+const socket = io('https://api.example.com', { path: '/v1/live', transports: ['websocket'] });
+
+socket.on('connect', () => {
+  const fixtureIds = ['cmxzv137i0023ksbzkd6b4baj'];
+  socket.emit('watch', { slug: 'msasa-valley', fixtureIds }, (answer) => {
+    if (answer.error) console.log(answer.error);
+  });
+});
+socket.on('match', ({ slug, fixture, lineups, timeline }) => {
+  // Show this in place of what you had.
+});
+```
+
+**Only websockets.** Long polling, which Socket.IO clients try first, is off: set
+`transports` as above.
+
+**What you send.** Both answer `{ "ok": true }` or `{ "error": "<key>" }`.
+
+| Message   | Body                   | Effect                                                                           |
+| --------- | ---------------------- | -------------------------------------------------------------------------------- |
+| `watch`   | `{ slug, fixtureIds }` | Sends each match at once, and again on every change. Adds to what you had before |
+| `unwatch` | `{ fixtureIds }`       | Stops that                                                                       |
+
+**What you get.** `match` is `{ slug, fixture, lineups, timeline }`: `fixture` as
+in the lists, `lineups` and `timeline` as for one match. It is always the whole
+match, so a message you missed does no harm. Changes that follow each other
+quickly arrive as one message.
+
+**Errors.** `sites.notFound`, `fixtures.invalidWatch` (the message has another
+shape), `fixtures.tooManyWatched`, `rate.limited`, and `errors.unknown`, after
+which you can try again. An id that is not a public match of that site is left
+out without an error. When a match or its site is no longer public, its messages
+just stop.
+
+**Reconnecting.** The client reconnects by itself, but we then no longer know what
+it watched. Send `watch` on every `connect`, as above.
+
+**Limits.** 50 matches for each connection and 60 `watch` messages a minute; 500
+connections for each address (as under Basics) and 3 for each phone of the Sports
+Score app. A connection over the limit gets a `connect_error` with the message
+`rate.limited`. A message to us can be 8 kB at most.
 
 ## Widgets
 

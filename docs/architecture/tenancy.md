@@ -80,9 +80,9 @@ follows checks that the target is still public. Anything that acts on follows
 
 ## Public routes
 
-`/v1/public/...` needs no login. It is read-only, and is the only place where
-tenant data leaves without a membership. [public-api.md](../public-api.md)
-describes it for outside developers; `apps/api/test/public-docs.e2e-spec.ts`
+`/v1/public/...` needs no login. It is read-only. Only here and over the live
+socket (below) does tenant data leave without a membership.
+[public-api.md](../public-api.md) describes both for outside developers; `apps/api/test/public-docs.e2e-spec.ts`
 fails when its routes and the router's differ.
 
 **The way in**
@@ -145,6 +145,20 @@ Anyone not named is `null`, or left out of a list: not even their id leaves.
   searches the raw responses for private values and fails while a route is
   missing; store any new private value there.
 - Describe it in `docs/public-api.md`.
+
+**The live socket** (`/v1/live`, `apps/api/src/live/`) sends a watched match to
+anyone, whenever it changes.
+
+- What it sends is built by `PublicMatchesService`, so all of the above holds for
+  it. Never put anything else into a message.
+- The slug given with `watch` decides the organisation, and only ids that its own
+  client finds are watched. Every message is built anew from the database, after
+  checking again that the site is published.
+- Between API processes only the ids of a changed match travel, on the Redis
+  channel `<QUEUE_PREFIX>:live`.
+- **Whatever changes what a public match shows must call
+  `LivePublisher.changed(orgId, fixtureId)` once, after its commit.** It never
+  throws or waits: without Redis, scoring goes on and watchers catch up later.
 
 ## What `tenantScoped()` does and does not do
 

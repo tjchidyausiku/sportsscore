@@ -4,6 +4,7 @@ import type { SportRegistry } from '@ss/sport-engine';
 import { markIfAgeGroup } from '../club/age-group';
 import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, invalid, lockFixture, PLAYER_NOT_FOUND } from '../competitions/common';
+import { LivePublisher } from '../live/live-publisher.service';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import { sportDefinitionOfDivision, TEAM_NOT_IN_FIXTURE } from './common';
 import type { SetLineupDto } from './dto';
@@ -29,6 +30,7 @@ export class LineupsService {
   constructor(
     @Inject(SPORT_REGISTRY) private readonly registry: SportRegistry,
     private readonly states: MatchStateService,
+    private readonly live: LivePublisher,
   ) {}
 
   async get(ctx: ClubCtx, fixtureId: string, teamId: string): Promise<LineupView> {
@@ -68,10 +70,17 @@ export class LineupsService {
   }
 
   /** Replaces one team's lineup. Runs under the fixture's row lock. */
-  replace(ctx: ClubCtx, fixtureId: string, teamId: string, dto: SetLineupDto): Promise<LineupView> {
-    return ctx.db.$transaction((tx) =>
+  async replace(
+    ctx: ClubCtx,
+    fixtureId: string,
+    teamId: string,
+    dto: SetLineupDto,
+  ): Promise<LineupView> {
+    const lineup = await ctx.db.$transaction((tx) =>
       this.replaceLineupIn(tx, ctx, fixtureId, teamId, dto.entries),
     );
+    this.live.changed(ctx.orgId, fixtureId);
+    return lineup;
   }
 
   /** `replace` inside the caller's transaction. */

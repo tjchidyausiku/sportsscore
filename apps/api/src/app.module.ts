@@ -5,6 +5,7 @@ import { ClubModule } from './club/club.module';
 import { CompetitionsModule } from './competitions/competitions.module';
 import { CONFIG, type AppConfig } from './config';
 import { DevicesModule } from './devices/devices.module';
+import { LiveModule } from './live/live.module';
 import { MatchesModule } from './matches/matches.module';
 import { MediaModule } from './media/media.module';
 import { HealthController } from './health/health.controller';
@@ -35,6 +36,7 @@ export class AppModule {
         MediaModule,
         PublicModule,
         DevicesModule,
+        LiveModule,
       ],
       controllers: [HealthController],
       providers: [

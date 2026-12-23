@@ -124,6 +124,8 @@ from `.env.example`.
   `openssl rand -hex 32`), the same for the API and the web app. With the one in
   `.env.example` neither starts; without any, each logs a warning.
 - `TRUST_PROXY` must be the real number of proxies in front of the API.
+- Every proxy must let websockets through to `/v1/live` (the `Upgrade` header), or
+  nobody gets live scores.
 
 ### The standings worker
 

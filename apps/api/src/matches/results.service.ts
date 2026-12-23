@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { audit, notFound, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, invalid, lockFixture } from '../competitions/common';
 import { readFixtureView, type FixtureView } from '../competitions/fixtures.service';
+import { LivePublisher } from '../live/live-publisher.service';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import {
   assertPlayable,
@@ -79,6 +80,7 @@ export class ResultsService {
     @Inject(SPORT_REGISTRY) private readonly registry: SportRegistry,
     private readonly queue: StandingsQueueService,
     private readonly states: MatchStateService,
+    private readonly live: LivePublisher,
   ) {}
 
   /** Enters the final score by hand (replacing any earlier result and the player stats). */
@@ -250,7 +252,7 @@ export class ResultsService {
   /**
    * One transaction per result change, in the one lock order: the division (its
    * version is raised, which locks the row), then the fixture row, then writes.
-   * The job is queued after the commit.
+   * The job is queued, and the match announced, after the commit.
    */
   private async commit(
     ctx: ClubCtx,
@@ -275,6 +277,7 @@ export class ResultsService {
       await work(tx, (bumped[0] as BumpedDivision).version, fixture);
       return { bumped, view: await readFixtureView(tx, fixtureId) };
     });
+    this.live.changed(ctx.orgId, fixtureId);
     await enqueueBumped(this.queue, ctx.orgId, outcome.bumped);
     return outcome.view;
   }

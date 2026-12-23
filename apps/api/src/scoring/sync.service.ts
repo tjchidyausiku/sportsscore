@@ -9,6 +9,7 @@ import type { Role, ScoringOp as ScoringOpRow } from '@ss/db';
 import type { SportRegistry } from '@ss/sport-engine';
 import { audit, notFound, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, lockFixture } from '../competitions/common';
+import { LivePublisher } from '../live/live-publisher.service';
 import {
   assertPlayable,
   divisionOfFixture,
@@ -111,6 +112,7 @@ export class SyncService {
     private readonly states: MatchStateService,
     private readonly queue: StandingsQueueService,
     private readonly packs: PackService,
+    private readonly live: LivePublisher,
   ) {}
 
   /**
@@ -133,7 +135,12 @@ export class SyncService {
     };
     if (batch.scores) await this.enter(batch, input.ops, input.takeOver ?? false);
     const results: OpResult[] = [];
-    for (const op of input.ops) results.push(await this.answer(batch, op));
+    try {
+      for (const op of input.ops) results.push(await this.answer(batch, op));
+    } finally {
+      // Once for the batch, also when it stopped halfway: what was applied stays.
+      if (results.some((r) => r.outcome === 'applied')) this.live.changed(ctx.orgId, fixtureId);
+    }
     return { results, state: await this.packs.state(ctx, fixtureId) };
   }
 

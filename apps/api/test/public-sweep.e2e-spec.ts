@@ -4,7 +4,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
 import request from 'supertest';
+import { io } from '../../../packages/sdk/test/raw-socket';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
 import { solid } from '../src/media/test-images';
@@ -400,6 +402,48 @@ describe('Privacy sweep of the public API', () => {
       expect(res.headers['cache-control']).toMatch(/^public, max-age=\d+/);
       expect(res.headers['set-cookie']).toBeUndefined();
     });
+  });
+
+  it('a live message gives nothing private away', async () => {
+    const server = app.getHttpServer() as { address(): AddressInfo; listen(port: number): void };
+    if (!server.address()) await app.listen(0, '127.0.0.1');
+    const socket = io(`http://127.0.0.1:${server.address().port}`, {
+      path: '/v1/live',
+      transports: ['websocket'],
+      reconnection: false,
+    });
+    try {
+      // The raw frames, before the client reads anything out of them.
+      const frames: string[] = [];
+      socket.io.on('open', () =>
+        socket.io.engine.on('packet', (packet) => frames.push(JSON.stringify(packet))),
+      );
+      const message = new Promise((resolve) => socket.once('match', resolve));
+      const answer: unknown = await socket.emitWithAck('watch', { slug, fixtureIds: [fixtureId] });
+      expect(answer).toEqual({ ok: true });
+      const match = (await message) as {
+        fixture: { id: string };
+        lineups: { home: { player: { name: string } | null }[] };
+        timeline: { player: { name: string } | null }[];
+      };
+      const text = `${frames.join('\n')}\n${JSON.stringify(match)}`;
+      expect(frames.join()).toContain('timeline');
+      expect(leaks(text)).toEqual([]);
+      expect(unnamedIds.filter((id) => text.includes(id))).toEqual([]);
+      // It is the full match, with the one player who may be named.
+      expect(match.fixture.id).toBe(fixtureId);
+      expect(match.lineups.home.map((e) => e.player?.name ?? null).sort()).toEqual(
+        [ADULT_NAME, null, null, null].sort(),
+      );
+      expect(match.timeline.map((e) => e.player?.name ?? null)).toEqual([
+        ADULT_NAME,
+        null,
+        null,
+        null,
+      ]);
+    } finally {
+      socket.disconnect();
+    }
   });
 
   it.each(READS.filter(([route]) => route.includes('/news')))(
