@@ -1,5 +1,5 @@
 import 'server-only';
-import { ADMIN_ROLES, RESULT_ROLES, type OrgWithRoles, type Role } from '@ss/sdk';
+import { ADMIN_ROLES, LINEUP_ROLES, RESULT_ROLES, type OrgWithRoles, type Role } from '@ss/sdk';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
 import { serverApi } from './api';
@@ -26,4 +26,9 @@ export function canManage(roles: readonly Role[]): boolean {
 /** Whether the result form and Clear result are shown. The API enforces it too. */
 export function canEnterResults(roles: readonly Role[]): boolean {
   return roles.some((r) => (RESULT_ROLES as readonly string[]).includes(r));
+}
+
+/** Whether the squad editor and its player search are shown. The API enforces it too. */
+export function canEditSquads(roles: readonly Role[]): boolean {
+  return roles.some((r) => (LINEUP_ROLES as readonly string[]).includes(r));
 }

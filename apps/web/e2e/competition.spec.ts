@@ -504,7 +504,71 @@ test('a full squad of 200 keeps its unsaved edits through a search and a failed 
   expect(edited).toMatchObject({ shirtNumber: 78, position: 'GK' });
 });
 
-test('a scorer sees competitions read-only; unknown or foreign ids are not found', async ({
+test('a team manager edits a squad but has no admin controls; a fan only reads it', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('manager');
+  const [team] = await createTeams(owner.api, org.id, ['Managed FC']);
+  const { competitionId, season, division } = await seasonWithDivision(owner.api, org.id);
+  await owner.api.competitions.setEntries(org.id, division.id, [team!.id]);
+  const player = await owner.api.players.create(org.id, {
+    firstName: 'Tino',
+    lastName: 'Moyo',
+    gender: 'MALE',
+  });
+  const base = `/en/orgs/${org.id}`;
+  const squadUrl = `${base}/seasons/${season.id}/teams/${team!.id}`;
+  const join = async (role: 'TEAM_MANAGER' | 'FAN') => {
+    const member = await makeUser('cp', role.toLowerCase().replace('_', '-'));
+    const link = await inviteAndReadLink(owner.api, org.id, member.email, role);
+    await page.context().clearCookies();
+    await login(page, member.email);
+    await page.goto(link);
+    await page.getByRole('button', { name: 'Accept invitation' }).click();
+    await expect(page).toHaveURL(/\/en\/dashboard$/);
+  };
+
+  await join('TEAM_MANAGER');
+  await page.goto(squadUrl);
+  const squad = form(page, 'Squad');
+  await squad.getByRole('searchbox', { name: 'Search players' }).fill('moyo');
+  await squad.getByRole('button', { name: 'Search' }).click();
+  await squad.getByRole('button', { name: 'Add Tino Moyo' }).click();
+  // The search is kept after an Add, and finds nobody else.
+  await expect(squad.getByLabel('Remove Tino Moyo')).toBeVisible();
+  await squad.getByLabel('Shirt number').fill('10');
+  await squad.getByLabel('Position').selectOption('MID');
+  await squad.getByRole('button', { name: 'Save squad' }).click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect
+    .poll(async () => (await owner.api.competitions.squad(org.id, season.id, team!.id)).members)
+    .toMatchObject([{ playerId: player.id, shirtNumber: 10, position: 'MID' }]);
+
+  await page.goto(`${base}/competitions`);
+  await expect(page.getByRole('link', { name: 'Premier League' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'New competition' })).toHaveCount(0);
+  await page.goto(`${base}/competitions/${competitionId}`);
+  await expect(form(page, 'New season')).toHaveCount(0);
+  await page.goto(`${base}/seasons/${season.id}`);
+  await expect(page.getByRole('link', { name: 'Managed FC' })).toBeVisible();
+  await expect(form(page, 'New division')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Table settings' })).toHaveCount(0);
+  await page.goto(`${base}/divisions/${division.id}`);
+  await expect(page.getByText('Managed FC')).toBeVisible();
+  await expect(form(page, 'Division teams')).toHaveCount(0);
+  await expect(form(page, 'Generate fixtures')).toHaveCount(0);
+  await page.goto(`${base}/teams/${team!.id}`);
+  await expect(page.getByRole('heading', { name: 'Managed FC' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Archive team' })).toHaveCount(0);
+
+  await join('FAN');
+  await page.goto(`${squadUrl}?q=moyo`);
+  await expect(page.getByRole('list', { name: 'Squad members' })).toContainText('Tino Moyo');
+  await expect(form(page, 'Squad')).toHaveCount(0);
+  await expect(page.getByRole('searchbox', { name: 'Search players' })).toHaveCount(0);
+});
+
+test('a scorer sees competitions read-only, squads aside; unknown or foreign ids are not found', async ({
   page,
 }) => {
   const { owner, org } = await leagueWithOwner('ro');
@@ -541,8 +605,8 @@ test('a scorer sees competitions read-only; unknown or foreign ids are not found
   await expect(form(page, 'Division teams')).toHaveCount(0);
   await expect(form(page, 'Generate fixtures')).toHaveCount(0);
   await page.goto(`${base}/seasons/${season.id}/teams/${teams[0]!.id}`);
-  await expect(form(page, 'Squad')).toHaveCount(0);
-  await expect(page.getByRole('searchbox', { name: 'Search players' })).toHaveCount(0);
+  // Squads are the exception: whoever sets lineups may edit them, as in the API.
+  await expect(form(page, 'Squad')).toBeVisible();
 
   // Unknown ids, and ids of another org's rows, are the same 404.
   for (const path of [

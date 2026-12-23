@@ -5,7 +5,7 @@ import { serverApi } from '@/lib/api';
 import { loadSeason } from '@/lib/competitions';
 import { orLogin, orMissing } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
-import { canManage, loadOrg } from '@/lib/workspace';
+import { canEditSquads, loadOrg } from '@/lib/workspace';
 import { saveSquad } from '../../../actions';
 
 type Query = { q?: string | string[]; saved?: string | string[] };
@@ -23,7 +23,7 @@ export default async function SquadPage({
   const { locale, t } = await localeParams(params);
   const { orgId, seasonId, teamId } = await params;
   const org = await loadOrg(locale, orgId);
-  const manage = canManage(org.roles);
+  const canEdit = canEditSquads(org.roles);
   const query = await searchParams;
   const q = first(query.q)?.trim() || undefined;
   const saved = first(query.saved) === '1';
@@ -43,7 +43,7 @@ export default async function SquadPage({
   }));
   const positionLabel = new Map(positions.map((p) => [p.key, p.label]));
   const found =
-    manage && q ? await orLogin(locale, () => api.players.list(org.id, { q })) : undefined;
+    canEdit && q ? await orLogin(locale, () => api.players.list(org.id, { q })) : undefined;
   const inSquad = new Set(squad.members.map((m) => m.playerId));
   const fullName = (p: { firstName: string; lastName: string }) => `${p.firstName} ${p.lastName}`;
 
@@ -60,7 +60,7 @@ export default async function SquadPage({
       />
       <h2 className="text-lg font-semibold">{t('squads.title', { team: team.name })}</h2>
 
-      {manage ? (
+      {canEdit ? (
         <>
           <SquadEditor
             // A saved change starts the form afresh: its state holds the draft of the last search.
