@@ -39,7 +39,7 @@ describe('SPORTS', () => {
     expect(
       SPORTS.list().map((s) => [s.key, s.actions.filter((a) => a.fromBench).map((a) => a.key)]),
     ).toEqual([
-      ['basketball', ['foul']],
+      ['basketball', []],
       ['football', ['yellowCard', 'redCard']],
       ['netball', []],
       ['rugby', ['yellowCard', 'redCard']],

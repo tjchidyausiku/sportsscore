@@ -60,7 +60,7 @@ export const basketball: SportDefinition = {
     stat('steal', 'steals'),
     stat('block', 'blocks'),
     stat('turnover', 'turnovers'),
-    { ...stat('foul', 'fouls'), fromBench: true },
+    stat('foul', 'fouls'),
     act('substitution', { requiresPlayer: true, secondary: 'subOn', substitution: true, effects: {} }),
   ],
   sideFields: [],

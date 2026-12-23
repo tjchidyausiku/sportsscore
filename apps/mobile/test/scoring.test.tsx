@@ -244,7 +244,7 @@ describe('logging an action', () => {
       eventOpId: events(await pending()).at(-1)?.opId,
     });
     await press(/^1 Ncube/);
-    expect(screen.getByText(/^Someone removed this action/)).toBeOnTheScreen();
+    expect(screen.getByText(/^This action is no longer in the match/)).toBeOnTheScreen();
     await press('Close');
     expect(await pending()).toHaveLength(5);
     // Without one, nothing more is logged.
@@ -252,6 +252,47 @@ describe('logging an action', () => {
     await goal();
     expect(await pending()).toHaveLength(6);
   });
+
+  it('does not call a goal gone that was only just saved, when the match is read again', async () => {
+    football(running());
+    await start();
+    await press('Dynamos: Goal');
+    disk.readMs = 10;
+    await fireEvent.press(button(/^9 Banda/));
+    for (let i = 0; i < 200; i++) {
+      if (i % 4 === 0 && i < 20) {
+        await act(async () => appState.change('background'));
+        await act(async () => appState.change('active'));
+      }
+      await advance(5);
+      expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    }
+    await advance(1000);
+    expect(screen.getByText('Assist by…')).toBeOnTheScreen();
+  });
+
+  it.each([1, 2])(
+    'a question about an assist ends with its goal, and says so once (text size %d)',
+    async (fontScale) => {
+      const size = jest.spyOn(Dimensions, 'get');
+      size.mockReturnValue({ width: 360, height: 640, scale: 2, fontScale });
+      const server = football(running());
+      await start();
+      await goal();
+      await press('Add assist');
+      for (const event of server.state.events) event.voided = true;
+      server.state.revision += 1;
+      await act(async () => appState.change('background'));
+      await act(async () => appState.change('active'));
+      await advance(READ_MS + 100);
+      expect(screen.getByText(/^This action is no longer in the match/)).toBeOnTheScreen();
+      await press('Close');
+      expect(screen.queryByText(/no longer in the match/)).toBeNull();
+      await goal('CAPS: Goal', /^4 Sibanda/);
+      expect(screen.queryByText(/no longer in the match/)).toBeNull();
+      size.mockRestore();
+    },
+  );
 
   it('a slow save closes only its own question', async () => {
     football(running());
@@ -566,7 +607,7 @@ describe('editing', () => {
     await act(async () => appState.change('background'));
     await act(async () => appState.change('active'));
     await advance(420);
-    expect(screen.getByText(/^Someone removed this action/)).toBeOnTheScreen();
+    expect(screen.getByText(/^This action is no longer in the match/)).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
     await press('Close');
     await screen.unmount();
@@ -578,7 +619,7 @@ describe('editing', () => {
     const times = { sentAt: Date.now(), receivedAt: Date.now() };
     await store.savePack('u1', 'o1', server.answer(), times);
     await press('Save changes');
-    expect(screen.getByText(/^Someone removed this action/)).toBeOnTheScreen();
+    expect(screen.getByText(/^This action is no longer in the match/)).toBeOnTheScreen();
     expect(await pending()).toEqual([]);
     expect(server.applied.map((op) => op.opId)).toEqual(['web1', 'web1']);
   });

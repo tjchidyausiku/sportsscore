@@ -137,6 +137,10 @@ function createOpenMatch(deps: {
   /** The user has this match. Another user of the phone may have it too. */
   let known = false;
   let reads = 0;
+  /** The read that began last. */
+  let latest: Promise<boolean> = Promise.resolve(true);
+  /** What the next finished read shows with the match. */
+  let news: Partial<OpenMatchState> = {};
   /** Everybody's unsent operations, as last read. */
   let pending: readonly ScoringOp[] = [];
 
@@ -150,12 +154,18 @@ function createOpenMatch(deps: {
   }
 
   /**
-   * Reads the match from the phone, and shows it together with `change`. False when that
-   * failed; what is shown stays then.
+   * Reads the match from the phone, and shows it together with `change`. When it resolves,
+   * `state` is what was read last, also when another read began in the meantime. False when
+   * that failed; what is shown stays then.
    */
   async function refresh(change: Partial<OpenMatchState> = {}): Promise<boolean> {
     if (!known) return true;
-    const turn = ++reads;
+    news = { ...news, ...change };
+    latest = read(++reads);
+    return latest;
+  }
+
+  async function read(turn: number): Promise<boolean> {
     try {
       // The operations before the pack: see `ScoringStore.pending`.
       const all = await store.pending(fixtureId);
@@ -163,7 +173,10 @@ function createOpenMatch(deps: {
       const pack = await store.pack(fixtureId);
       const problems = (await store.problems(fixtureId)).filter((p) => p.userId === userId);
       // A later read knows more.
-      if (turn !== reads || !pack) {
+      if (turn !== reads) return latest;
+      const change = news;
+      news = {};
+      if (!pack) {
         set(change);
         return true;
       }
@@ -171,6 +184,8 @@ function createOpenMatch(deps: {
       show(pack, { mine, problems, broken: false, ...change });
       return true;
     } catch {
+      if (turn !== reads) return latest;
+      news = {};
       set({ broken: true });
       return false;
     }

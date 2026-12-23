@@ -41,7 +41,7 @@ function Live({ fixtureId }: { fixtureId: string }) {
   }, [large, unsaved]);
 
   // A match that is over is corrected in its timeline, where no stray tap changes it.
-  const undo = closure === null && <LastAction view={view} words={words} />;
+  const undoable = closure === null;
   return (
     <Screen scroll={false}>
       <Header view={view} words={words} alarm={!large && alarm} />
@@ -55,11 +55,13 @@ function Live({ fixtureId }: { fixtureId: string }) {
         {takesActions(closure) && (closure === null || view.match.clock.period > 0) && (
           <ActionPad view={view} words={words} stacked={large} />
         )}
-        {large && undo}
+        {large && undoable && <LastAction view={view} words={words} />}
         <TimelineList view={view} words={words} />
       </ScrollView>
-      {!large && undo && (view.last || view.undone) && (
-        <View
+      {!large && undoable && (
+        <LastAction
+          view={view}
+          words={words}
           style={{
             paddingHorizontal: GAP,
             paddingTop: 8,
@@ -67,9 +69,7 @@ function Live({ fixtureId }: { fixtureId: string }) {
             borderTopWidth: 1,
             borderTopColor: c.line,
           }}
-        >
-          {undo}
-        </View>
+        />
       )}
     </Screen>
   );

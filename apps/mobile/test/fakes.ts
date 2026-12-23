@@ -23,10 +23,12 @@ function adapt(db: DatabaseSync): SqlDb {
       return db.prepare(source).run(...params);
     },
     async getFirstAsync<T>(source: string, params: SqlValue[]) {
+      await disk.reading();
       check(source, params);
       return (db.prepare(source).get(...params) ?? null) as T | null;
     },
     async getAllAsync<T>(source: string, params: SqlValue[]) {
+      await disk.reading();
       check(source, params);
       return db.prepare(source).all(...params) as T[];
     },
@@ -50,6 +52,11 @@ export const disk = {
   broken: null as RegExp | null,
   /** Writes wait for this. */
   busy: Promise.resolve(),
+  /** How long a read takes. */
+  readMs: 0,
+  reading: async (): Promise<void> => {
+    if (disk.readMs > 0) await new Promise((resolve) => setTimeout(resolve, disk.readMs));
+  },
   raw(name: string): DatabaseSync {
     const db = databases.get(name) ?? new DatabaseSync(':memory:');
     databases.set(name, db);
@@ -180,6 +187,7 @@ export function resetFakes(): void {
   databases.clear();
   disk.broken = null;
   disk.busy = Promise.resolve();
+  disk.readMs = 0;
   secure.items.clear();
   secure.failWrites = false;
   secure.failReads = false;
