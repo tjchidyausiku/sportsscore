@@ -1,4 +1,5 @@
 import { validateSlug } from '@ss/core';
+import type { PublicCompetition, PublicSite, PublicTeamRef } from '@ss/sdk';
 import Link from 'next/link';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { WidgetBuilder } from '@/components/WidgetBuilder';
@@ -7,10 +8,30 @@ import { isWidget, WIDGETS, type Widget } from '@/lib/embed';
 import { siteUrl } from '@/lib/env';
 import { orLogin } from '@/lib/guard';
 import { localeParams, siteText } from '@/lib/i18n';
-import { findSite, siteApi } from '@/lib/public-api';
+import { findItem, findSite, siteApi } from '@/lib/public-api';
 import { one, type SearchParams } from '@/lib/site-query';
 import { teamLabels } from '@/lib/team-names';
 import { loadOrg } from '@/lib/workspace';
+
+interface PublicData {
+  site: PublicSite;
+  competitions: PublicCompetition[];
+  teams: PublicTeamRef[];
+}
+
+/** What the builder needs, or null when the site is not public (any more). */
+async function publicData(slug: string): Promise<PublicData | 'failed' | null> {
+  const api = siteApi(slug);
+  try {
+    const site = await findSite(slug);
+    if (!site) return null;
+    const lists = await findItem(Promise.all([api.competitions(), api.teams()]));
+    return lists && { site, competitions: lists[0], teams: lists[1] };
+  } catch (err) {
+    console.error(`[site] ${slug}: no widgets page`, err);
+    return 'failed';
+  }
+}
 
 export default async function WidgetsPage({
   params,
@@ -25,7 +46,7 @@ export default async function WidgetsPage({
   const { published } = await orLogin(locale, () => api.site.get(org.id));
   const website = `/${locale}/orgs/${org.id}/site`;
   // The public data, as the widgets see it: only what is in it can be shown.
-  const site = published && validateSlug(org.slug) === 'ok' ? await findSite(org.slug) : null;
+  const data = published && validateSlug(org.slug) === 'ok' ? await publicData(org.slug) : null;
 
   return (
     <section className="flex flex-col gap-4">
@@ -35,8 +56,12 @@ export default async function WidgetsPage({
       />
       <h2 className="text-lg font-semibold">{t('widgets.title')}</h2>
       <p className="text-sm text-slate-600">{t('widgets.intro')}</p>
-      {site ? (
-        await builder()
+      {data === 'failed' ? (
+        <p role="alert" className="alert">
+          {t('public.incomplete')}
+        </p>
+      ) : data ? (
+        await builder(data)
       ) : (
         <p className="text-sm">
           {t('widgets.unpublished')}{' '}
@@ -48,10 +73,8 @@ export default async function WidgetsPage({
     </section>
   );
 
-  async function builder() {
+  async function builder({ site, competitions, teams }: PublicData) {
     const query = await searchParams;
-    const publicApi = siteApi(org.slug);
-    const [competitions, teams] = await Promise.all([publicApi.competitions(), publicApi.teams()]);
     const divisions = competitions.flatMap((competition) =>
       competition.seasons
         .filter((season) => season.divisions.length > 0)
@@ -63,7 +86,7 @@ export default async function WidgetsPage({
     const names = teamLabels(teams, t);
     const [widget, division, team] = [one(query.widget), one(query.division), one(query.team)];
     // The title is for the visitors of the other website, so in the site's language.
-    const { t: siteT } = siteText(site ?? { defaultLocale: '' });
+    const { t: siteT } = siteText(site);
     const titles = Object.fromEntries(
       WIDGETS.map((name) => [
         name,

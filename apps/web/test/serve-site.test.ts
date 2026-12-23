@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearSiteCache } from '../lib/public-api';
+import { clearSharedCaches } from '../lib/shared-cache';
 import { serveSite } from '../lib/site-routing';
 
 let asked: string[];
@@ -8,7 +8,7 @@ let answer: (path: string) => number;
 
 beforeEach(() => {
   vi.stubEnv('API_URL', 'http://api.test');
-  clearSiteCache();
+  clearSharedCaches();
   asked = [];
   answer = () => 200;
   vi.stubGlobal('fetch', (input: string) => {
@@ -64,7 +64,7 @@ describe('serveSite', () => {
     expect(await serve(path)).toEqual([200, `/site/harare${path}`, path]);
     expect(asked).toEqual(['', api]);
     answer = (p) => (p === '' ? 200 : 404);
-    clearSiteCache();
+    clearSharedCaches();
     expect(await serve(path)).toEqual([404, '/site/harare/not-found', '']);
   });
 

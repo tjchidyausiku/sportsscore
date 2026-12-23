@@ -45,6 +45,8 @@ export async function MatchesPage({
   // Without the lists a filter can't be checked; the API then finds no match for a wrong one.
   const divisionId = competitions ? chosen?.division.id : askedDivision;
   const teamId = teams ? team?.id : askedTeam;
+  const unchecked =
+    (askedDivision !== undefined && !competitions) || (askedTeam !== undefined && !teams);
   const view = page === 'results' ? 'results' : one(query.view) === 'all' ? 'all' : 'upcoming';
 
   const matches = await parts.load(
@@ -120,8 +122,8 @@ export async function MatchesPage({
           )}
         </div>
         <div className="flex min-w-0 flex-col gap-4 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-          {!matches && <Notice>{t('public.incomplete')}</Notice>}
-          {matches?.items.length === 0 && <Notice>{t(`public.${empty}`)}</Notice>}
+          {(!matches || unchecked) && <Notice>{t('public.incomplete')}</Notice>}
+          {matches?.items.length === 0 && !unchecked && <Notice>{t(`public.${empty}`)}</Notice>}
           {matches && matches.items.length > 0 && (
             <>
               <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">

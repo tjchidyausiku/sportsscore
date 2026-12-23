@@ -1,4 +1,4 @@
-import { relay } from '@/lib/relay';
+import { relayCached } from '@/lib/relay';
 
 /** Headers passed on from the API; nothing else of its response is. */
 const PASSED = ['content-type', 'content-disposition', 'cache-control'];
@@ -15,5 +15,5 @@ export async function GET(
   const query = new URLSearchParams();
   // Repeats too: the API answers 404 to them, and not with a feed of something else.
   for (const name of FILTERS) for (const value of asked.getAll(name)) query.append(name, value);
-  return relay(`/sites/${encodeURIComponent(slug)}/calendar.ics?${query}`, PASSED, 503);
+  return relayCached(`/sites/${encodeURIComponent(slug)}/calendar.ics?${query}`, PASSED, 503);
 }

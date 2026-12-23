@@ -42,7 +42,7 @@ export const SITE_PATH_HEADER = 'x-site-path';
  */
 const PASSED_ON =
   process.env.NODE_ENV === 'production'
-    ? /^\/(?:media\/[^/]+|embed\.js|_next\/image|_next\/static\/.*)$/
+    ? /^\/(?:media\/[^/]+|embed\.js|_next\/static\/.*)$/
     : /^\/(?:media\/[^/]+|embed\.js|_next\/.*)$/;
 
 const NO_FRAMES = "frame-ancestors 'none'";

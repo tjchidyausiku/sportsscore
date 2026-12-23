@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EmbedPage from '../app/embed/[slug]/[widget]/page';
 import { embedSnippet, WIDGETS, type Widget } from '../lib/embed';
 import { loadWidget } from '../lib/embed-data';
-import { clearSiteCache } from '../lib/public-api';
+import { clearSharedCaches } from '../lib/shared-cache';
 import { serveSite } from '../lib/site-routing';
 import { fixture, SITE, team } from './site-fixtures';
 
@@ -56,7 +56,7 @@ beforeEach(() => {
   vi.stubEnv('API_URL', 'http://api.test');
   vi.stubEnv('WEB_ORIGIN', 'https://app.example.com');
   vi.stubEnv('SITE_DOMAIN', 'example.com');
-  clearSiteCache();
+  clearSharedCaches();
   asked = [];
   answers = {
     '': SITE,
@@ -134,7 +134,7 @@ describe('loadWidget', () => {
       standings: { division: { id: 'd1' } },
     });
     answers['/competitions'] = [];
-    clearSiteCache();
+    clearSharedCaches();
     expect(await loadWidget('harare', 'table', {})).toMatchObject({ standings: null });
   });
 
@@ -178,7 +178,7 @@ describe('loadWidget', () => {
     for (const widget of WIDGETS) expect(await loadWidget('harare', widget, {})).toBeNull();
     answers[''] = SITE;
     answers['/competitions'] = 500;
-    clearSiteCache();
+    clearSharedCaches();
     await expect(loadWidget('harare', 'table', {})).rejects.toThrow();
   });
 
@@ -195,7 +195,7 @@ describe('loadWidget', () => {
     answers[`${UPCOMING}&cursor=more`] = page([next, fixture({ id: 'later', kickoffAt: at(5) })]);
     expect(await loadWidget('harare', 'countdown', {})).toMatchObject({ next: { id: 'next' } });
     answers[UPCOMING] = page(list);
-    clearSiteCache();
+    clearSharedCaches();
     expect(await loadWidget('harare', 'countdown', {})).toMatchObject({ next: null });
   });
 
@@ -220,7 +220,7 @@ describe('loadWidget', () => {
     ]);
     answers[latest] = page([done]);
     const load = async () => {
-      clearSiteCache();
+      clearSharedCaches();
       return loadWidget('harare', 'scoreboard', {});
     };
     expect(await load()).toMatchObject({ live: true, fixtures: live });
@@ -246,7 +246,7 @@ describe('a widget page', () => {
     answers['/fixtures?view=results&limit=1'] = page([fixture({ status: 'COMPLETED', ...score })]);
     expect(await show('scoreboard')).toContain(t('embed.live'));
     answers[UPCOMING] = page([]);
-    clearSiteCache();
+    clearSharedCaches();
     const latest = await show('scoreboard');
     expect(latest).toContain(t('embed.latestResult'));
     expect(latest).not.toContain(t('embed.live'));
@@ -309,7 +309,7 @@ describe('serveSite, for widgets', () => {
       await missing(path);
     }
     answers[''] = 404;
-    clearSiteCache();
+    clearSharedCaches();
     await missing('/embed/table');
     expect(bodies.size).toBe(1);
     const [body] = bodies;

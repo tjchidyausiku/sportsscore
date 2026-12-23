@@ -25,6 +25,9 @@ function redirectTo(req: NextRequest, pathname: string): NextResponse {
   return NextResponse.redirect(url);
 }
 
+/** Data for Next's older router, which nothing here uses; it would render pages at other addresses. */
+const DATA_PATH = /^\/_next\/data(?:\/|$)/;
+
 /** Paths of the workspace that need neither a locale nor a session: files, route handlers, Next's own. */
 const PLAIN_PATH = /^\/(?:api\/|_next\/|.*\.)/;
 
@@ -37,7 +40,7 @@ export async function middleware(req: NextRequest): Promise<NextResponse> {
     webHost: new URL(webOrigin()).host,
     siteDomain: siteDomain(),
   });
-  if (target.kind === 'none') return missingPage();
+  if (target.kind === 'none' || DATA_PATH.test(req.nextUrl.pathname)) return missingPage();
   if (target.kind === 'site') return serveSite(req, target.slug);
 
   const { pathname } = req.nextUrl;

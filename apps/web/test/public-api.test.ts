@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearSiteCache, findSite, siteApi } from '../lib/public-api';
+import { findSite, siteApi } from '../lib/public-api';
+import { clearSharedCaches } from '../lib/shared-cache';
 
 const TOKEN = 'internal-token-for-this-test-000000';
 const fetchMock = vi.fn<typeof fetch>();
@@ -14,7 +15,7 @@ beforeEach(() => {
   vi.stubEnv('API_URL', 'http://api.test');
   vi.stubEnv('PUBLIC_CACHE_SECONDS', '30');
   vi.stubEnv('INTERNAL_API_TOKEN', TOKEN);
-  clearSiteCache();
+  clearSharedCaches();
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
 });
@@ -117,6 +118,19 @@ describe('siteApi', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     await siteApi('club-0').get();
     expect(urls()).toEqual(['http://api.test/v1/public/sites/club-0']);
+  });
+
+  it('keeps answers to requests with a cursor apart, so that they push no others out', async () => {
+    fetchMock.mockImplementation(ok({ items: [], nextCursor: null }));
+    await siteApi('harare').get();
+    for (let i = 0; i <= 500; i++) await siteApi('harare').fixtures({ cursor: `c${i}` });
+    fetchMock.mockClear();
+    await siteApi('harare').get();
+    // Middleware and the page of a widget still share one.
+    await siteApi('harare').fixtures({ cursor: 'c500' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    await siteApi('harare').fixtures({ cursor: 'c0' });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it('remembers nothing when PUBLIC_CACHE_SECONDS is 0', async () => {

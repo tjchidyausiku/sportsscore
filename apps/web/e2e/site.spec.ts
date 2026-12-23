@@ -252,6 +252,31 @@ test('the dashboard and session routes do not exist on a site address', async ({
   await expect(page).toHaveURL(/\/en\/dashboard$/);
 });
 
+test("Next's data and image routes do not exist, on any address", async () => {
+  const { owner, org } = await leagueWithOwner('pub', 'nextown');
+  const { logoUrl } = await owner.api.site.setLogo(org.id, PNG, 'image/png');
+  await publish(owner, org);
+  const site = siteHost(org.slug);
+  expect((await rawRequest(site, logoUrl!)).status).toBe(200);
+  const image = `/_next/image?url=${encodeURIComponent(logoUrl!)}&w=640&q=75`;
+  for (const build of [BUILD_ID, 'x']) {
+    for (const page of ['index', 'fixtures', 'embed/table', 'embed/fixtures', 'embed/nope']) {
+      const path = `/_next/data/${build}/${page}.json`;
+      const res = await rawRequest(site, path);
+      expect(res.status, path).toBe(404);
+      expect(res.headers['content-security-policy'], path).toBe("frame-ancestors 'none'");
+      expect(res.body, path).not.toContain(org.name);
+    }
+    expect((await rawRequest(APP_HOST, `/_next/data/${build}/en/login.json`)).status).toBe(404);
+  }
+  // The optimiser would keep its own copy of a removed logo.
+  for (const host of [site, APP_HOST]) {
+    for (const path of [image, '/_next/image']) {
+      expect((await rawRequest(host, path)).status, `${host}${path}`).toBe(404);
+    }
+  }
+});
+
 test('/site/<slug> and /embed/<slug> on the main address are 404', async () => {
   const { owner, org } = await leagueWithOwner('pub', 'direct');
   const { owner: otherOwner, org: other } = await leagueWithOwner('pub', 'other');
@@ -453,8 +478,12 @@ test.describe('with an API in trouble', () => {
       asked.push(path);
       const status = trouble(path);
       if (status !== null) return void res.writeHead(status).end('{}');
-      const headers = req.headers as Record<string, string>;
-      fetch(API_URL + path, { headers: { 'x-internal-token': headers['x-internal-token'] ?? '' } })
+      const headers: Record<string, string> = {};
+      for (const name of ['x-internal-token', 'authorization']) {
+        const value = req.headers[name];
+        if (typeof value === 'string') headers[name] = value;
+      }
+      fetch(API_URL + path, { headers })
         .then(async (r) => res.writeHead(r.status).end(await r.text()))
         .catch(() => res.writeHead(502).end());
     });
@@ -551,6 +580,56 @@ test.describe('with an API in trouble', () => {
     expect((await open(org, paths[1])).status).toBe(200);
     // The page and its metadata reuse the answer that middleware got.
     expect(asked.filter((path) => path.endsWith(`/fixtures/${id}`))).toHaveLength(1);
+  });
+
+  test('a filter that could not be checked is said to be incomplete', async () => {
+    const { owner, org } = await leagueWithOwner('pub', 'nofilter');
+    const { teams, division, match } = await league(owner, org, ['One', 'Two'], 'Cup');
+    await match(0, 1, 3);
+    await publish(owner, org);
+    for (const [list, query] of [
+      ['competitions', `divisionId=${division.id}`],
+      ['teams', `teamId=${teams[0]!.id}`],
+    ] as const) {
+      trouble = (path) => (path.endsWith(`/${list}`) ? 500 : null);
+      const right = await open(org, `/fixtures?${query}`);
+      expect(right.status, list).toBe(200);
+      expect(right.body, list).toContain('load this page fully');
+      expect(right.body, list).toContain('href="/matches/');
+      // The API finds nothing for a wrong filter, which does not mean there is nothing.
+      const wrong = await open(org, `/fixtures?${query}x`);
+      expect(wrong.body, list).toContain('load this page fully');
+      expect(wrong.body, list).not.toContain('There are no');
+    }
+    // Nothing asked for that could not be checked.
+    expect((await open(org, '/fixtures')).body).not.toContain('load this page fully');
+  });
+
+  test('the widgets page of the workspace says so, and does not crash', async ({ page }) => {
+    const { owner, org } = await leagueWithOwner('pub', 'nowidgets');
+    await publish(owner, org);
+    await login(page, owner.email);
+    // A session cookie does not go by port.
+    const address = `http://localhost:${PORT}/en/orgs/${org.id}/site/widgets`;
+    const site = `/v1/public/sites/${org.slug}`;
+    /** Past PUBLIC_CACHE_SECONDS, so that nothing is remembered. */
+    const forgotten = () => page.waitForTimeout(1_100);
+    for (const failing of [site, `${site}/competitions`, `${site}/teams`]) {
+      await forgotten();
+      trouble = (path) => (path === failing ? 500 : null);
+      await page.goto(address);
+      await expect(page.getByRole('heading', { level: 2 }), failing).toHaveText('Widgets');
+      await expect(page.getByText('load this page fully'), failing).toBeVisible();
+      expect(log).toContain(`${org.slug}: no widgets page`);
+      // Unpublished between two answers.
+      await forgotten();
+      trouble = (path) => (path === failing ? 404 : null);
+      await page.goto(address);
+      await expect(page.getByText('Widgets only work once'), failing).toBeVisible();
+    }
+    trouble = () => null;
+    await page.goto(address);
+    await expect(page.getByRole('combobox', { name: 'Widget' })).toBeVisible();
   });
 
   test('the other pages show without the part that fails, and files fail as a whole', async () => {

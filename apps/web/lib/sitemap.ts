@@ -1,6 +1,7 @@
 import 'server-only';
 import type { Page } from '@ss/sdk';
-import { siteApi } from './public-api';
+import { uncachedSiteApi } from './public-api';
+import { sharedCache, type Kept } from './shared-cache';
 import { currentDivisions } from './site-divisions';
 
 const PAGES = ['/', '/fixtures', '/results', '/tables', '/teams', '/news'];
@@ -32,9 +33,15 @@ async function collect<T>(
   return items;
 }
 
+/** Finished lists by slug. Their many parts would push everything else out of the shared cache. */
+const lists = sharedCache<string[]>('sitemaps', 50, () => true);
+
 /** The pages of a site: lists, teams, matches of the current seasons, and news. */
-export async function sitemapPaths(slug: string): Promise<string[]> {
-  const api = siteApi(slug);
+export const sitemapPaths = (slug: string): Promise<Kept<string[]>> =>
+  lists(slug, () => findPaths(slug));
+
+async function findPaths(slug: string): Promise<string[]> {
+  const api = uncachedSiteApi(slug);
   const [competitions, teams, news] = await Promise.all([
     api.competitions(),
     api.teams(),

@@ -1,7 +1,8 @@
 import { ApiError } from '@ss/sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mapHref } from '../lib/map-link';
-import { clearSiteCache } from '../lib/public-api';
+import { siteApi } from '../lib/public-api';
+import { clearSharedCaches } from '../lib/shared-cache';
 import { siteDates } from '../lib/site-dates';
 import { pageMetadata, summary } from '../lib/site-metadata';
 import { one, pageAt, withQuery } from '../lib/site-query';
@@ -14,9 +15,10 @@ beforeEach(() => {
   vi.stubEnv('API_URL', 'http://api.test');
   vi.stubEnv('WEB_ORIGIN', 'https://app.example.com');
   vi.stubEnv('SITE_DOMAIN', 'example.com');
-  clearSiteCache();
+  clearSharedCaches();
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -157,7 +159,7 @@ describe('sitemap', () => {
 
   it('lists pages, teams, matches of current seasons and news, with a bounded number of requests', async () => {
     const asked = endless(['d1', 'd2']);
-    const paths = await sitemapPaths('harare');
+    const { value: paths } = await sitemapPaths('harare');
     expect(paths.slice(0, 7)).toEqual([
       '/',
       '/fixtures',
@@ -172,6 +174,30 @@ describe('sitemap', () => {
     expect(asked).not.toContain('fixtures old');
     expect(paths.filter((p) => p.startsWith('/matches/'))).toHaveLength(60);
     expect(paths.filter((p) => p.startsWith('/news/'))).toHaveLength(10);
+  });
+
+  it('keeps the finished list for the cache time, and none of its parts', async () => {
+    const asked = endless(['d1']);
+    const [one, two] = await Promise.all([sitemapPaths('harare'), sitemapPaths('harare')]);
+    const requests = asked.length;
+    expect(two.value).toEqual(one.value);
+    expect(requests).toBe(1 + 1 + 10 + 60);
+    vi.setSystemTime(Date.now() + 29_000);
+    expect(await sitemapPaths('harare')).toEqual({ value: one.value, age: 29 });
+    expect(asked).toHaveLength(requests);
+    // Not taken from the sitemap's requests.
+    await siteApi('harare').teams();
+    expect(asked).toHaveLength(requests + 1);
+    vi.setSystemTime(Date.now() + 1_000);
+    await sitemapPaths('harare');
+    expect(asked).toHaveLength(2 * requests + 1);
+  });
+
+  it('is not kept when a part fails', async () => {
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response('{}', { status: 500 })));
+    await expect(sitemapPaths('harare')).rejects.toMatchObject({ status: 500 });
+    endless(['d1']);
+    expect((await sitemapPaths('harare')).age).toBe(0);
   });
 
   it('escapes XML', () => {
