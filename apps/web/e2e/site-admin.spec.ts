@@ -1,11 +1,11 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import type { Org } from '@ss/sdk';
 import {
   inviteAndReadLink,
   leagueWithOwner,
   login,
   registerViaApi,
   run,
+  siteAddress,
   type TestUser,
 } from './helpers';
 import { WEB_URL } from './servers.cjs';
@@ -26,8 +26,6 @@ const TOO_LARGE = 'The image must be 2 MB or smaller';
 
 const form = (page: Page, name: string) => page.getByRole('form', { name });
 const settings = (page: Page) => form(page, 'Site settings');
-/** SITE_DOMAIN is the e2e web server's own host (see servers.cjs). */
-const siteAddress = (org: Org) => `http://${org.slug}.${new URL(WEB_URL).host}/`;
 
 /** A league with its owner signed in; `open` goes to a workspace path and waits for scripts. */
 async function signedIn(page: Page, tag: string) {
@@ -67,9 +65,9 @@ test('an admin brands and publishes the site', async ({ page }) => {
     .click();
   await expect(page).toHaveURL(`/en/orgs/${org.id}/site`);
   await expect(page.getByText('Your website is not published.')).toBeVisible();
-  await expect(page.getByRole('link', { name: siteAddress(org) })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: siteAddress(org.slug) })).toHaveAttribute(
     'href',
-    siteAddress(org),
+    siteAddress(org.slug),
   );
 
   const logo = page.getByRole('img', { name: `${org.name} logo` });

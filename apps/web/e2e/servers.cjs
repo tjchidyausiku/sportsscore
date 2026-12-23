@@ -22,6 +22,8 @@ const SERVER_ENV = {
   WORKER_HEALTH_PORT: String(WORKER_HEALTH_PORT),
   NEXT_DIST_DIR: '.next-e2e',
   SITE_DOMAIN: new URL(WEB_URL).host,
+  // Changes show on public sites almost at once.
+  PUBLIC_CACHE_SECONDS: '1',
   // Uploads of a test run stay out of the dev folder (git-ignored; relative to the repo root).
   MEDIA_DIR: '.data/e2e-media',
   // Not a secret: a fake value shared by the e2e API and web servers.

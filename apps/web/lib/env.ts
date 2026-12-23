@@ -30,8 +30,21 @@ export function webOrigin(): string {
  * pass a slug that `validateSlug` accepts and a path that starts with `/`.
  */
 export function siteUrl(slug: string, path = '/'): string {
-  const domain = process.env.SITE_DOMAIN || 'localhost:3000';
-  return `${new URL(webOrigin()).protocol}//${slug}.${domain}${path}`;
+  return `${new URL(webOrigin()).protocol}//${slug}.${siteDomain()}${path}`;
+}
+
+/** The domain below which every public website has its own name. May include a port. */
+export function siteDomain(): string {
+  return process.env.SITE_DOMAIN || 'localhost:3000';
+}
+
+/** How long an answer of the public API may be reused; the API sends the same limit. */
+export function publicCacheSeconds(): number {
+  const seconds = Number(process.env.PUBLIC_CACHE_SECONDS || 30);
+  if (!Number.isInteger(seconds) || seconds < 0) {
+    throw new Error('PUBLIC_CACHE_SECONDS must be a whole number, 0 or more');
+  }
+  return seconds;
 }
 
 /** Cookies get `Secure` everywhere except plain-HTTP local development. */

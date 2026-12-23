@@ -1,6 +1,8 @@
 import { DEFAULT_LOCALE, isLocale } from '@ss/i18n';
 import type { TokenPair } from '@ss/sdk';
 import { NextResponse, type NextRequest } from 'next/server';
+import { siteDomain, webOrigin } from './lib/env';
+import { parseHost } from './lib/hosts';
 import { refreshSession } from './lib/refresh';
 import {
   ACCESS_COOKIE,
@@ -10,6 +12,7 @@ import {
   secondsUntilExpiry,
   writeSession,
 } from './lib/session';
+import { isInternalPath, missingPage, serveSite } from './lib/site-routing';
 
 /** Sections that need a session: /[locale]/dashboard, /[locale]/orgs/... */
 const PROTECTED = new Set(['dashboard', 'orgs']);
@@ -22,7 +25,28 @@ function redirectTo(req: NextRequest, pathname: string): NextResponse {
   return NextResponse.redirect(url);
 }
 
+/** Paths of the workspace that need neither a locale nor a session: files, route handlers, Next's own. */
+const PLAIN_PATH = /^\/(?:api\/|_next\/|.*\.)/;
+
+/**
+ * Decides by host first. Only the `Host` header counts: `X-Forwarded-Host` is
+ * whatever the client likes to say.
+ */
 export async function middleware(req: NextRequest): Promise<NextResponse> {
+  const target = parseHost(req.headers.get('host'), {
+    webHost: new URL(webOrigin()).host,
+    siteDomain: siteDomain(),
+  });
+  if (target.kind === 'none') return missingPage();
+  if (target.kind === 'site') return serveSite(req, target.slug);
+
+  const { pathname } = req.nextUrl;
+  if (isInternalPath(pathname)) return missingPage();
+  if (PLAIN_PATH.test(pathname)) return NextResponse.next();
+  return serveWorkspace(req);
+}
+
+async function serveWorkspace(req: NextRequest): Promise<NextResponse> {
   const segments = req.nextUrl.pathname.split('/').filter(Boolean);
   const first = segments[0] ?? '';
 
@@ -80,6 +104,8 @@ export const config = {
   // Node runtime: shares the in-process refresh memo (lib/refresh.ts) with
   // route handlers, so logout can revoke a remembered rotation.
   runtime: 'nodejs',
-  // Everything except API routes, Next internals and files with an extension.
-  matcher: ['/((?!api/|_next/|.*\\..*).*)'],
+  // Everything but Next's static files. Not all of `/_next/`: Next runs a server
+  // action posted to any page address, even an unknown one such as `/_next/x`,
+  // and a site host must refuse it.
+  matcher: ['/((?!_next/static/).*)'],
 };

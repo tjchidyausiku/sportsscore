@@ -9,6 +9,17 @@ const nextConfig: NextConfig = {
   experimental: { serverActions: { bodySizeLimit: '3mb' } },
   // Linting runs once, via `pnpm lint` (root ESLint config).
   eslint: { ignoreDuringBuilds: true },
+  // Public sites in development: {slug}.localhost:3000.
+  allowedDevOrigins: ['*.localhost'],
+  headers: () =>
+    Promise.resolve([
+      { source: '/:path*', headers: [{ key: 'X-Content-Type-Options', value: 'nosniff' }] },
+      {
+        // Only widgets may be shown inside other websites.
+        source: '/((?!embed(?:/|$)).*)',
+        headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'none'" }],
+      },
+    ]),
 };
 
 export default nextConfig;

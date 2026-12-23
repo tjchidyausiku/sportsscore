@@ -83,6 +83,9 @@ Raise it if new packages ever reach that number.
 Each organisation's website is at `{slug}.<SITE_DOMAIN>`, with the scheme of
 `WEB_ORIGIN`. `SITE_DOMAIN` is read by the web app and defaults to
 `localhost:3000`. An admin publishes it under **Website** in the workspace.
+Browsers open `http://{slug}.localhost:3000` by themselves; other programs may
+need `http://127.0.0.1:3000` with a `Host` header. The web app also remembers
+API answers for `PUBLIC_CACHE_SECONDS` (below), so a change can take that long to show.
 
 ### Uploaded images
 
