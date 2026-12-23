@@ -5,6 +5,7 @@ export * from './Empty';
 export * from './Icon';
 export * from './ListRow';
 export * from './Screen';
+export * from './Sheet';
 export * from './TeamBadge';
 export * from './Text';
 export * from './TextField';

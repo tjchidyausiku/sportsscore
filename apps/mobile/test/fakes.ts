@@ -81,6 +81,16 @@ export const secure = {
 /** The languages chosen on the phone, first choice first. */
 export const phone = { languages: ['en'] };
 
+// --- App state -------------------------------------------------------------------
+
+type AppStatus = 'active' | 'inactive' | 'background';
+export const appState = {
+  listeners: new Set<(status: AppStatus) => void>(),
+  change(status: AppStatus): void {
+    for (const tell of [...appState.listeners]) tell(status);
+  },
+};
+
 // --- Network -------------------------------------------------------------------
 
 export interface FakeRequest {
@@ -101,6 +111,12 @@ export const network = {
   requests: [] as FakeRequest[],
   down: false,
   state: { isConnected: true, isInternetReachable: true } as NetworkState,
+  watchers: new Set<() => void>(),
+  /** The connection changes while the app is open. */
+  change(state: NetworkState): void {
+    network.state = state;
+    for (const tell of network.watchers) tell();
+  },
   on(route: string, handler: Handler | Answer): void {
     network.routes.set(route, typeof handler === 'function' ? handler : () => handler);
   },
@@ -151,5 +167,7 @@ export function resetFakes(): void {
   network.routes.clear();
   network.requests.length = 0;
   network.down = false;
+  network.watchers.clear();
+  appState.listeners.clear();
   network.state = { isConnected: true, isInternetReachable: true };
 }

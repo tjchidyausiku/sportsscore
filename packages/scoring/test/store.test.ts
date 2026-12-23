@@ -129,6 +129,35 @@ describe('add and pending', () => {
   });
 });
 
+describe('addAll', () => {
+  it('saves several operations in order, or none of them', async () => {
+    const time = phoneClock(SERVER_NOW);
+    const ids = ['first', 'void', 'first', 'void', 'corrected'];
+    const store = await openStore(openDb(), { now: time.now, newId: () => ids.shift() ?? newId() });
+    await store.savePack('u1', 'org', packOf(), time.quick());
+    const first = await store.add('u1', 'match', goal(1));
+    const correction: NewOp[] = [
+      { kind: 'void', eventOpId: first.opId },
+      goal(1, { playerId: 'h2' }),
+    ];
+    // The database refuses the second one, whose id is taken.
+    await expect(store.addAll('u1', 'match', correction)).rejects.toThrow(/UNIQUE/);
+    expect(opIds(await store.pending('match'))).toEqual([first.opId]);
+
+    const added = await store.addAll('u1', 'match', correction);
+    expect(added.map((op) => op.kind)).toEqual(['void', 'event']);
+    expect(await store.pending('match')).toEqual([first, ...added]);
+  });
+
+  it('keeps the time of an operation that was begun earlier', async () => {
+    const { store, time } = await newStore(phoneClock(9_000));
+    await store.savePack('u1', 'org', packOf(), time.quick());
+    const op = await store.add('u1', 'match', { ...goal(1), at: 5_000 });
+    expect(op.at).toBe(5_000);
+    expect(await store.pending('match')).toEqual([op]);
+  });
+});
+
 describe('settle', () => {
   it('a rejected operation leaves the queue, disappears from the score and is listed as a problem', async () => {
     const { store, time } = await newStore();

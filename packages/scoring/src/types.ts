@@ -10,8 +10,11 @@ import type { MatchSummary, onField } from '@ss/sport-engine';
 
 type WithoutId<Op> = Op extends unknown ? Omit<Op, 'opId' | 'at'> : never;
 
-/** Something the scorer does. The store adds its `opId` and `at`. */
-export type NewOp = WithoutId<ScoringOp>;
+/**
+ * Something the scorer does. The store adds its `opId`, and its `at` unless it is given: the
+ * phone's time when the scorer began it, for what takes more than one tap.
+ */
+export type NewOp = WithoutId<ScoringOp> & { at?: number };
 
 export type SqlValue = string | number | null;
 
@@ -72,6 +75,8 @@ export interface ScoringStore {
   packs(userId: string): Promise<StoredPack[]>;
   /** Resolves once the operation is safe in the database. The match must have been saved. */
   add(userId: string, fixtureId: string, op: NewOp): Promise<ScoringOp>;
+  /** `add` for operations that belong together: all of them are saved, in order, or none. */
+  addAll(userId: string, fixtureId: string, ops: readonly NewOp[]): Promise<ScoringOp[]>;
   /**
    * What the server has not answered yet, in order: everybody's, which is what `project`
    * needs, or one user's, which is what may be sent as that user.
@@ -125,6 +130,8 @@ export interface LocalEvent {
   opId: string | null;
   /** The server's id; null until the phone knows it. */
   eventId: string | null;
+  /** The order of logging, which need not be that of the match. */
+  seq: number;
   type: string;
   side: 'home' | 'away';
   playerId: string | null;

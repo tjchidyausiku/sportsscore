@@ -210,12 +210,12 @@ describe('the score tab', () => {
     await open('/score');
     await screen.findByText(/Ngezi/);
     await press(/^Ngezi v Herentals/);
-    expect(await screen.findByText(/^Saved on this phone/)).toBeOnTheScreen();
+    expect(await screen.findByRole('button', { name: 'Score this match' })).toBeOnTheScreen();
     await screen.unmount();
 
     network.down = true;
     await renderRouter('./app', { initialUrl: `/scoring/o1/${LATER.id}` });
-    expect(await screen.findByText(/^Saved on this phone/)).toBeOnTheScreen();
+    expect(await screen.findByRole('button', { name: 'Score this match' })).toBeOnTheScreen();
   });
 
   it('says so when a match was never opened and there is no connection', async () => {
@@ -409,7 +409,7 @@ describe('a match', () => {
     expect(await screen.findByText(/^This phone could not save or read/)).toBeOnTheScreen();
     disk.broken = null;
     await press('Try again');
-    expect(await screen.findByText(/^Saved on this phone/)).toBeOnTheScreen();
+    expect(await screen.findByRole('button', { name: /^Lineups/ })).toBeOnTheScreen();
   });
 
   it('that cannot be saved is not called offline', async () => {

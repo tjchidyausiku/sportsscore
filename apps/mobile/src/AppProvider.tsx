@@ -15,6 +15,7 @@ import { AppState } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { boot, type Booted } from './boot';
 import { I18nProvider, phoneTranslator, type LanguageChoice } from './i18n';
+import type { OpenMatches } from './scoring/openMatch';
 import type { ScoringSync } from './scoring/sync';
 import { SignOutSheet } from './session/SignOutSheet';
 import type { SessionState } from './session/session';
@@ -170,3 +171,5 @@ export function useSession(): SessionView {
 export const useStore = (): ScoringStore => useApp().store;
 export const useScoring = (): ScoringSync => useApp().scoring;
 export const useKeyValue = () => useApp().kv;
+/** For `MatchGate`; screens of a match use `useMatch`. */
+export const useOpenMatches = (): OpenMatches => useApp().openMatches;

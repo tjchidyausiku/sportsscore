@@ -216,6 +216,32 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
     await db.runAsync('DELETE FROM ops WHERE op_id = ? AND fixture_id = ?', [opId, fixtureId]);
   }
 
+  async function addAll(
+    userId: string,
+    fixtureId: string,
+    ops: readonly NewOp[],
+  ): Promise<ScoringOp[]> {
+    // The time and the content of this moment, however long the queue is.
+    const at = now();
+    const added = ops.map((op) => ({ ...op, opId: newId(), at: op.at ?? at }) as ScoringOp);
+    const rows = added.map((op) => ({ opId: op.opId, json: JSON.stringify(op) }));
+    await write(async () => {
+      const match = await db.getFirstAsync<{ org_id: string }>(
+        'SELECT org_id FROM matches WHERE fixture_id = ?',
+        [fixtureId],
+      );
+      if (!match) throw new Error(`ScoringStore.add: match ${fixtureId} is not saved here`);
+      for (const { opId, json } of rows) {
+        await db.runAsync(
+          'INSERT INTO ops (op_id, user_id, org_id, fixture_id, op) VALUES (?, ?, ?, ?, ?)',
+          [opId, userId, match.org_id, fixtureId, json],
+        );
+      }
+      await db.runAsync('UPDATE matches SET touched_at = ? WHERE fixture_id = ?', [at, fixtureId]);
+    });
+    return rows.map(({ json }) => JSON.parse(json) as ScoringOp);
+  }
+
   return {
     savePack(userId, orgId, pack, times) {
       const at = now();
@@ -263,27 +289,8 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
       return rows.map(toStoredPack).sort((a, b) => kickoff(a) - kickoff(b));
     },
 
-    async add(userId, fixtureId, op: NewOp) {
-      // The time and the content of this moment, however long the queue is.
-      const added = { ...op, opId: newId(), at: now() } as ScoringOp;
-      const json = JSON.stringify(added);
-      await write(async () => {
-        const match = await db.getFirstAsync<{ org_id: string }>(
-          'SELECT org_id FROM matches WHERE fixture_id = ?',
-          [fixtureId],
-        );
-        if (!match) throw new Error(`ScoringStore.add: match ${fixtureId} is not saved here`);
-        await db.runAsync(
-          'INSERT INTO ops (op_id, user_id, org_id, fixture_id, op) VALUES (?, ?, ?, ?, ?)',
-          [added.opId, userId, match.org_id, fixtureId, json],
-        );
-        await db.runAsync('UPDATE matches SET touched_at = ? WHERE fixture_id = ?', [
-          added.at,
-          fixtureId,
-        ]);
-      });
-      return JSON.parse(json) as ScoringOp;
-    },
+    add: async (userId, fixtureId, op) => (await addAll(userId, fixtureId, [op]))[0] as ScoringOp,
+    addAll,
 
     async pending(fixtureId, userId) {
       const rows = await (userId === undefined

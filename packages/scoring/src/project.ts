@@ -292,12 +292,14 @@ function apply(ctx: Context, m: Match, op: ScoringOp): Match {
 }
 
 function toLocalEvent(def: SportDefinition, e: MatchEvent): LocalEvent {
-  const { opId, eventId, type, side, playerId, secondaryPlayerId, position, clockMs, sent } = e;
+  const { opId, eventId, seq, type, side, playerId, secondaryPlayerId, position, clockMs, sent } =
+    e;
   // Events from before phones scored have no period.
   const period = e.period !== null && isPeriod(def, e.period) ? e.period : periodOf(def, clockMs);
   return {
     opId,
     eventId,
+    seq,
     type,
     side,
     playerId,
@@ -368,12 +370,8 @@ export function project(
     onField: onField(def, { lineups: toLineups(m.lineups), events: inputs }),
     timeline: m.events
       .filter((e) => !e.voided)
-      .map((e) => ({ seq: e.seq, event: toLocalEvent(def, e) }))
-      .sort(
-        (a, b) =>
-          a.event.period - b.event.period || a.event.clockMs - b.event.clockMs || a.seq - b.seq,
-      )
-      .map(({ event }) => event),
+      .map((e) => toLocalEvent(def, e))
+      .sort((a, b) => a.period - b.period || a.clockMs - b.clockMs || a.seq - b.seq),
     summary: finished ? (resultOf(def, m).summary ?? null) : null,
     problem: finishProblem(def, m),
     signOffs: m.signOffs,

@@ -1,0 +1,93 @@
+import { useState } from 'react';
+import { useI18n, writeMoment } from '@/i18n';
+import { Banner, ConfirmSheet } from '@/ui';
+import type { Closure } from './rules';
+import type { MatchView, SyncView } from './useMatch';
+
+const CLOSED: Record<Exclude<Closure, null>, string> = {
+  role: 'mobile.closed.role',
+  notPlayable: 'mobile.closed.notPlayable',
+  abandoned: 'mobile.closed.abandoned',
+  typed: 'mobile.closed.typed',
+  finished: 'mobile.closed.finished',
+};
+const TROUBLE: Record<Exclude<SyncView['trouble'], null>, string> = {
+  offline: 'mobile.sync.offline',
+  unreachable: 'mobile.sync.unreachable',
+  forbidden: 'mobile.match.forbidden',
+  signedOut: 'mobile.sync.signedOut',
+};
+
+/** What the scorer should know about the match and this phone, most urgent first. */
+export function MatchNotices({ view }: { view: MatchView }) {
+  const { t, locale } = useI18n();
+  const { sync, closure, broken, old, pack, reload } = view;
+  const again = { label: t('mobile.tryAgain'), onPress: reload };
+  /** When the server gave the match, by the phone's clock. */
+  const receivedAt = Date.parse(pack.state.serverNow) - pack.serverAheadMs;
+  return (
+    <>
+      {broken && <Banner tone="error" text={t('mobile.storageFailed')} action={again} />}
+      {closure && <Banner tone="warning" text={t(CLOSED[closure])} />}
+      {sync.takenOverBy !== null && <TakenOver sync={sync} name={sync.takenOverBy} />}
+      {sync.trouble && <Banner tone="warning" text={t(TROUBLE[sync.trouble])} />}
+      {old === 'forbidden' && sync.trouble !== 'forbidden' && (
+        <Banner tone="error" text={t('mobile.match.forbidden')} />
+      )}
+      {old === 'offline' && sync.trouble === null && (
+        <Banner
+          tone="warning"
+          text={t('mobile.match.old', { time: writeMoment(locale, receivedAt) })}
+          action={again}
+        />
+      )}
+      {sync.others > 0 && (
+        <Banner
+          tone="info"
+          text={t(sync.others === 1 ? 'mobile.sync.others.one' : 'mobile.sync.others.many', {
+            count: sync.others,
+          })}
+        />
+      )}
+    </>
+  );
+}
+
+function TakenOver({ sync, name }: { sync: SyncView; name: string }) {
+  const { t } = useI18n();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const who = { name: name || t('mobile.sync.someone') };
+
+  async function takeOver(): Promise<void> {
+    setBusy(true);
+    setFailed(false);
+    await sync.takeOver();
+    // When it worked, this banner is gone with its question.
+    setBusy(false);
+    setFailed(true);
+  }
+  return (
+    <>
+      <Banner
+        tone="warning"
+        text={t('mobile.sync.takenOver', who)}
+        action={{ label: t('mobile.sync.takeOver'), onPress: () => setAsking(true) }}
+      />
+      <ConfirmSheet
+        visible={asking}
+        title={t('mobile.sync.takeOverTitle', who)}
+        text={t('mobile.sync.takeOverText', who)}
+        error={failed ? t('mobile.sync.takeOverFailed') : null}
+        busy={busy}
+        choices={[{ label: t('mobile.sync.takeOverYes'), busy, onPress: () => void takeOver() }]}
+        cancelLabel={t('common.cancel')}
+        onCancel={() => {
+          setAsking(false);
+          setFailed(false);
+        }}
+      />
+    </>
+  );
+}

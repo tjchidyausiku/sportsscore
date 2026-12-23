@@ -32,7 +32,7 @@ it('has a text for every key', () => {
       .map((name) => join(root, dir, name)),
   );
   const code = files.map((file) => readFileSync(file, 'utf8')).join('\n');
-  const areas = 'mobile|auth|common|errors|orgs|fixtures';
+  const areas = 'mobile|auth|common|errors|orgs|fixtures|players|results|scoring';
   const keys = new Set(
     [...code.matchAll(new RegExp(`'((?:${areas})\\.[\\w.]+)'`, 'g'))].map((m) => m[1] as string),
   );
@@ -46,6 +46,8 @@ it('has a text for every key', () => {
   resetMissingKeyWarnings();
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   const t = createTranslator('en');
+  // The name of a file, not of a text.
+  keys.delete('scoring.db');
   for (const key of keys) t(key);
   expect(warn.mock.calls).toEqual([]);
   warn.mockRestore();

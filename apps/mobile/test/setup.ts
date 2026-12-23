@@ -1,5 +1,6 @@
 import '@testing-library/react-native/matchers';
-import { fakeFetch, resetFakes } from './fakes';
+import { AppState } from 'react-native';
+import { appState, fakeFetch, resetFakes } from './fakes';
 
 jest.mock('expo-sqlite', () => ({
   openDatabaseAsync: async (name: string) =>
@@ -24,8 +25,21 @@ jest.mock('expo-secure-store', () => {
   };
 });
 
-jest.mock('expo-network', () => ({
-  useNetworkState: () => jest.requireActual<typeof import('./fakes')>('./fakes').network.state,
+jest.mock('expo-network', () => {
+  const { useSyncExternalStore } = jest.requireActual<typeof import('react')>('react');
+  const { network } = jest.requireActual<typeof import('./fakes')>('./fakes');
+  const watch = (tell: () => void) => {
+    network.watchers.add(tell);
+    return () => network.watchers.delete(tell);
+  };
+  return { useNetworkState: () => useSyncExternalStore(watch, () => network.state) };
+});
+
+jest.mock('expo-keep-awake', () => ({ useKeepAwake: jest.fn() }));
+
+jest.mock('expo-haptics', () => ({
+  ImpactFeedbackStyle: { Light: 'light' },
+  impactAsync: jest.fn(async () => {}),
 }));
 
 jest.mock('expo-crypto', () => ({
@@ -50,5 +64,9 @@ jest.mock('expo-constants', () => ({
 
 beforeEach(() => {
   resetFakes();
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((type, listener) => {
+    if (type === 'change') appState.listeners.add(listener as never);
+    return { remove: () => appState.listeners.delete(listener as never) } as never;
+  });
   globalThis.fetch = fakeFetch as typeof fetch;
 });

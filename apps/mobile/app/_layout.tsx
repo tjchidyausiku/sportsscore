@@ -42,6 +42,14 @@ function Screens() {
         name="scoring/[orgId]/[fixtureId]/index"
         options={{ title: t('mobile.match.title') }}
       />
+      <Stack.Screen
+        name="scoring/[orgId]/[fixtureId]/lineups"
+        options={{ title: t('mobile.match.lineups') }}
+      />
+      <Stack.Screen
+        name="scoring/[orgId]/[fixtureId]/live"
+        options={{ title: t('mobile.live.title') }}
+      />
     </Stack>
   );
 }

@@ -212,6 +212,8 @@ describe('project: events', () => {
       first,
       third,
     ]);
+    // The order of logging, also where the timeline has another.
+    expect(m.timeline.map((e) => e.seq)).toEqual([1, 4, 3, 2]);
     expect(m.timeline.map((e) => [e.opId, e.eventId, e.sent, e.minute, e.added])).toEqual([
       [null, 'event-1', true, 4, 0],
       [third.opId, null, false, 4, 0],

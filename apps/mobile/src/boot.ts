@@ -4,6 +4,7 @@ import { openDatabaseAsync } from 'expo-sqlite';
 import { apiUrl } from './config';
 import { openKeyValue, type KeyValue } from './db/key-value';
 import type { LanguageChoice } from './i18n';
+import { createOpenMatches, type OpenMatches } from './scoring/openMatch';
 import { createScoringSync, type ScoringSync } from './scoring/sync';
 import { createSession, type Session } from './session/session';
 
@@ -12,6 +13,7 @@ export interface Booted {
   kv: KeyValue;
   session: Session;
   scoring: ScoringSync;
+  openMatches: OpenMatches;
   language: LanguageChoice;
 }
 
@@ -33,11 +35,13 @@ export async function boot(): Promise<Booted> {
   const baseUrl = apiUrl();
   const session = createSession({ store, kv, baseUrl });
   await session.restore();
+  const scoring = createScoringSync({ session, store, baseUrl, deviceId });
   return {
     store,
     kv,
     session,
-    scoring: createScoringSync({ session, store, baseUrl, deviceId }),
+    scoring,
+    openMatches: createOpenMatches({ store, scoring }),
     language: (await kv.get<LanguageChoice>('language')) ?? 'system',
   };
 }

@@ -1,4 +1,4 @@
-import type { Me, OrgWithRoles, Role, ScoringFixture, ScoringPack } from '@ss/sdk';
+import type { Me, OrgWithRoles, Role, ScoringFixture, ScoringOp, ScoringPack } from '@ss/sdk';
 import { network, secure } from './fakes';
 
 /** A server that behaves: tests change single answers with `network.on`. */
@@ -126,3 +126,95 @@ export function serve({ orgs = [ORG], fixtures = [] as ScoringFixture[], me = ME
 
 /** All that SecureStore holds, as text. */
 export const secrets = (): string => [...secure.items.values()].join('\n');
+
+type Entry = ScoringPack['state']['lineups']['home'][number];
+
+/** `[number, name, position]`, the starters first. Ids are the side and the number: `h9`. */
+export type TeamSheet = { starters: Person[]; bench: Person[] };
+type Person = [number, string, string?];
+
+/**
+ * A server that keeps one match, as the real one does: it applies operations once, in order,
+ * and answers with the match as it then is. Tests change `state` for what others did.
+ */
+export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet) {
+  const start = pack(of);
+  const { state } = start;
+  const sides = { home, away };
+  for (const side of ['home', 'away'] as const) {
+    const all = [...sides[side].starters, ...sides[side].bench];
+    const idOf = (n: number) => `${side === 'home' ? 'h' : 'a'}${n}`;
+    start.squads[side] = all.map(([n, name, position]) => ({
+      playerId: idOf(n),
+      name,
+      shirtNumber: n,
+      position: position ?? null,
+    }));
+    state.lineups[side] = all.map(([n, , position]): Entry => ({
+      playerId: idOf(n),
+      starter: sides[side].starters.some(([other]) => other === n),
+      shirtNumber: n,
+      position: position ?? null,
+    }));
+  }
+  const server = {
+    pack: start,
+    state,
+    /** Every operation that was applied. */
+    applied: [] as ScoringOp[],
+    /** Gives the key of what is wrong with an operation. */
+    refuse: (_: ScoringOp): string | null => null,
+    answer: (): ScoringPack => ({
+      ...start,
+      state: { ...state, serverNow: new Date().toISOString() },
+    }),
+    /** What the server does with an operation. */
+    apply(op: ScoringOp): void {
+      server.applied.push(op);
+      state.revision += 1;
+      if (op.kind === 'lineup') {
+        state.lineups[op.teamId === of.home.id ? 'home' : 'away'] = op.entries as Entry[];
+      } else if (op.kind === 'clock') {
+        const { period, running, periodEnded, elapsedMs } = op;
+        const anchorAt = new Date(op.at).toISOString();
+        Object.assign(state, { period, running, periodEnded, elapsedMs, anchorAt });
+        if (running || periodEnded) state.status = 'LIVE';
+      } else if (op.kind === 'event') {
+        const seq = state.events.length + 1;
+        state.events.push({
+          id: `e${seq}`,
+          fixtureId: of.id,
+          seq,
+          type: op.type,
+          teamId: op.teamId,
+          playerId: op.playerId ?? null,
+          secondaryPlayerId: op.secondaryPlayerId ?? null,
+          clockMs: op.clockMs,
+          period: op.period,
+          position: op.position ?? null,
+          clientId: op.opId,
+          voided: false,
+          voidedAt: null,
+          createdAt: new Date().toISOString(),
+        });
+      } else if (op.kind === 'void') {
+        const event = state.events.find((e) => e.clientId === op.eventOpId || e.id === op.eventId);
+        if (event) event.voided = true;
+      }
+    },
+  };
+  network.on('GET /orgs/*/scoring/fixtures/*', () => ({ status: 200, body: server.answer() }));
+  network.on('POST /orgs/*/scoring/fixtures/*/sync', ({ body }) => {
+    const results = (body as { ops: ScoringOp[] }).ops.map((op) => {
+      const error = server.refuse(op);
+      if (error !== null) return { opId: op.opId, outcome: 'rejected', error };
+      if (server.applied.some((a) => a.opId === op.opId)) {
+        return { opId: op.opId, outcome: 'duplicate' };
+      }
+      server.apply(op);
+      return { opId: op.opId, outcome: 'applied' };
+    });
+    return { status: 200, body: { results, state: server.answer().state } };
+  });
+  return server;
+}
