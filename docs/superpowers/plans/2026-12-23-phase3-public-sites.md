@@ -227,7 +227,7 @@ docs/public-api.md
   - `PublicTeamRef = { id; name; gender; ageGroup: string | null; logoUrl: string | null }`
   - `PublicFixture = { id; divisionId; divisionName; competitionName; sport; round; home: PublicTeamRef; away: PublicTeamRef; venue: { name; address; latitude; longitude } | null; kickoffAt; status; homeResult; awayResult }`
   - `GET /fixtures?view=upcoming|results|all&divisionId&teamId&cursor&limit` → `Page<PublicFixture>`; limit 1 to 100, default 20
-    - `upcoming`: `SCHEDULED`, `LIVE` or `POSTPONED` with kickoff from the start of today (org timezone), oldest first
+    - `upcoming`: every status except `COMPLETED`, so a cancelled match is seen and not just missing, with kickoff from the start of today (org timezone), oldest first
     - `results`: `COMPLETED`, newest first
     - `all` (the default): every status, oldest first
   - `GET /divisions/:id/standings` → `{ division: { id; name; seasonName; competitionName; sport }; columns: { key; labelKey; format }[]; tables: StandingsTables | null; computedAt: string | null; teams: PublicTeamRef[]; adjustments: { teamId; column; delta }[] }`. It only reads; it never queues a job.
