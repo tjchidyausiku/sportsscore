@@ -1,0 +1,4 @@
+pnpm-lock.yaml
+.next-e2e/
+test-results/
+playwright-report/
