@@ -3,7 +3,14 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { serverApi } from '@/lib/api';
-import { attempt, attemptFields, langOf, readForm, type FormState } from '@/lib/forms';
+import {
+  attempt,
+  attemptFields,
+  changedValue,
+  langOf,
+  readForm,
+  type FormState,
+} from '@/lib/forms';
 
 const FIELDS = ['title', 'body'] as const;
 const newsPath = (locale: string, orgId: string) => `/${langOf(locale)}/orgs/${orgId}/site/news`;
@@ -28,7 +35,8 @@ export async function createPost(
 }
 
 /**
- * Saves the fields; the publish and unpublish buttons send the same fields with
+ * Saves the fields that were changed, so that an old page leaves another admin's
+ * changes alone; the publish and unpublish buttons send the same fields with
  * their `intent`, so nothing typed is left behind.
  */
 export async function updatePost(
@@ -43,8 +51,8 @@ export async function updatePost(
   const published = intent === 'publish' ? true : intent === 'unpublish' ? false : undefined;
   const failed = await attemptFields(langOf(locale), values, FIELDS, async () =>
     (await serverApi({ canSetCookies: true })).news.update(orgId, postId, {
-      title: values.title ?? '',
-      body: values.body ?? '',
+      title: changedValue(values, 'title'),
+      body: changedValue(values, 'body'),
       published,
     }),
   );

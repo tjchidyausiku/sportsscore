@@ -153,14 +153,11 @@ export default async function FixturePage({
         <div className="flex max-w-md flex-col gap-3">
           <h3 className="font-medium">{t('fixtures.schedule')}</h3>
           <FieldsForm
-            // A saved change starts the form again from what is stored.
-            key={JSON.stringify([fixture.kickoffAt, fixture.venue?.id])}
             locale={locale}
             action={rescheduleFixture.bind(null, locale, org.id, fixture.id)}
             label={t('fixtures.schedule')}
             submitLabel={t('fixtures.saveSchedule')}
             postFilled
-            saved={saved === 'schedule'}
             hint={[
               t('fixtures.timezoneHint', { timezone: org.timezone }),
               fixture.status === 'POSTPONED' && t('fixtures.rescheduleHint'),

@@ -548,6 +548,22 @@ test("changing only the venue does not undo another admin's new date", async ({
       kickoffAt: '2027-04-17T15:30:00.000Z',
       venue: { id: first!.id },
     });
+
+    // The match moves again before a refused save: the error still shows.
+    await move('2027-05-08', '16:00');
+    await plainForm.getByLabel('Venue').selectOption(second!.id);
+    await plainForm.getByLabel('Date').fill('');
+    await plainSave.click();
+    await expect(plainForm.getByRole('alert')).toBeVisible();
+    await expect(plainForm.getByLabel('Venue')).toHaveValue(second!.id);
+    await plainForm.getByLabel('Date').fill('2027-04-17');
+    await plainSave.click();
+    await expect(plain.getByRole('status')).toHaveText('Saved');
+    expect(await stored()).toMatchObject({
+      kickoffAt: '2027-05-08T14:00:00.000Z',
+      venue: { id: second!.id },
+    });
+    await expect(plainForm.getByLabel('Date')).toHaveValue('2027-05-08');
   } finally {
     await context.close();
   }

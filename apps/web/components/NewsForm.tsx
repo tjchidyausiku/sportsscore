@@ -3,6 +3,7 @@
 import { createTranslator, type Locale } from '@ss/i18n';
 import { useActionState } from 'react';
 import type { FormState } from '@/lib/forms';
+import { FilledInputs, useFilled } from './filled';
 
 interface Props {
   locale: Locale;
@@ -16,11 +17,12 @@ interface Props {
 export function NewsForm({ locale, action, post, created }: Props) {
   const t = createTranslator(locale);
   const [state, formAction, pending] = useActionState(action, created ? { saved: true } : {});
+  const filled = useFilled(state, { title: post?.title ?? '', body: post?.body ?? '' });
   const invalid = (name: string) => state.invalidFields?.includes(name) ?? false;
   const attributes = (name: 'title' | 'body') => ({
     name,
     required: true,
-    defaultValue: state.values?.[name] ?? post?.[name] ?? '',
+    defaultValue: state.values?.[name] ?? filled[name],
     'aria-invalid': invalid(name) ? true : undefined,
     'aria-describedby': invalid(name) ? `${name}-error` : undefined,
   });
@@ -48,6 +50,7 @@ export function NewsForm({ locale, action, post, created }: Props) {
           {t('common.saved')}
         </p>
       )}
+      {post && <FilledInputs values={filled} typed={state.values} />}
       <div className="flex flex-col gap-1">
         <label className="field">
           {t('news.postTitle')}

@@ -4,6 +4,7 @@ import { createTranslator, type Locale } from '@ss/i18n';
 import { PLAYER_GENDERS } from '@ss/sdk';
 import { useActionState } from 'react';
 import type { FormState } from '@/lib/forms';
+import { FilledInputs, useFilled } from './filled';
 import { FormSelect } from './FormSelect';
 
 interface Props {
@@ -24,8 +25,14 @@ interface Props {
 export function PlayerForm({ locale, action, label, submitLabel, initial }: Props) {
   const t = createTranslator(locale);
   const [state, formAction, pending] = useActionState(action, {});
-  const value = (name: string, fallback: string | null | undefined): string =>
-    state.values?.[name] ?? fallback ?? '';
+  const filled = useFilled(state, {
+    firstName: initial?.firstName ?? '',
+    lastName: initial?.lastName ?? '',
+    displayName: initial?.displayName ?? '',
+    dateOfBirth: initial?.dateOfBirth ?? '',
+    gender: initial?.gender ?? 'UNDISCLOSED',
+  });
+  const value = (name: keyof typeof filled): string => state.values?.[name] ?? filled[name];
   // As in SiteForm: the box is saved only when it differs from what it showed.
   const hiddenWas = state.values
     ? state.values.hiddenFromPublicWas
@@ -40,6 +47,7 @@ export function PlayerForm({ locale, action, label, submitLabel, initial }: Prop
           {t(state.error)}
         </p>
       )}
+      {initial && <FilledInputs values={filled} typed={state.values} />}
       <div className="grid grid-cols-2 gap-4">
         <label className="field">
           {t('players.firstName')}
@@ -48,7 +56,7 @@ export function PlayerForm({ locale, action, label, submitLabel, initial }: Prop
             name="firstName"
             required
             maxLength={100}
-            defaultValue={value('firstName', initial?.firstName)}
+            defaultValue={value('firstName')}
           />
         </label>
         <label className="field">
@@ -58,7 +66,7 @@ export function PlayerForm({ locale, action, label, submitLabel, initial }: Prop
             name="lastName"
             required
             maxLength={100}
-            defaultValue={value('lastName', initial?.lastName)}
+            defaultValue={value('lastName')}
           />
         </label>
       </div>
@@ -69,7 +77,7 @@ export function PlayerForm({ locale, action, label, submitLabel, initial }: Prop
           name="displayName"
           maxLength={100}
           aria-describedby="display-name-hint"
-          defaultValue={value('displayName', initial?.displayName)}
+          defaultValue={value('displayName')}
         />
         <span id="display-name-hint" className="text-xs font-normal text-slate-500">
           {t('players.displayNameHint')}
@@ -77,11 +85,7 @@ export function PlayerForm({ locale, action, label, submitLabel, initial }: Prop
       </label>
       <label className="field">
         {t('players.gender')}
-        <FormSelect
-          name="gender"
-          required
-          defaultValue={value('gender', initial?.gender ?? 'UNDISCLOSED')}
-        >
+        <FormSelect name="gender" required defaultValue={value('gender')}>
           {PLAYER_GENDERS.map((g) => (
             <option key={g} value={g}>
               {t(`players.gender.${g}`)}
@@ -96,7 +100,7 @@ export function PlayerForm({ locale, action, label, submitLabel, initial }: Prop
           type="date"
           name="dateOfBirth"
           aria-describedby="dob-hint"
-          defaultValue={value('dateOfBirth', initial?.dateOfBirth)}
+          defaultValue={value('dateOfBirth')}
         />
         <span id="dob-hint" className="text-xs font-normal text-slate-500">
           {t('players.dateOfBirthHint')}

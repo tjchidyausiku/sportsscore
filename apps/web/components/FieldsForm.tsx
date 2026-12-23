@@ -3,6 +3,7 @@
 import { createTranslator, type Locale } from '@ss/i18n';
 import { useActionState } from 'react';
 import type { FormState } from '@/lib/forms';
+import { FilledInputs, useFilled } from './filled';
 import { FormSelect } from './FormSelect';
 
 /** Labels are already translated by the page: this component only lays the fields out. */
@@ -38,18 +39,23 @@ interface Props {
   /**
    * For a form that edits: also post what each input was filled with, as `<name>Was`,
    * so the action can tell what was changed. After a refused save it stays what it was.
+   * Checkboxes are not covered: an old page would still save its boxes.
    */
   postFilled?: boolean;
-  /** The page's word that the last save worked; an error since then hides it. */
-  saved?: boolean;
 }
 
 /** A form made of simple fields. A failed save shows the error and keeps what was typed. */
 export function FieldsForm(props: Props) {
-  const { locale, action, label, submitLabel, fields, hint, postFilled, saved } = props;
+  const { locale, action, label, submitLabel, fields, hint, postFilled } = props;
   const t = createTranslator(locale);
   const [state, formAction, pending] = useActionState(action, {});
   const typed = state.values;
+  const drawn: Record<string, string> = {};
+  for (const field of fields) {
+    if (field.kind !== 'checkbox') drawn[field.name] = field.defaultValue ?? '';
+  }
+  const filled = useFilled(state, drawn);
+  const defaults = postFilled ? filled : drawn;
 
   return (
     <form action={formAction} aria-label={label} className="flex flex-col gap-4" noValidate>
@@ -58,23 +64,12 @@ export function FieldsForm(props: Props) {
           {t(state.error)}
         </p>
       )}
-      {saved && !state.error && (
+      {state.saved && (
         <p role="status" className="text-sm text-emerald-800">
           {t('common.saved')}
         </p>
       )}
-      {postFilled &&
-        fields.map(
-          (field) =>
-            field.kind !== 'checkbox' && (
-              <input
-                key={field.name}
-                type="hidden"
-                name={`${field.name}Was`}
-                defaultValue={typed ? typed[`${field.name}Was`] : (field.defaultValue ?? '')}
-              />
-            ),
-        )}
+      {postFilled && <FilledInputs values={filled} typed={typed} />}
       {fields.map((field) => {
         if (field.kind === 'checkbox') {
           return (
@@ -88,7 +83,7 @@ export function FieldsForm(props: Props) {
             </label>
           );
         }
-        const value = typed?.[field.name] ?? field.defaultValue ?? '';
+        const value = typed?.[field.name] ?? defaults[field.name] ?? '';
         if (field.kind === 'select') {
           return (
             <label key={field.name} className="field">

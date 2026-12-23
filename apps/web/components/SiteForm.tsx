@@ -4,8 +4,9 @@ import { isHexColour } from '@ss/core';
 import { createTranslator, type Locale } from '@ss/i18n';
 import type { SiteSettingsView } from '@ss/sdk';
 import { useActionState } from 'react';
-import { SITE_TEXT_FIELDS, type SiteTextField } from '@/lib/site-fields';
+import { SITE_TEXT_FIELD_NAMES, SITE_TEXT_FIELDS, type SiteTextField } from '@/lib/site-fields';
 import type { FormState } from '@/lib/forms';
+import { FilledInputs, useFilled } from './filled';
 
 interface Props {
   locale: Locale;
@@ -19,6 +20,10 @@ export function SiteForm({ locale, action, initial }: Props) {
   const [state, formAction, pending] = useActionState(action, {});
   const typed = state.values;
   const colour = initial.primaryColor;
+  const filled = useFilled(
+    state,
+    Object.fromEntries(SITE_TEXT_FIELD_NAMES.map((name) => [name, initial[name] ?? ''])),
+  );
   // What the box showed when it was drawn: the action saves the box only when it
   // differs, so an old tab can't undo another admin's choice. After a refusal it
   // stays what was submitted, and a new value from the server draws the box anew.
@@ -33,7 +38,7 @@ export function SiteForm({ locale, action, initial }: Props) {
     const props = {
       name,
       maxLength,
-      defaultValue: typed?.[name] ?? initial[name] ?? '',
+      defaultValue: typed?.[name] ?? filled[name] ?? '',
       'aria-invalid': invalid ? true : undefined,
       'aria-describedby': describedBy || undefined,
     };
@@ -75,6 +80,7 @@ export function SiteForm({ locale, action, initial }: Props) {
       className="flex flex-col gap-4"
       noValidate
     >
+      <FilledInputs values={filled} typed={typed} />
       {field('primaryColor')}
       {field('tagline')}
       {field('about')}

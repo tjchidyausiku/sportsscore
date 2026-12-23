@@ -1,11 +1,12 @@
 'use server';
 
 import { FIXTURE_STATUSES, type SideResult } from '@ss/sdk';
+import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { serverApi } from '@/lib/api';
 import {
   attempt,
-  blankToNull,
+  changedOrNull,
   changedValue,
   invalid,
   langOf,
@@ -97,16 +98,16 @@ export async function rescheduleFixture(
     const api = await serverApi({ canSetCookies: true });
     const kickoffDate = changedValue(values, 'kickoffDate');
     const kickoffTime = changedValue(values, 'kickoffTime');
-    const venueId = changedValue(values, 'venueId');
     const moved = kickoffDate !== undefined || kickoffTime !== undefined;
     const postponed = moved && (await api.fixtures.get(orgId, fixtureId)).status === 'POSTPONED';
     return api.fixtures.update(orgId, fixtureId, {
       kickoffDate,
       kickoffTime,
-      ...(venueId === undefined ? {} : { venueId: blankToNull(venueId) }),
+      venueId: changedOrNull(values, 'venueId'),
       ...(postponed ? { status: 'SCHEDULED' as const } : {}),
     });
   });
   if (failed) return failed;
-  redirect(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}?saved=schedule`);
+  revalidatePath(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}`);
+  return { saved: true };
 }

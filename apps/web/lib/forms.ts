@@ -59,7 +59,18 @@ export function changedCheckbox(values: Record<string, string>, name: string): b
  * the form was filled (`<name>Was`).
  */
 export function changedValue(values: Record<string, string>, name: string): string | undefined {
-  return values[name] === values[`${name}Was`] ? undefined : values[name];
+  // A browser may send a text area's line breaks differently from a hidden input's.
+  const lines = (value: string | undefined) => value?.replace(/\r\n?/g, '\n');
+  return lines(values[name]) === lines(values[`${name}Was`]) ? undefined : values[name];
+}
+
+/** `changedValue` for an optional field: null when it was cleared. */
+export function changedOrNull(
+  values: Record<string, string>,
+  name: string,
+): string | null | undefined {
+  const value = changedValue(values, name);
+  return value === undefined ? undefined : blankToNull(value);
 }
 
 export function oneOf<T extends string>(value: string | undefined, list: readonly T[]): T | null {

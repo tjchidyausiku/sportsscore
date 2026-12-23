@@ -499,6 +499,202 @@ test('an old player page does not unhide the player', async ({ page }) => {
   expect(await hidden()).toBe(true);
 });
 
+test('old player and team pages do not undo what hides a child', async ({ page, browser }) => {
+  const { owner, org, open } = await signedIn(page, 'stalec');
+  const { api } = owner;
+  const player = await api.players.create(org.id, {
+    firstName: 'Rudo',
+    lastName: 'Stale',
+    gender: 'FEMALE',
+    dateOfBirth: '1990-01-01',
+  });
+  const team = await api.teams.create(org.id, {
+    name: 'Juniors',
+    sport: 'football',
+    gender: 'WOMEN',
+  });
+  const venue = await api.venues.create(org.id, { name: 'Gwanzura' });
+  /** What the other admin stores, over whatever the last round left. */
+  const reset = async () => {
+    await api.players.update(org.id, player.id, {
+      firstName: 'Rudo',
+      dateOfBirth: '1990-01-01',
+      gender: 'FEMALE',
+    });
+    await api.teams.update(org.id, team.id, {
+      name: 'Juniors',
+      ageGroup: null,
+      gender: 'WOMEN',
+      homeVenueId: null,
+    });
+  };
+  const otherAdminOnPlayer = () =>
+    api.players.update(org.id, player.id, {
+      firstName: 'Ruth',
+      dateOfBirth: '2014-05-06',
+      gender: 'OTHER',
+    });
+  const otherAdminOnTeam = () =>
+    api.teams.update(org.id, team.id, {
+      name: 'Girls',
+      ageGroup: 'U15',
+      gender: 'MIXED',
+      homeVenueId: venue.id,
+    });
+
+  /** Edits one unrelated field of each old page, `refused` first or not. */
+  async function editOldPages(on: Page, go: (path: string) => Promise<unknown>, refused: boolean) {
+    const tag = refused ? 'B' : 'A';
+    await reset();
+    await go(`/players/${player.id}`);
+    await otherAdminOnPlayer();
+    const editPlayer = form(on, 'Edit player');
+    if (refused) {
+      await editPlayer.getByLabel('Last name').fill('');
+      await editPlayer.getByRole('button', { name: 'Save changes' }).click();
+      await expect(editPlayer.getByRole('alert')).toBeVisible();
+      await editPlayer.getByLabel('Last name').fill('Stale');
+    }
+    await editPlayer.getByLabel('Display name').fill(`Ru ${tag}`);
+    await editPlayer.getByRole('button', { name: 'Save changes' }).click();
+    await expect(on).toHaveURL(`/en/orgs/${org.id}/players`);
+    expect(await api.players.get(org.id, player.id)).toMatchObject({
+      firstName: 'Ruth',
+      displayName: `Ru ${tag}`,
+      dateOfBirth: '2014-05-06',
+      gender: 'OTHER',
+    });
+
+    await go(`/teams/${team.id}`);
+    await otherAdminOnTeam();
+    const editTeam = form(on, 'Edit team');
+    if (refused) {
+      await editTeam.getByLabel('Name', { exact: true }).fill('');
+      await editTeam.getByRole('button', { name: 'Save changes' }).click();
+      await expect(editTeam.getByRole('alert')).toBeVisible();
+      await editTeam.getByLabel('Name', { exact: true }).fill('Juniors');
+    }
+    await editTeam.getByLabel('Short name').fill(`J${tag}`);
+    await editTeam.getByRole('button', { name: 'Save changes' }).click();
+    await expect(on).toHaveURL(`/en/orgs/${org.id}/teams`);
+    expect(await api.teams.get(org.id, team.id)).toMatchObject({
+      name: 'Girls',
+      shortName: `J${tag}`,
+      ageGroup: 'U15',
+      gender: 'MIXED',
+      homeVenueId: venue.id,
+    });
+  }
+
+  await editOldPages(page, open, false);
+  await editOldPages(page, open, true);
+  await withoutScripts(browser, page, async (plain) => {
+    const go = (path: string) => plain.goto(`/en/orgs/${org.id}${path}`);
+    await editOldPages(plain, go, false);
+    await editOldPages(plain, go, true);
+  });
+
+  // A refresh under the open form (a new crest) does not turn old text into a change.
+  await reset();
+  await api.teams.update(org.id, team.id, { ageGroup: 'U13' });
+  await open('/teams');
+  await page.getByRole('link', { name: 'Juniors' }).click();
+  await expect(form(page, 'Edit team').getByLabel('Age group')).toHaveValue('U13');
+  await api.teams.update(org.id, team.id, { ageGroup: 'U15' });
+  await form(page, 'Crest').getByLabel('Crest image').setInputFiles(image());
+  await form(page, 'Crest').getByRole('button', { name: 'Upload crest' }).click();
+  await expect(page.getByRole('img', { name: /Juniors/ })).toBeVisible();
+  await form(page, 'Edit team').getByLabel('Short name').fill('JC');
+  await form(page, 'Edit team').getByRole('button', { name: 'Save changes' }).click();
+  await expect(page).toHaveURL(`/en/orgs/${org.id}/teams`);
+  expect(await api.teams.get(org.id, team.id)).toMatchObject({ shortName: 'JC', ageGroup: 'U15' });
+
+  // What is changed is saved, clearing included.
+  await open(`/players/${player.id}`);
+  await form(page, 'Edit player').getByLabel('Date of birth').fill('');
+  await form(page, 'Edit player').getByRole('button', { name: 'Save changes' }).click();
+  await expect(page).toHaveURL(`/en/orgs/${org.id}/players`);
+  expect((await api.players.get(org.id, player.id)).dateOfBirth).toBeNull();
+});
+
+test('old settings and news pages do not bring back text another admin removed', async ({
+  page,
+  browser,
+}) => {
+  const { owner, org, open } = await signedIn(page, 'stalet');
+  const { api } = owner;
+  const TEXT = 'Call Rudo\n\nat home.';
+  const site = {
+    tagline: 'Old line',
+    about: TEXT,
+    contactEmail: 'rudo@example.com',
+    contactPhone: '0771 000 000',
+    facebookUrl: 'https://facebook.com/rudo',
+  };
+  const cleared = Object.fromEntries(Object.keys(site).map((name) => [name, null]));
+  const post = await api.news.create(org.id, { title: 'Report', body: TEXT });
+  const saveOf = (on: Page, name: string) =>
+    form(on, name).getByRole('button', { name: /^Save( changes)?$/ });
+  const saved = (on: Page, name: string) =>
+    expect(form(on, name).getByRole('status')).toHaveText('Saved');
+
+  async function editOldPages(on: Page, go: (path: string) => Promise<unknown>, refused: boolean) {
+    const tag = refused ? '#222222' : '#111111';
+    await api.site.update(org.id, { ...site, primaryColor: '#000000' });
+    await go('/site');
+    await api.site.update(org.id, cleared);
+    const colour = settings(on).getByLabel('Main colour');
+    if (refused) {
+      await colour.fill('bad');
+      await saveOf(on, 'Site settings').click();
+      await expect(settings(on).getByRole('alert')).toBeVisible();
+    }
+    await colour.fill(tag);
+    await saveOf(on, 'Site settings').click();
+    await saved(on, 'Site settings');
+    expect(await api.site.get(org.id)).toMatchObject({ ...cleared, primaryColor: tag });
+    // The form now shows what is stored, and saving again changes nothing.
+    await expect(settings(on).getByLabel('About')).toHaveValue('');
+
+    await api.news.update(org.id, post.id, { title: 'Report', body: TEXT });
+    await go(`/site/news/${post.id}`);
+    await api.news.update(org.id, post.id, { body: 'Removed.' });
+    const title = form(on, 'Edit post').getByLabel('Title');
+    if (refused) {
+      await title.fill('');
+      await saveOf(on, 'Edit post').click();
+      await expect(form(on, 'Edit post').getByRole('alert')).toBeVisible();
+    }
+    await title.fill(`Title ${tag}`);
+    await saveOf(on, 'Edit post').click();
+    await saved(on, 'Edit post');
+    expect(await api.news.get(org.id, post.id)).toMatchObject({
+      title: `Title ${tag}`,
+      body: 'Removed.',
+    });
+  }
+  await editOldPages(page, open, false);
+  await editOldPages(page, open, true);
+  await withoutScripts(browser, page, async (plain) => {
+    const go = (path: string) => plain.goto(`/en/orgs/${org.id}${path}`);
+    await editOldPages(plain, go, false);
+    await editOldPages(plain, go, true);
+  });
+
+  // Publishing refreshes the page under the form, reached by a link here.
+  await api.site.update(org.id, site);
+  await open('/site/news');
+  await page.getByRole('link', { name: 'Website' }).first().click();
+  await expect(settings(page).getByLabel('About')).toHaveValue(TEXT);
+  await api.site.update(org.id, cleared);
+  await page.getByRole('button', { name: 'Publish website' }).click();
+  await expect(page.getByText('Your website is published.')).toBeVisible();
+  await settings(page).getByLabel('Main colour').fill('#333333');
+  await saveOf(page, 'Site settings').click();
+  await saved(page, 'Site settings');
+  expect(await api.site.get(org.id)).toMatchObject({ ...cleared, primaryColor: '#333333' });
+});
+
 test('settings, unpublishing and deleting a post work without JavaScript', async ({
   page,
   browser,

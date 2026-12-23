@@ -4,6 +4,7 @@ import { createTranslator, type Locale } from '@ss/i18n';
 import { TEAM_GENDERS } from '@ss/sdk';
 import { useActionState } from 'react';
 import type { FormState } from '@/lib/forms';
+import { FilledInputs, useFilled } from './filled';
 import { FormSelect } from './FormSelect';
 
 interface Props {
@@ -40,8 +41,14 @@ export function TeamForm({
 }: Props) {
   const t = createTranslator(locale);
   const [state, formAction, pending] = useActionState(action, {});
-  const value = (name: string, fallback: string | null | undefined): string =>
-    state.values?.[name] ?? fallback ?? '';
+  const filled = useFilled(state, {
+    name: initial?.name ?? '',
+    shortName: initial?.shortName ?? '',
+    gender: initial?.gender ?? 'MEN',
+    ageGroup: initial?.ageGroup ?? '',
+    homeVenueId: initial?.homeVenueId ?? '',
+  });
+  const value = (name: keyof typeof filled): string => state.values?.[name] ?? filled[name];
   const sport = sports.find((s) => s.key === initial?.sport);
 
   return (
@@ -51,6 +58,7 @@ export function TeamForm({
           {t(state.error)}
         </p>
       )}
+      {mode === 'edit' && <FilledInputs values={filled} typed={state.values} />}
       <label className="field">
         {t('teams.name')}
         <input
@@ -58,7 +66,7 @@ export function TeamForm({
           name="name"
           required
           maxLength={120}
-          defaultValue={value('name', initial?.name)}
+          defaultValue={value('name')}
         />
       </label>
       <label className="field">
@@ -68,7 +76,7 @@ export function TeamForm({
           name="shortName"
           maxLength={5}
           aria-describedby="short-name-hint"
-          defaultValue={value('shortName', initial?.shortName)}
+          defaultValue={value('shortName')}
         />
         <span id="short-name-hint" className="text-xs font-normal text-slate-500">
           {t('teams.shortNameHint')}
@@ -77,7 +85,11 @@ export function TeamForm({
       {mode === 'create' ? (
         <label className="field">
           {t('teams.sport')}
-          <FormSelect name="sport" required defaultValue={value('sport', sports[0]?.key)}>
+          <FormSelect
+            name="sport"
+            required
+            defaultValue={state.values?.sport ?? sports[0]?.key ?? ''}
+          >
             {sports.map((s) => (
               <option key={s.key} value={s.key}>
                 {s.name}
@@ -102,7 +114,7 @@ export function TeamForm({
       )}
       <label className="field">
         {t('teams.gender')}
-        <FormSelect name="gender" required defaultValue={value('gender', initial?.gender ?? 'MEN')}>
+        <FormSelect name="gender" required defaultValue={value('gender')}>
           {TEAM_GENDERS.map((g) => (
             <option key={g} value={g}>
               {t(`teams.gender.${g}`)}
@@ -117,7 +129,7 @@ export function TeamForm({
           name="ageGroup"
           maxLength={40}
           aria-describedby="age-group-hint"
-          defaultValue={value('ageGroup', initial?.ageGroup)}
+          defaultValue={value('ageGroup')}
         />
         <span id="age-group-hint" className="text-xs font-normal text-slate-500">
           {t('teams.ageGroupHint')}
@@ -125,7 +137,7 @@ export function TeamForm({
       </label>
       <label className="field">
         {t('teams.homeVenue')}
-        <FormSelect name="homeVenueId" defaultValue={value('homeVenueId', initial?.homeVenueId)}>
+        <FormSelect name="homeVenueId" defaultValue={value('homeVenueId')}>
           <option value="">{t('teams.homeVenueNone')}</option>
           {venues.map((v) => (
             <option key={v.id} value={v.id}>
