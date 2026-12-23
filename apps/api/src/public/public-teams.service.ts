@@ -18,7 +18,7 @@ import {
 import { loadPublicPlayers } from './visibility';
 
 /** Entries that make a team public: its competition and the team itself are not archived. */
-const PUBLIC_ENTRY = {
+export const PUBLIC_ENTRY = {
   division: { season: { competition: { archivedAt: null } } },
   team: { archivedAt: null },
 } as const satisfies Prisma.DivisionEntryWhereInput;

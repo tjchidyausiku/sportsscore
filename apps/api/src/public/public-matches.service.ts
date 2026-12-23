@@ -34,7 +34,7 @@ const MAX_LIMIT = 100;
 const PAST_MEETINGS = 5;
 
 /** Fixtures whose competition is not archived: ANDed onto every fixture query here. */
-const NOT_ARCHIVED = {
+export const NOT_ARCHIVED = {
   division: { season: { competition: { archivedAt: null } } },
 } as const satisfies Prisma.FixtureWhereInput;
 
@@ -241,7 +241,7 @@ export class PublicMatchesService {
   }
 
   /** Adds the competitions, in one query for all rows. A row archived meanwhile is left out. */
-  private async toFixtures(
+  async toFixtures(
     site: PublicSiteCtx,
     rows: readonly PublicFixtureRow[],
   ): Promise<PublicFixture[]> {

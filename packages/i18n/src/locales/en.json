@@ -58,6 +58,7 @@
   "media.tooLarge": "The image must be 2 MB or smaller",
   "media.unsupportedType": "Upload a PNG, JPEG or WebP image",
   "media.notFound": "Image not found",
+  "calendar.postponed": "Postponed: ",
   "sites.notFound": "This site does not exist or is not published",
   "rate.limited": "Too many requests. Please try again in a minute.",
   "errors.network": "We couldn't reach the server. Please try again.",

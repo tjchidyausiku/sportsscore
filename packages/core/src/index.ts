@@ -1,5 +1,6 @@
 export * from './colour';
 export * from './currency';
+export * from './ical';
 export * from './media';
 export * from './money';
 export * from './slug';

@@ -228,6 +228,15 @@ export const PUBLIC_FIXTURE_SELECT = {
   venue: { select: { name: true, address: true, latitude: true, longitude: true } },
 } as const satisfies Prisma.FixtureSelect;
 
+/**
+ * For calendar feeds. `updatedAt` is otherwise never public: it leaves only as
+ * an event's DTSTAMP and LAST-MODIFIED, which tell apps that a match changed.
+ */
+export const PUBLIC_CALENDAR_SELECT = {
+  ...PUBLIC_FIXTURE_SELECT,
+  updatedAt: true,
+} as const satisfies Prisma.FixtureSelect;
+
 export const PUBLIC_LINEUP_SELECT = {
   teamId: true,
   playerId: true,

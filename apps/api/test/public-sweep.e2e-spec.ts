@@ -110,8 +110,20 @@ describe('Privacy sweep of the public API', () => {
       `/v1/public/sites/${s}/divisions/${divisionId}/standings`,
     '/v1/public/sites/:slug/teams': (s) => `/v1/public/sites/${s}/teams`,
     '/v1/public/sites/:slug/teams/:id': (s) => `/v1/public/sites/${s}/teams/${teamId}`,
+    '/v1/public/sites/:slug/calendar.ics': (s) => `/v1/public/sites/${s}/calendar.ics`,
     '/v1/public/media/:key': () => `/v1/public/media/${mediaKey}`,
   };
+
+  /** The same routes read with filters, which the router does not list. */
+  const FILTERED: Record<string, (siteSlug: string) => string> = {
+    '/v1/public/sites/:slug/calendar.ics?teamId': (s) =>
+      `/v1/public/sites/${s}/calendar.ics?teamId=${teamId}`,
+    '/v1/public/sites/:slug/calendar.ics?divisionId': (s) =>
+      `/v1/public/sites/${s}/calendar.ics?divisionId=${divisionId}`,
+    '/v1/public/sites/:slug/calendar.ics?teamId&divisionId': (s) =>
+      `/v1/public/sites/${s}/calendar.ics?teamId=${teamId}&divisionId=${divisionId}`,
+  };
+  const READS = Object.entries({ ...PUBLIC_ROUTES, ...FILTERED });
 
   const http = () => request(app.getHttpServer());
 
@@ -272,6 +284,19 @@ describe('Privacy sweep of the public API', () => {
       reason: SENTINELS['an adjustment reason'],
     });
 
+    // Calendars start 90 days back, so give them matches that are always recent
+    // enough, one of them in the archived competition.
+    await db.fixture.createMany({
+      data: [divisionId, archived.divisionId].map((id) => ({
+        organisationId: orgId,
+        divisionId: id,
+        round: 2,
+        homeTeamId: home,
+        awayTeamId: away,
+        kickoffAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      })),
+    });
+
     await db.newsPost.create({
       data: {
         organisationId: orgId,
@@ -318,7 +343,7 @@ describe('Privacy sweep of the public API', () => {
     expect(leaks('SUMMARY:Zqchild\r\n first')).toEqual(['a child’s first name']);
   });
 
-  describe.each(Object.entries(PUBLIC_ROUTES))('%s', (_route, path) => {
+  describe.each(READS)('%s', (_route, path) => {
     it('gives nothing private away', async () => {
       const res = await raw(path(slug));
       expect(res.status).toBe(200);
@@ -329,6 +354,15 @@ describe('Privacy sweep of the public API', () => {
       expect(res.headers['set-cookie']).toBeUndefined();
     });
   });
+
+  // An empty calendar would give nothing away whatever the feed did.
+  it.each(READS.filter(([route]) => route.includes('calendar.ics')))(
+    '%s holds the shown match, not the archived one',
+    async (_route, path) => {
+      const res = await raw(path(slug));
+      expect(res.body.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+    },
+  );
 
   // The other half of the proof: names do get out here, so the ones above were held back.
   it('names the visible adult in the squad, the lineup and the timeline', async () => {
@@ -360,7 +394,7 @@ describe('Privacy sweep of the public API', () => {
     expect(match.pastMeetings).toHaveLength(1);
   });
 
-  it.each(Object.entries(PUBLIC_ROUTES).filter(([route]) => route.includes(':slug')))(
+  it.each(READS.filter(([route]) => route.includes(':slug')))(
     '%s is the same 404 for a site that is not published',
     async (_route, path) => {
       const { slug: unpublished } = await db.organisation.findUniqueOrThrow({

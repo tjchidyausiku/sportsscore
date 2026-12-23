@@ -2,7 +2,7 @@
   "name": "@ss/core",
   "version": "0.0.0",
   "private": true,
-  "description": "Domain-neutral primitives: money, currency, time, slugs, colours, media keys",
+  "description": "Domain-neutral primitives: money, currency, time, slugs, colours, media keys, calendar files",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
