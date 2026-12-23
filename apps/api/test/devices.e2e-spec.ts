@@ -334,6 +334,33 @@ describe('Devices: anonymous phones, their limits and follows', () => {
       expect((await row(next)).pushToken).toBe(pushToken);
     });
 
+    it('a phone deleted elsewhere is refused, and takes no token with it', async () => {
+      const [holder, gone] = [await register(), await register()];
+      const pushToken = token();
+      await patch(holder, { pushToken }).expect(204);
+      // Still remembered by this process when another one deletes it.
+      await getFollows(gone);
+      await db.device.delete({ where: { id: gone.deviceId } });
+      for (const body of [{ pushToken }, { locale: 'sn' }, {}]) {
+        const res = await patch(gone, body).expect(401);
+        expect(res.body).toEqual({ message: 'devices.unauthorized' });
+      }
+      expect((await row(holder)).pushToken).toBe(pushToken);
+    });
+
+    it('two phones swapping tokens at once both succeed', async () => {
+      const phones = [await register(), await register()];
+      const tokens = [token(), token()];
+      await patch(phones[0]!, { pushToken: tokens[0] }).expect(204);
+      await patch(phones[1]!, { pushToken: tokens[1] }).expect(204);
+      for (let round = 1; round <= 40; round++) {
+        const results = await Promise.all(
+          phones.map((p, i) => patch(p, { pushToken: tokens[(i + round) % 2] })),
+        );
+        expect(results.map((r) => r.status)).toEqual([204, 204]);
+      }
+    });
+
     it('two phones claiming one token at once leave it with exactly one', async () => {
       const phones = [await register(), await register(), await register()];
       const pushToken = token();
@@ -419,6 +446,28 @@ describe('Devices: anonymous phones, their limits and follows', () => {
         .send({ published: false })
         .expect(200);
       expect(await getFollows(phone)).toEqual([follow(site, 'TEAM')]);
+    });
+
+    it('a slug that is now reserved has no public site, for reading as for writing', async () => {
+      const phone = await register();
+      const taken = await mkSite();
+      await putFollows(phone, [follow(taken, 'TEAM'), follow(site, 'TEAM')]).expect(200);
+      // As for an organisation older than the reservation of its slug.
+      const rename = (slug: string) =>
+        db.organisation.update({ where: { id: taken.orgId }, data: { slug } });
+      await rename('support');
+      try {
+        await http().get('/v1/public/sites/support').expect(404);
+        expect(await getFollows(phone)).toEqual([follow(site, 'TEAM')]);
+        const res = await putFollows(phone, [
+          { ...follow(taken, 'TEAM'), slug: 'support' },
+          // Not a slug at all, and not something to ask the database about.
+          { ...follow(taken, 'TEAM'), slug: 'a\u0000b' },
+        ]).expect(200);
+        expect(res.body).toEqual([]);
+      } finally {
+        await rename(taken.slug);
+      }
     });
 
     it('takes 200 and no more', async () => {

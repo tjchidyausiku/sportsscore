@@ -33,12 +33,15 @@ export const SITE_ORG_SELECT = {
   siteSettings: { select: { publishedAt: true, showPlayers: true } },
 } as const satisfies Prisma.OrganisationSelect;
 
-/** The public site of an organisation, or null while it is not published. */
+/**
+ * The public site of an organisation, or null when it has none: not published,
+ * or its slug is reserved (the organisation can be older than the reservation).
+ */
 export function publicSiteOf(
   prisma: PrismaService,
   org: Prisma.OrganisationGetPayload<{ select: typeof SITE_ORG_SELECT }>,
 ): PublicSiteCtx | null {
-  if (!org.siteSettings?.publishedAt) return null;
+  if (!org.siteSettings?.publishedAt || validateSlug(org.slug) !== 'ok') return null;
   return {
     db: prisma.forOrg(org.id),
     orgId: org.id,

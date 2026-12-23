@@ -71,7 +71,7 @@ const address = (req: Request): string =>
  * allowed: public pages matter more.
  */
 abstract class RedisLimit {
-  private readonly log: Logger;
+  protected readonly log: Logger;
   protected readonly prefix: string;
   private warnedAt = -Infinity;
 
@@ -143,6 +143,7 @@ abstract class RedisLimit {
 export class RateLimitGuard extends RedisLimit implements CanActivate {
   private readonly limit: number;
   private readonly token: Buffer | null;
+  private deviceWarnedAt = -Infinity;
 
   constructor(
     @Inject(CONFIG) config: AppConfig,
@@ -159,7 +160,10 @@ export class RateLimitGuard extends RedisLimit implements CanActivate {
     if (this.isInternal(req.headers['x-internal-token'])) return true;
 
     // A phone that cannot be checked is just an address: it never fails a request.
-    const device = await this.devices.verify(req.headers['x-device']).catch(() => null);
+    const device = await this.devices.verify(req.headers['x-device']).catch((err: unknown) => {
+      this.warnUnchecked(err);
+      return null;
+    });
     if (device === null) {
       await this.count(ctx, address(req), this.limit, WINDOW_SECONDS);
     } else if (await this.count(ctx, `device:${device}`, this.limit, WINDOW_SECONDS)) {
@@ -168,6 +172,18 @@ export class RateLimitGuard extends RedisLimit implements CanActivate {
       await this.count(ctx, `phones:${address(req)}`, ceiling, WINDOW_SECONDS);
     }
     return true;
+  }
+
+  /** Once a minute. Only the kind of error: its message could quote what was sent. */
+  private warnUnchecked(err: unknown): void {
+    const now = Date.now();
+    if (now - this.deviceWarnedAt < WINDOW_SECONDS * 1000) return;
+    this.deviceWarnedAt = now;
+    const kind = err instanceof Error ? err.name : typeof err;
+    const code = (err as { code?: unknown } | null)?.code;
+    this.log.warn(
+      `phones are limited by address, as they cannot be checked: ${kind}${typeof code === 'string' ? ` ${code}` : ''}`,
+    );
   }
 
   private isInternal(header: string | string[] | undefined): boolean {

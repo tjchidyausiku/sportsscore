@@ -1,6 +1,5 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { validateSlug } from '@ss/core';
-import { FollowKind, type TenantPrismaClient } from '@ss/db';
+import { FollowKind, Prisma, type TenantPrismaClient } from '@ss/db';
 import { randomBytes } from 'node:crypto';
 import { isId, prismaCode } from '../club/common';
 import { compareText } from '../competitions/common';
@@ -12,6 +11,9 @@ import { DeviceAuth, hashSecret } from './device-auth';
 import type { FollowDto, RegisterDeviceDto, UpdateDeviceDto } from './dto';
 
 export const UNAUTHORIZED = 'devices.unauthorized';
+/** How many organisations of a follows request are queried at once. */
+export const ORG_BATCH = 10;
+const UPDATE_TRIES = 3;
 
 export interface DeviceRegistration {
   deviceId: string;
@@ -35,6 +37,14 @@ type VisibleFollow = Target & { site: PublicSiteCtx };
 
 const unauthorized = (): UnauthorizedException =>
   new UnauthorizedException({ message: UNAUTHORIZED });
+
+/**
+ * Lost to another writer, so worth another try: the unique key, or a deadlock.
+ * Prisma gives a deadlock in a batch transaction no code, only Postgres's 40P01.
+ */
+const isConflict = (err: unknown): boolean =>
+  ['P2002', 'P2034'].includes(prismaCode(err) ?? '') ||
+  (err instanceof Prisma.PrismaClientUnknownRequestError && err.message.includes('40P01'));
 
 /** Which of the ids are teams, competitions or fixtures the public site shows. */
 const VISIBLE: Record<FollowKind, (db: TenantPrismaClient, ids: string[]) => Promise<string[]>> = {
@@ -121,15 +131,21 @@ export class DevicesService {
               }),
             ]
           : []),
-        this.prisma.device.updateMany({ where: { id: deviceId }, data: { pushToken, locale } }),
+        // Fails for a phone that is gone, which also undoes the clearing above.
+        this.prisma.device.update({
+          where: { id: deviceId },
+          data: { pushToken, locale },
+          select: { id: true },
+        }),
       ]);
-    // Two phones claiming one token at once: the loser of the unique key tries again.
     for (let attempt = 1; ; attempt++) {
       try {
         await change();
         return;
       } catch (err) {
-        if (prismaCode(err) !== 'P2002' || attempt >= 3) throw err;
+        // Deleted since the guard looked.
+        if (prismaCode(err) === 'P2025') throw unauthorized();
+        if (!isConflict(err) || attempt >= UPDATE_TRIES) throw err;
       }
     }
   }
@@ -145,41 +161,19 @@ export class DevicesService {
       where: { deviceId },
       select: { organisationId: true, kind: true, targetId: true },
     });
-    const orgs = await this.prisma.organisation.findMany({
-      where: { id: { in: [...new Set(rows.map((r) => r.organisationId))] } },
-      select: SITE_ORG_SELECT,
-    });
-    const visible = await Promise.all(
-      orgs.map((org) => {
-        const site = publicSiteOf(this.prisma, org);
-        return site
-          ? visibleIn(
-              site,
-              rows.filter((r) => r.organisationId === org.id),
-            )
-          : [];
-      }),
+    const visible = await this.visible(
+      { id: { in: [...new Set(rows.map((r) => r.organisationId))] } },
+      (org) => rows.filter((r) => r.organisationId === org.id),
     );
     return toViews(visible.flat());
   }
 
   /** Replaces all of them, or none. */
   async setFollows(deviceId: string, wanted: readonly FollowDto[]): Promise<FollowView[]> {
-    const slugs = [...new Set(wanted.map((f) => f.slug))].filter((s) => validateSlug(s) === 'ok');
-    const orgs = await this.prisma.organisation.findMany({
-      where: { slug: { in: slugs } },
-      select: SITE_ORG_SELECT,
-    });
-    const visible = await Promise.all(
-      orgs.map((org) => {
-        const site = publicSiteOf(this.prisma, org);
-        return site
-          ? visibleIn(
-              site,
-              wanted.filter((f) => f.slug === org.slug),
-            )
-          : [];
-      }),
+    // Only text a slug could be goes to the database, which refuses some characters.
+    const slugs = [...new Set(wanted.map((f) => f.slug))].filter(isId);
+    const visible = await this.visible({ slug: { in: slugs } }, (org) =>
+      wanted.filter((f) => f.slug === org.slug),
     );
 
     try {
@@ -212,5 +206,25 @@ export class DevicesService {
       throw err;
     }
     return toViews(visible.flat());
+  }
+
+  /**
+   * For each organisation of `where` that has a public site, those of its
+   * targets that the site shows.
+   */
+  private async visible(
+    where: Prisma.OrganisationWhereInput,
+    targetsOf: (org: { id: string; slug: string }) => readonly Target[],
+  ): Promise<VisibleFollow[][]> {
+    const orgs = await this.prisma.organisation.findMany({ where, select: SITE_ORG_SELECT });
+    const visible: VisibleFollow[][] = [];
+    for (let at = 0; at < orgs.length; at += ORG_BATCH) {
+      const batch = orgs.slice(at, at + ORG_BATCH).map((org) => {
+        const site = publicSiteOf(this.prisma, org);
+        return site ? visibleIn(site, targetsOf(org)) : [];
+      });
+      visible.push(...(await Promise.all(batch)));
+    }
+    return visible;
   }
 }

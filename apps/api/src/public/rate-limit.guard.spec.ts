@@ -228,4 +228,20 @@ describe('RateLimitGuard', () => {
     const hour = Math.floor(NOW / 3_600_000);
     expect([...expiries]).toEqual([[`ss-unit:rl:register:203.0.113.7:${hour}`, 3600]]);
   });
+
+  it('says at most once a minute that phones cannot be checked, naming no credential', async () => {
+    const broken = {
+      verify: () => Promise.reject(new TypeError('no database for phone-secret')),
+    } as unknown as DeviceAuth;
+    const config = { PUBLIC_RATE_LIMIT: 100, QUEUE_PREFIX: 'ss-unit' } as AppConfig;
+    const g = new RateLimitGuard(config, fakeRedis().redis, broken);
+    for (let i = 0; i < 3; i++) await g.canActivate(phone('secret'));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain('TypeError');
+    expect(warn.mock.calls[0]?.[0]).not.toContain('secret');
+
+    jest.spyOn(Date, 'now').mockReturnValue(NOW + 60_000);
+    await g.canActivate(phone('secret'));
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
 });
