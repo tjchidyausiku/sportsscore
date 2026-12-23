@@ -56,16 +56,27 @@ pnpm dev
 ```
 
 - Web: http://localhost:3000 (e.g. http://localhost:3000/en/login)
-- API: http://localhost:4000 (health: http://localhost:4000/health). If another
-  program already uses :4000, run ours elsewhere: `PORT=4001 pnpm --filter @ss/api dev`
-  (dotenv never overrides a variable that is already set), and point the web app
-  at it with `API_URL=http://localhost:4001` for `next dev`.
+- API: http://localhost:4000 (health: http://localhost:4000/health)
 - Standings worker: health at http://localhost:4100/health (`WORKER_HEALTH_PORT`)
 
+If another program already uses :4000, run the API elsewhere and point the web
+app at it, both in the same command:
+
+```bash
+PORT=4001 API_URL=http://localhost:4001 pnpm dev
+```
+
+`PORT` is the API's port only (the web app always uses :3000), and
+`WORKER_HEALTH_PORT=4101` moves the worker's health endpoint the same way. These
+win over `.env`, because dotenv never overrides a variable that is already set,
+and turbo passes them on because they are listed in `globalEnv` in `turbo.json`.
+
 `pnpm dev` builds the libraries first (turbo `dev` depends on `^build`), then
-runs `tsc --watch` for `@ss/core`, `@ss/i18n`, `@ss/db` and `@ss/sdk` next to
-`next dev`, `nest start --watch` and the worker (`tsx watch`), so library edits
-are picked up.
+runs `tsc --watch` for every library in `packages/` next to `next dev`,
+`nest start --watch` and the worker (`tsx watch`), so library edits are picked
+up. Each of these is a persistent turbo task, and turbo refuses to start when
+there are as many of them as its `concurrency` in `turbo.json` (30; 14 are used).
+Raise it if new packages ever reach that number.
 
 ### The standings worker
 
