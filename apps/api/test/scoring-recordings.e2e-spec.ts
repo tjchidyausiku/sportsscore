@@ -16,10 +16,10 @@ import { bearer, registerUser, uniqueSlug, type RegisteredUser } from './helpers
  * After a deliberate change of the server's behaviour, record again:
  *   UPDATE_RECORDINGS=1 pnpm --filter @ss/api test:e2e -- scoring-recordings
  *
- * The squads and the `sentAt` and `ops` of the batches are written by hand. All else is recorded.
+ * The squads and the `typed`, `sentAt` and `ops` of the batches are written by hand. All else is recorded.
  */
 const DIR = join(__dirname, '../../../packages/scoring/test/recordings');
-const SPORTS = ['football', 'rugby', 'netball', 'basketball'];
+const RECORDINGS = ['football', 'rugby', 'netball', 'basketball', 'typed-result'];
 const UPDATE = process.env.UPDATE_RECORDINGS === '1';
 
 /** Kick-off, in the recording's own time. */
@@ -35,6 +35,8 @@ interface RecordedPlayer {
   position: string;
 }
 interface Batch {
+  /** The result an admin types on the web just before. The recording then also holds the fixture. */
+  typed?: { home: object; away: object };
   /** The phone's time, as every `at`. */
   sentAt: number;
   ops: ({ at: number } & Record<string, unknown>)[];
@@ -186,8 +188,9 @@ describe('Scoring: the recorded matches', () => {
     const path = `/${org}/scoring/fixtures/${fixtureId}`;
     const recordedPack = toRecording(await call('get', path));
     const recorded: Json[] = [];
-    for (const { sentAt, ops } of batches) {
+    for (const { typed, sentAt, ops } of batches) {
       jest.setSystemTime(sentAt - phoneAheadMs - KICKOFF + kickoff);
+      if (typed) await call('put', `/${org}/fixtures/${fixtureId}/result`, typed);
       const phone = (at: number) => at - KICKOFF + kickoff;
       const answer = (await call('post', `${path}/sync`, {
         deviceId: 'phone',
@@ -195,7 +198,16 @@ describe('Scoring: the recorded matches', () => {
         ops: ops.map((op) => ({ ...(toRun(op as Json) as object), at: phone(op.at) })),
       })) as { results: Json; state: { events: { id: string; seq: number }[] } & Json };
       for (const e of answer.state.events) names.set(e.id, `event-${e.seq}`);
-      recorded.push({ sentAt, ops: ops as Json, ...(toRecording(answer) as object) } as Json);
+      const web = typed && {
+        typed,
+        fixture: toRecording(((await call('get', path)) as { fixture: Json }).fixture),
+      };
+      recorded.push({
+        ...web,
+        sentAt,
+        ops: ops as Json,
+        ...(toRecording(answer) as object),
+      } as Json);
     }
 
     const fixture = await db.fixture.findUniqueOrThrow({ where: { id: fixtureId } });
@@ -217,8 +229,8 @@ describe('Scoring: the recorded matches', () => {
     };
   }
 
-  it.each(SPORTS)('%s: the server still answers as recorded', async (sport) => {
-    const file = join(DIR, `${sport}.json`);
+  it.each(RECORDINGS)('%s: the server still answers as recorded', async (recorded) => {
+    const file = join(DIR, `${recorded}.json`);
     const recording = JSON.parse(readFileSync(file, 'utf8')) as Recording;
     const now = await record(recording);
     if (UPDATE) writeFileSync(file, `${print(now)}\n`);

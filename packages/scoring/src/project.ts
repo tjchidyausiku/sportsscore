@@ -29,6 +29,16 @@ const MAX_EXTRA_PERIODS = 10;
 const MAX_CLOCK_MS = 24 * 60 * 60 * 1000;
 const MAX_SIDE_VALUE = 99_999;
 const MAX_NAME = 80;
+const MAX_LINEUP = 60;
+const MAX_SHIRT_NUMBER = 999;
+const MAX_PHONE_TIME = Date.UTC(2100, 0, 1);
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+/**
+ * No control characters and no half of a surrogate pair. Written without `\p{…}`, which not
+ * every version of Hermes can read.
+ */
+// eslint-disable-next-line no-control-regex
+const NO_CONTROL_CHARS = /^[^\u0000-\u001f\u007f-\u009f\ud800-\udfff]*$/u;
 
 /** An event of the match, from the server or still waiting to be sent. */
 interface MatchEvent {
@@ -64,7 +74,10 @@ interface Context {
   serverAheadMs: number;
 }
 
-const isMs = (n: number): boolean => Number.isInteger(n) && n >= 0 && n <= MAX_CLOCK_MS;
+const isBetween = (n: unknown, min: number, max: number): n is number =>
+  Number.isInteger(n) && (n as number) >= min && (n as number) <= max;
+const isMs = (n: unknown): boolean => isBetween(n, 0, MAX_CLOCK_MS);
+const isId = (id: unknown): boolean => typeof id === 'string' && ID.test(id);
 
 /** Postponed and cancelled matches take lineups only. */
 const isPlayable = (status: FixtureStatus): boolean =>
@@ -141,16 +154,19 @@ function finishProblem(def: SportDefinition, m: Match): string | null {
   return resultOf(def, m).error ?? null;
 }
 
+function isEntry(def: SportDefinition, e: LineupEntryInput | null): boolean {
+  if (!e || !isId(e.playerId) || typeof e.starter !== 'boolean') return false;
+  if (e.shirtNumber != null && !isBetween(e.shirtNumber, 0, MAX_SHIRT_NUMBER)) return false;
+  return e.position == null || isPosition(def, e.position);
+}
+
 function setLineup(ctx: Context, m: Match, op: Op<'lineup'>): Match {
   const side = sideOf(ctx, op.teamId);
-  if (side === null || !Array.isArray(op.entries)) return m;
+  if (side === null || !Array.isArray(op.entries) || op.entries.length > MAX_LINEUP) return m;
+  if (!op.entries.every((e) => isEntry(ctx.def, e))) return m;
   const players = new Set(op.entries.map((e) => e.playerId));
   const others = m.lineups[side === 'home' ? 'away' : 'home'];
-  if (
-    players.size !== op.entries.length ||
-    others.some((e) => players.has(e.playerId)) ||
-    op.entries.some((e) => e.position != null && !isPosition(ctx.def, e.position))
-  ) {
+  if (players.size !== op.entries.length || others.some((e) => players.has(e.playerId))) {
     return m;
   }
   const entries = op.entries
@@ -192,6 +208,7 @@ function logEvent(ctx: Context, m: Match, op: Op<'event'>): Match {
   if (!isPlayable(m.status) || side === null || !action) return m;
   if ((action.requiresPlayer || action.substitution) && !op.playerId) return m;
   if (action.substitution && !op.secondaryPlayerId) return m;
+  if ([op.playerId, op.secondaryPlayerId].some((id) => id != null && !isId(id))) return m;
   if (!isPeriod(def, op.period) || !isMs(op.clockMs)) return m;
   if (op.position === undefined ? action.setsPosition : !isPosition(def, op.position)) return m;
   const event: MatchEvent = {
@@ -217,10 +234,10 @@ function logEvent(ctx: Context, m: Match, op: Op<'event'>): Match {
 }
 
 function voidEvent(m: Match, op: Op<'void'>): Match {
+  // Exactly one of them.
+  if ((op.eventId === undefined) === (op.eventOpId === undefined)) return m;
   const target = m.events.find((e) =>
-    op.eventId === undefined
-      ? op.eventOpId !== undefined && e.opId === op.eventOpId
-      : e.eventId === op.eventId,
+    op.eventId === undefined ? e.opId === op.eventOpId : e.eventId === op.eventId,
   );
   if (!isPlayable(m.status) || !target || target.voided) return m;
   const events = m.events.map((e) => (e === target ? { ...e, voided: true } : e));
@@ -242,7 +259,7 @@ function finish({ def }: Context, m: Match, op: Op<'finish'>): Match {
 function signOff({ serverAheadMs }: Context, m: Match, op: Op<'signOff'>): Match {
   const name = String(op.name ?? '').trim();
   if (m.status !== 'COMPLETED' || !SIGN_OFF_ROLES.includes(op.role)) return m;
-  if (name === '' || name.length > MAX_NAME) return m;
+  if (name === '' || name.length > MAX_NAME || !NO_CONTROL_CHARS.test(name)) return m;
   const signed = {
     role: op.role,
     name,
@@ -255,6 +272,7 @@ function signOff({ serverAheadMs }: Context, m: Match, op: Op<'signOff'>): Match
 }
 
 function apply(ctx: Context, m: Match, op: ScoringOp): Match {
+  if (!isBetween(op.at, 0, MAX_PHONE_TIME)) return m;
   switch (op.kind) {
     case 'lineup':
       return setLineup(ctx, m, op);
@@ -274,7 +292,7 @@ function apply(ctx: Context, m: Match, op: ScoringOp): Match {
 }
 
 function toLocalEvent(def: SportDefinition, e: MatchEvent): LocalEvent {
-  const { opId, eventId, type, side, playerId, secondaryPlayerId, clockMs, sent } = e;
+  const { opId, eventId, type, side, playerId, secondaryPlayerId, position, clockMs, sent } = e;
   // Events from before phones scored have no period.
   const period = e.period !== null && isPeriod(def, e.period) ? e.period : periodOf(def, clockMs);
   return {
@@ -284,6 +302,7 @@ function toLocalEvent(def: SportDefinition, e: MatchEvent): LocalEvent {
     side,
     playerId,
     secondaryPlayerId,
+    position,
     period,
     clockMs,
     ...matchMinute(def, { period, clockMs }),
@@ -304,8 +323,7 @@ export function project(
   pack: StoredPack,
   pending: readonly ScoringOp[],
 ): LocalMatch {
-  const { fixture, state, receivedAt } = pack;
-  const serverAheadMs = Date.parse(state.serverNow) - receivedAt;
+  const { fixture, state, serverAheadMs } = pack;
   const ctx: Context = {
     def,
     teams: { home: fixture.home.id, away: fixture.away.id },

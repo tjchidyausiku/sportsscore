@@ -7,7 +7,7 @@ import type {
   SideResult,
   SyncOpResult,
 } from '@ss/sdk';
-import { openStore, type NewOp, type ScoringStore } from '../src';
+import { openStore, type NewOp, type RequestTimes, type ScoringStore } from '../src';
 import { openDb, type TestDb } from './sqlite';
 
 export const MINUTE = 60_000;
@@ -116,7 +116,12 @@ export const clock = (fields: object = {}): NewOp => ({
 
 /** A time that the test moves by hand. */
 export function phoneClock(start: number) {
-  const time = { at: start, now: () => time.at };
+  const time = {
+    at: start,
+    now: () => time.at,
+    /** Of a request that took no time and was answered just now. */
+    quick: (): RequestTimes => ({ sentAt: time.at, receivedAt: time.at }),
+  };
   return time;
 }
 
@@ -135,7 +140,15 @@ export interface Recording {
   sport: string;
   phoneAheadMs: number;
   pack: ScoringPack;
-  batches: { sentAt: number; ops: ScoringOp[]; results: SyncOpResult[]; state: ScoringState }[];
+  batches: {
+    /** An admin typed this result on the web just before; `fixture` is how it was then. */
+    typed?: { home: SideResult; away: SideResult };
+    fixture?: ScoringPack['fixture'];
+    sentAt: number;
+    ops: ScoringOp[];
+    results: SyncOpResult[];
+    state: ScoringState;
+  }[];
   result: {
     home: SideResult;
     away: SideResult;

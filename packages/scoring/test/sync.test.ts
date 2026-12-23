@@ -81,7 +81,7 @@ class FakeServer {
   private state() {
     return stateOf({
       revision: this.revision,
-      serverNow: iso(SERVER_NOW + this.requests.length),
+      serverNow: iso(SERVER_NOW),
       events: [...this.events],
       homeScore: this.events.length,
       ...(this.typed ? { status: 'COMPLETED', resultSource: 'MANUAL' } : {}),
@@ -91,7 +91,7 @@ class FakeServer {
 
 async function setUp() {
   const { store, time, db } = await newStore();
-  await store.savePack('u1', 'org', packOf());
+  await store.savePack('u1', 'org', packOf(), time.quick());
   const server = new FakeServer();
   const sync = (extra: { userId?: string; takeOver?: boolean } = {}): Promise<SyncOutcome> =>
     syncMatch({
@@ -183,7 +183,20 @@ describe('syncMatch', () => {
     ['500', () => new ApiError(500, 'errors.unknown'), 'offline'],
     ['no network', () => new ApiError(0, 'errors.network'), 'offline'],
     ['a thrown TypeError', () => new TypeError('Network request failed'), 'offline'],
-    ["a proxy's own 400", () => new ApiError(400, 'errors.unknown'), 'offline'],
+    ["a proxy's 400", () => new ApiError(400, 'errors.unknown'), 'offline'],
+    ["a proxy's 400 with a text", () => new ApiError(400, 'errors.validation'), 'offline'],
+    [
+      '400 for the phone',
+      () => new ApiError(400, 'scoring.invalid', { path: 'deviceId' }),
+      'offline',
+    ],
+    ['400 for the time', () => new ApiError(400, 'scoring.invalid', { path: 'sentAt' }), 'offline'],
+    [
+      '400 for another reason',
+      () => new ApiError(400, 'orgs.invalid', { path: 'ops.0' }),
+      'offline',
+    ],
+    ['400 without a path', () => new ApiError(400, 'scoring.invalid'), 'offline'],
   ])('%s keeps every operation', async (_, fault, outcome) => {
     const { store, server, sync, add } = await setUp();
     const ops = [await add(1), await add(2)];
@@ -367,6 +380,59 @@ describe('syncMatch', () => {
     expect(await sync()).toBe('synced');
     expect(server.packs).toBe(1);
     expect(await score()).toEqual({ home: 5, away: 4 });
+  });
+
+  it('fetches it once, at the end of the run', async () => {
+    const { server, sync, add } = await setUp();
+    for (let i = 0; i < 230; i++) await add();
+    server.typed = true;
+    const sentBefore: number[] = [];
+    const { pack } = server.scoring;
+    server.scoring.pack = () => {
+      sentBefore.push(server.requests.length);
+      return pack();
+    };
+    expect(await sync()).toBe('synced');
+    expect(sentBefore).toEqual([3]);
+  });
+
+  it('what is added while it is fetched still goes out', async () => {
+    const { store, server, sync, add } = await setUp();
+    await add(1);
+    server.typed = true;
+    const { pack } = server.scoring;
+    server.scoring.pack = async () => {
+      await add(2);
+      return pack();
+    };
+    expect(await sync()).toBe('synced');
+    expect(await store.pending('match')).toEqual([]);
+    expect(server.packs).toBe(1);
+  });
+
+  it("an answer that is handled late does not set the match's clock back", async () => {
+    const { store, server, sync, time } = await setUp();
+    await store.add('u1', 'match', clock());
+    server.afterApply = () => {
+      // The phone sleeps between the server's answer and its own next step.
+      time.at += 20 * MINUTE;
+    };
+    await sync();
+    expect((await store.pack('match'))?.serverAheadMs).toBe(0);
+  });
+
+  it('operations discarded during a sync stay discarded, and their answers are taken in', async () => {
+    const { store, server, sync, add, score } = await setUp();
+    await add(1);
+    const bad = await add(2);
+    server.rejects.set(bad.opId, 'results.playerRequired');
+    server.afterApply = () => store.discardUnsent('u1');
+    expect(await sync()).toBe('synced');
+    expect(await store.pending('match')).toEqual([]);
+    // What the server already took counts; what the scorer gave up on is no problem any more.
+    expect(await score()).toEqual({ home: 1, away: 0 });
+    expect(await store.problems('match')).toEqual([]);
+    expect(server.requests).toHaveLength(1);
   });
 
   it('a match of only clock changes keeps them until they are answered', async () => {

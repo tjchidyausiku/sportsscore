@@ -24,7 +24,7 @@ const PHONE_NOW = SERVER_NOW + AHEAD;
 const stored = (...args: Parameters<typeof packOf>): StoredPack => ({
   ...packOf(...args),
   orgId: 'org',
-  receivedAt: PHONE_NOW,
+  serverAheadMs: -AHEAD,
 });
 const op = (fields: NewOp, at = PHONE_NOW) => ({ ...fields, opId: newId(), at }) as ScoringOp;
 const def = (sport: string) => SPORTS.list().find((s) => s.key === sport) as SportDefinition;
@@ -33,8 +33,17 @@ describe("the projection equals the server's state after syncing", () => {
   /** What the server says after `batch`, or before the first one, as the phone stores it. */
   const received = ({ pack, phoneAheadMs, batches }: Recording, batch: number): StoredPack => {
     const state = batches[batch]?.state ?? pack.state;
-    const receivedAt = Date.parse(state.serverNow) + phoneAheadMs;
-    return { ...pack, state, orgId: 'org', receivedAt };
+    const fixture = batches
+      .slice(0, batch + 1)
+      .flatMap((b) => b.fixture ?? [])
+      .at(-1);
+    return {
+      ...pack,
+      fixture: fixture ?? pack.fixture,
+      state,
+      orgId: 'org',
+      serverAheadMs: -phoneAheadMs,
+    };
   };
 
   /** The parts of a match that the server's state has too. */
@@ -50,14 +59,16 @@ describe("the projection equals the server's state after syncing", () => {
     signOffs: m.signOffs,
   });
 
-  describe.each(['football', 'rugby', 'netball', 'basketball'])('%s', (sport) => {
-    const recording = readRecording(sport);
-    const { batches, phoneAheadMs, result } = recording;
+  describe.each(['football', 'rugby', 'netball', 'basketball', 'typed-result'])('%s', (name) => {
+    const recording = readRecording(name);
+    const { sport, batches, phoneAheadMs, result } = recording;
     const sportDef = def(sport);
 
     it('from every point of the match to every later one', () => {
       for (let from = -1; from < batches.length; from++) {
         for (let to = from + 1; to < batches.length; to++) {
+          // No phone can know what an admin types on the web after it last heard.
+          if (batches[to]?.typed) break;
           const pending = batches.slice(from + 1, to + 1).flatMap((b) => b.ops);
           const projected = project(sportDef, received(recording, from), pending);
           const server = received(recording, to);
@@ -66,7 +77,12 @@ describe("the projection equals the server's state after syncing", () => {
           // And against the server's own words, not only our reading of them.
           const { state } = server;
           expect(projected.status, where).toBe(state.status);
-          expect(projected.score, where).toEqual({ home: state.homeScore, away: state.awayScore });
+          const { homeResult, awayResult } = server.fixture;
+          expect(projected.score, where).toEqual(
+            state.resultSource === 'MANUAL'
+              ? { home: homeResult?.score, away: awayResult?.score }
+              : { home: state.homeScore, away: state.awayScore },
+          );
           expect(projected.lineups, where).toEqual(state.lineups);
           expect(projected.signOffs, where).toEqual(state.signOffs);
           expect(projected.clock, where).toEqual({
@@ -76,11 +92,14 @@ describe("the projection equals the server's state after syncing", () => {
             elapsedMs: state.elapsedMs,
             anchorAt: Date.parse(state.anchorAt) + phoneAheadMs,
           });
-          expect(projected.timeline.map((e) => e.opId).sort(), where).toEqual(
-            state.events
-              .filter((e) => !e.voided)
-              .map((e) => e.clientId)
-              .sort(),
+          const byId = (list: { opId: string | null; position: string | null }[]) =>
+            list.map((e) => `${e.opId} ${e.position}`).sort();
+          expect(byId(projected.timeline), where).toEqual(
+            byId(
+              state.events
+                .filter((e) => !e.voided)
+                .map((e) => ({ opId: e.clientId, position: e.position })),
+            ),
           );
         }
       }
@@ -89,12 +108,26 @@ describe("the projection equals the server's state after syncing", () => {
     it('operations that the server already answered change nothing when shown again', () => {
       const all = batches.flatMap((b) => b.ops);
       const last = received(recording, batches.length - 1);
-      expect(comparable(project(sportDef, last, all))).toEqual(
-        comparable(project(sportDef, last, [])),
-      );
+      const again = comparable(project(sportDef, last, all));
+      const server = comparable(project(sportDef, last, []));
+      if (name === 'typed-result') {
+        // With no finish to clear it, a sign-off that a later void removed shows again until
+        // the next sync: whether that void is new cannot be told from the event.
+        expect(again.signOffs.map((s) => s.role)).toEqual(['HOME_CAPTAIN', 'REFEREE']);
+        again.signOffs = server.signOffs;
+      }
+      expect(again).toEqual(server);
     });
 
     it('the summary is the official result', () => {
+      if (name === 'typed-result') {
+        // The server keeps no player statistics for a typed result.
+        const last = project(sportDef, received(recording, batches.length - 1), []);
+        expect(last.summary).toBeNull();
+        expect(last.score).toEqual({ home: result.home.score, away: result.away.score });
+        expect(result.players).toEqual([]);
+        return;
+      }
       const all = batches.flatMap((b) => b.ops);
       const { summary, problem } = project(sportDef, received(recording, -1), all);
       expect(problem).toBeNull();
@@ -111,6 +144,18 @@ describe("the projection equals the server's state after syncing", () => {
       expect(players).toEqual(result.players);
     });
   });
+});
+
+it('the recorded netball match says which position each change was to', () => {
+  const { pack, batches } = readRecording('netball');
+  const all = batches.flatMap((b) => b.ops);
+  const { timeline } = project(netball, { ...pack, orgId: 'org', serverAheadMs: 0 }, all);
+  const changes = timeline.filter((e) => e.type === 'positionChange');
+  expect(changes.map((e) => [e.playerId, e.position])).toEqual([
+    ['home-2', 'WA'],
+    ['home-3', 'GA'],
+  ]);
+  expect(timeline.find((e) => e.type === 'goal')?.position).toBeNull();
 });
 
 describe('project: the clock', () => {
@@ -252,7 +297,23 @@ describe('project: events', () => {
           { playerId: 'h1', starter: false },
         ],
       },
-      { kind: 'lineup', teamId: 'home', entries: [{ playerId: 'h1', position: 'GS' }] },
+      ...[
+        null,
+        'h1',
+        {},
+        { playerId: 'h1' },
+        { playerId: 'h 1', starter: true },
+        { playerId: 'h1', starter: true, position: 'GS' },
+        { playerId: 'h1', starter: true, shirtNumber: 1000 },
+        { playerId: 'h1', starter: true, shirtNumber: 1.5 },
+      ].map((entry) => ({ kind: 'lineup', teamId: 'home', entries: [entry] })),
+      {
+        kind: 'lineup',
+        teamId: 'home',
+        entries: Array.from({ length: 61 }, (_, i) => ({ playerId: `p${i}`, starter: false })),
+      },
+      { kind: 'void', eventId: 'event-1', eventOpId: newId() },
+      goal(1, { playerId: 'h 1' }),
       { kind: 'signOff', role: 'REFEREE', name: 'Too early' },
       { kind: 'somethingNew' },
     ];
@@ -260,6 +321,12 @@ describe('project: events', () => {
       expect(project(football, pack, [op(fields as NewOp)]), JSON.stringify(fields)).toEqual(
         nothing,
       );
+    }
+    for (const at of [undefined, null, Number.NaN, -1, 1.5, 8.64e15 + 1]) {
+      for (const fields of [goal(), clock(), { kind: 'finish' }] as NewOp[]) {
+        const undated = { ...fields, opId: newId(), at } as ScoringOp;
+        expect(project(football, pack, [undated]), `${fields.kind} at ${at}`).toEqual(nothing);
+      }
     }
     const noPosition = op(goal(1, { type: 'positionChange' }));
     expect(project(netball, pack, [noPosition])).toEqual(project(netball, pack, []));
@@ -334,9 +401,17 @@ describe('project: the finish', () => {
       { role: 'REFEREE', name: 'x'.repeat(81) },
       { role: 'REFEREE' },
       { role: 'COACH', name: 'C One' },
+      { role: 'REFEREE', name: 'R\u0000One' },
+      { role: 'REFEREE', name: 'R\u0085One' },
+      { role: 'REFEREE', name: 'R\ud800One' },
+      { role: 'REFEREE', name: 'R One', at: undefined },
+      { role: 'REFEREE', name: 'R One', at: Number.NaN },
     ];
+    // A whole emoji is fine.
+    const fine = op({ kind: 'signOff', role: 'REFEREE', name: 'R \u{1f600}' });
+    expect(project(football, stored(), [finish, fine]).signOffs).toHaveLength(1);
     for (const fields of odd) {
-      const signed = op({ kind: 'signOff', ...fields } as NewOp);
+      const signed = { ...op({ kind: 'signOff' } as NewOp), ...fields } as ScoringOp;
       expect(project(football, stored(), [finish, signed]).signOffs).toEqual([]);
     }
   });

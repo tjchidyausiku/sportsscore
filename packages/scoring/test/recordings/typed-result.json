@@ -1,0 +1,119 @@
+{
+  "sport": "football",
+  "phoneAheadMs": 10800000,
+  "pack": {
+    "fixture": {"id":"fixture","divisionId":"division","round":1,"home":{"id":"home","name":"Home"},"away":{"id":"away","name":"Away"},"venue":null,"kickoffAt":"2027-04-03T13:00:00.000Z","status":"SCHEDULED","homeResult":null,"awayResult":null,"resultSource":null,"sport":"football","competitionName":"Cup","divisionName":"First","seasonId":"season"},
+    "timezone": "Africa/Harare",
+    "squads": {"home":[{"playerId":"home-1","name":"Home 1","shirtNumber":1,"position":"GK"},{"playerId":"home-2","name":"Home 2","shirtNumber":2,"position":"FWD"}],"away":[{"playerId":"away-1","name":"Away 1","shirtNumber":1,"position":"GK"},{"playerId":"away-2","name":"Away 2","shirtNumber":2,"position":"FWD"}]},
+    "state": {"revision":0,"status":"SCHEDULED","period":0,"running":false,"periodEnded":false,"elapsedMs":0,"serverNow":"2027-04-03T12:00:00.000Z","anchorAt":"2027-04-03T12:00:00.000Z","homeScore":0,"awayScore":0,"resultSource":null,"holder":null,"lineups":{"home":[],"away":[]},"events":[],"signOffs":[]}
+  },
+  "batches": [
+    {
+      "sentAt": 1806768780000,
+      "ops": [
+        {"opId":"00000000-0000-4000-8000-000000000002","at":1806767880000,"kind":"lineup","teamId":"home","entries":[{"playerId":"home-1","starter":true,"shirtNumber":1,"position":"GK"},{"playerId":"home-2","starter":true,"shirtNumber":2,"position":"FWD"}]},
+        {"opId":"00000000-0000-4000-8000-000000000003","at":1806767940000,"kind":"lineup","teamId":"away","entries":[{"playerId":"away-1","starter":true,"shirtNumber":1,"position":"GK"},{"playerId":"away-2","starter":true,"shirtNumber":2,"position":"FWD"}]},
+        {"opId":"00000000-0000-4000-8000-000000000004","at":1806768000000,"kind":"clock","period":1,"running":true,"periodEnded":false,"elapsedMs":0},
+        {"opId":"00000000-0000-4000-8000-000000000001","at":1806768720000,"kind":"event","type":"goal","teamId":"home","playerId":"home-2","period":1,"clockMs":720000}
+      ],
+      "results": [{"opId":"00000000-0000-4000-8000-000000000002","outcome":"applied"},{"opId":"00000000-0000-4000-8000-000000000003","outcome":"applied"},{"opId":"00000000-0000-4000-8000-000000000004","outcome":"applied"},{"opId":"00000000-0000-4000-8000-000000000001","outcome":"applied"}],
+      "state": {
+        "revision": 4,
+        "status": "LIVE",
+        "period": 1,
+        "running": true,
+        "periodEnded": false,
+        "elapsedMs": 0,
+        "serverNow": "2027-04-03T13:13:00.000Z",
+        "anchorAt": "2027-04-03T13:00:00.000Z",
+        "homeScore": 1,
+        "awayScore": 0,
+        "resultSource": null,
+        "holder": {"deviceId":"phone","name":"Scorer"},
+        "lineups": {"home":[{"playerId":"home-1","starter":true,"shirtNumber":1,"position":"GK"},{"playerId":"home-2","starter":true,"shirtNumber":2,"position":"FWD"}],"away":[{"playerId":"away-1","starter":true,"shirtNumber":1,"position":"GK"},{"playerId":"away-2","starter":true,"shirtNumber":2,"position":"FWD"}]},
+        "events": [{"id":"event-1","fixtureId":"fixture","seq":1,"type":"goal","teamId":"home","playerId":"home-2","secondaryPlayerId":null,"clockMs":720000,"period":1,"position":null,"clientId":"00000000-0000-4000-8000-000000000001","voided":false,"voidedAt":null,"createdAt":"2027-04-03T13:00:00.000Z"}],
+        "signOffs": []
+      }
+    },
+    {
+      "typed": {"home":{"score":3},"away":{"score":2}},
+      "fixture": {"id":"fixture","divisionId":"division","round":1,"home":{"id":"home","name":"Home"},"away":{"id":"away","name":"Away"},"venue":null,"kickoffAt":"2027-04-03T13:00:00.000Z","status":"COMPLETED","homeResult":{"score":3},"awayResult":{"score":2},"resultSource":"MANUAL","sport":"football","competitionName":"Cup","divisionName":"First","seasonId":"season"},
+      "sentAt": 1806769800000,
+      "ops": [],
+      "results": [],
+      "state": {
+        "revision": 5,
+        "status": "COMPLETED",
+        "period": 1,
+        "running": false,
+        "periodEnded": false,
+        "elapsedMs": 1800000,
+        "serverNow": "2027-04-03T13:30:00.000Z",
+        "anchorAt": "2027-04-03T13:30:00.000Z",
+        "homeScore": 1,
+        "awayScore": 0,
+        "resultSource": "MANUAL",
+        "holder": null,
+        "lineups": {"home":[{"playerId":"home-1","starter":true,"shirtNumber":1,"position":"GK"},{"playerId":"home-2","starter":true,"shirtNumber":2,"position":"FWD"}],"away":[{"playerId":"away-1","starter":true,"shirtNumber":1,"position":"GK"},{"playerId":"away-2","starter":true,"shirtNumber":2,"position":"FWD"}]},
+        "events": [{"id":"event-1","fixtureId":"fixture","seq":1,"type":"goal","teamId":"home","playerId":"home-2","secondaryPlayerId":null,"clockMs":720000,"period":1,"position":null,"clientId":"00000000-0000-4000-8000-000000000001","voided":false,"voidedAt":null,"createdAt":"2027-04-03T13:00:00.000Z"}],
+        "signOffs": []
+      }
+    },
+    {
+      "sentAt": 1806771600000,
+      "ops": [
+        {"opId":"00000000-0000-4000-8000-000000000005","at":1806769500000,"kind":"event","type":"goal","teamId":"away","playerId":"away-2","period":1,"clockMs":1500000},
+        {"opId":"00000000-0000-4000-8000-000000000006","at":1806770760000,"kind":"clock","period":1,"running":false,"periodEnded":true,"elapsedMs":2760000},
+        {"opId":"00000000-0000-4000-8000-000000000007","at":1806771000000,"kind":"finish"},
+        {"opId":"00000000-0000-4000-8000-000000000008","at":1806771060000,"kind":"signOff","role":"REFEREE","name":"Referee"}
+      ],
+      "results": [{"opId":"00000000-0000-4000-8000-000000000005","outcome":"applied"},{"opId":"00000000-0000-4000-8000-000000000006","outcome":"rejected","error":"scoring.finished"},{"opId":"00000000-0000-4000-8000-000000000007","outcome":"rejected","error":"scoring.resultEntered"},{"opId":"00000000-0000-4000-8000-000000000008","outcome":"applied"}],
+      "state": {
+        "revision": 7,
+        "status": "COMPLETED",
+        "period": 1,
+        "running": false,
+        "periodEnded": false,
+        "elapsedMs": 1800000,
+        "serverNow": "2027-04-03T14:00:00.000Z",
+        "anchorAt": "2027-04-03T13:30:00.000Z",
+        "homeScore": 1,
+        "awayScore": 1,
+        "resultSource": "MANUAL",
+        "holder": {"deviceId":"phone","name":"Scorer"},
+        "lineups": {"home":[{"playerId":"home-1","starter":true,"shirtNumber":1,"position":"GK"},{"playerId":"home-2","starter":true,"shirtNumber":2,"position":"FWD"}],"away":[{"playerId":"away-1","starter":true,"shirtNumber":1,"position":"GK"},{"playerId":"away-2","starter":true,"shirtNumber":2,"position":"FWD"}]},
+        "events": [
+          {"id":"event-1","fixtureId":"fixture","seq":1,"type":"goal","teamId":"home","playerId":"home-2","secondaryPlayerId":null,"clockMs":720000,"period":1,"position":null,"clientId":"00000000-0000-4000-8000-000000000001","voided":false,"voidedAt":null,"createdAt":"2027-04-03T13:00:00.000Z"},
+          {"id":"event-2","fixtureId":"fixture","seq":2,"type":"goal","teamId":"away","playerId":"away-2","secondaryPlayerId":null,"clockMs":1500000,"period":1,"position":null,"clientId":"00000000-0000-4000-8000-000000000005","voided":false,"voidedAt":null,"createdAt":"2027-04-03T13:00:00.000Z"}
+        ],
+        "signOffs": [{"role":"REFEREE","name":"Referee","signedAt":"2027-04-03T13:51:00.000Z"}]
+      }
+    },
+    {
+      "sentAt": 1806771900000,
+      "ops": [{"opId":"00000000-0000-4000-8000-000000000009","at":1806771720000,"kind":"void","eventOpId":"00000000-0000-4000-8000-000000000001"},{"opId":"00000000-0000-4000-8000-000000000010","at":1806771780000,"kind":"finish"},{"opId":"00000000-0000-4000-8000-000000000011","at":1806771840000,"kind":"signOff","role":"HOME_CAPTAIN","name":"Captain"}],
+      "results": [{"opId":"00000000-0000-4000-8000-000000000009","outcome":"applied"},{"opId":"00000000-0000-4000-8000-000000000010","outcome":"rejected","error":"scoring.resultEntered"},{"opId":"00000000-0000-4000-8000-000000000011","outcome":"applied"}],
+      "state": {
+        "revision": 9,
+        "status": "COMPLETED",
+        "period": 1,
+        "running": false,
+        "periodEnded": false,
+        "elapsedMs": 1800000,
+        "serverNow": "2027-04-03T14:05:00.000Z",
+        "anchorAt": "2027-04-03T13:30:00.000Z",
+        "homeScore": 0,
+        "awayScore": 1,
+        "resultSource": "MANUAL",
+        "holder": {"deviceId":"phone","name":"Scorer"},
+        "lineups": {"home":[{"playerId":"home-1","starter":true,"shirtNumber":1,"position":"GK"},{"playerId":"home-2","starter":true,"shirtNumber":2,"position":"FWD"}],"away":[{"playerId":"away-1","starter":true,"shirtNumber":1,"position":"GK"},{"playerId":"away-2","starter":true,"shirtNumber":2,"position":"FWD"}]},
+        "events": [
+          {"id":"event-1","fixtureId":"fixture","seq":1,"type":"goal","teamId":"home","playerId":"home-2","secondaryPlayerId":null,"clockMs":720000,"period":1,"position":null,"clientId":"00000000-0000-4000-8000-000000000001","voided":true,"voidedAt":"2027-04-03T14:05:00.000Z","createdAt":"2027-04-03T13:00:00.000Z"},
+          {"id":"event-2","fixtureId":"fixture","seq":2,"type":"goal","teamId":"away","playerId":"away-2","secondaryPlayerId":null,"clockMs":1500000,"period":1,"position":null,"clientId":"00000000-0000-4000-8000-000000000005","voided":false,"voidedAt":null,"createdAt":"2027-04-03T13:00:00.000Z"}
+        ],
+        "signOffs": [{"role":"HOME_CAPTAIN","name":"Captain","signedAt":"2027-04-03T14:04:00.000Z"}]
+      }
+    }
+  ],
+  "result": {"home":{"score":3},"away":{"score":2},"players":[]}
+}

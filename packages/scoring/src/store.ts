@@ -1,5 +1,13 @@
 import type { ScoringOp, ScoringPack, ScoringState, SyncOpResult } from '@ss/sdk';
-import type { NewOp, Problem, ScoringStore, SqlDb, SqlValue, StoredPack } from './types';
+import type {
+  NewOp,
+  Problem,
+  RequestTimes,
+  ScoringStore,
+  SqlDb,
+  SqlValue,
+  StoredPack,
+} from './types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -8,7 +16,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * released: add another.
  *
  * `matches.info` is the pack without its state. `info_at` and `state_at` are the server's
- * times of the answers they came from; `received_at` and `touched_at` are the phone's.
+ * times of the answers they came from; `touched_at` is the phone's.
+ * `server_clock` has one row, for the whole phone: see `learnServerTime`.
  */
 const MIGRATIONS = [
   `CREATE TABLE matches (
@@ -19,8 +28,12 @@ const MIGRATIONS = [
      state TEXT NOT NULL,
      revision INTEGER NOT NULL,
      state_at INTEGER NOT NULL,
-     received_at INTEGER NOT NULL,
      touched_at INTEGER NOT NULL
+   );
+   CREATE TABLE server_clock (
+     id INTEGER PRIMARY KEY CHECK (id = 1),
+     min_ahead INTEGER NOT NULL,
+     max_ahead INTEGER NOT NULL
    );
    CREATE TABLE match_users (
      user_id TEXT NOT NULL,
@@ -53,8 +66,13 @@ interface MatchRow {
   org_id: string;
   info: string;
   state: string;
-  received_at: number;
+  min_ahead: number;
+  max_ahead: number;
 }
+
+/** Whoever has a match has a server clock too: `savePack` writes both. */
+const SELECT_MATCH =
+  'SELECT m.*, c.min_ahead, c.max_ahead FROM matches m CROSS JOIN server_clock c';
 
 interface ProblemRow {
   op_id: string;
@@ -102,7 +120,7 @@ const toStoredPack = (row: MatchRow): StoredPack => ({
   ...(JSON.parse(row.info) as Omit<ScoringPack, 'state'>),
   state: JSON.parse(row.state) as ScoringState,
   orgId: row.org_id,
-  receivedAt: row.received_at,
+  serverAheadMs: Math.round((row.min_ahead + row.max_ahead) / 2),
 });
 
 /**
@@ -134,17 +152,46 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
   const first = <T>(sql: string, ...params: SqlValue[]) =>
     queued(() => db.getFirstAsync<T>(sql, params));
 
+  /**
+   * Narrows down how far the server's clock is ahead of the phone's. The server read its clock
+   * somewhere between the request and the answer, so each exchange gives a range. What two
+   * ranges share is nearer the truth than either; when they share nothing, the phone's clock
+   * was changed in between and only the new one counts. States are kept in the server's time and
+   * converted when read, so whatever is learnt here corrects the older ones too.
+   *
+   * Call it in a transaction.
+   */
+  async function learnServerTime(state: ScoringState, times: RequestTimes): Promise<void> {
+    const serverNow = Date.parse(state.serverNow);
+    // An answer from before its question: the clock was set back meanwhile, so only the
+    // later reading, that of the answer, is in the clock's present time.
+    const sentAt = Math.min(times.sentAt, times.receivedAt);
+    let min = serverNow - times.receivedAt;
+    let max = serverNow - sentAt;
+    const known = await db.getFirstAsync<{ min_ahead: number; max_ahead: number }>(
+      'SELECT min_ahead, max_ahead FROM server_clock',
+      [],
+    );
+    if (known && min <= known.max_ahead && known.min_ahead <= max) {
+      min = Math.max(min, known.min_ahead);
+      max = Math.min(max, known.max_ahead);
+    }
+    await db.runAsync(
+      'INSERT OR REPLACE INTO server_clock (id, min_ahead, max_ahead) VALUES (1, ?, ?)',
+      [min, max],
+    );
+  }
+
   /** Call it in a transaction. A phone's requests overlap, so answers may arrive out of order. */
-  async function saveState(fixtureId: string, state: ScoringState, at: number): Promise<void> {
+  async function saveState(fixtureId: string, state: ScoringState): Promise<void> {
     const serverNow = Date.parse(state.serverNow);
     await db.runAsync(
-      `UPDATE matches SET state = ?, revision = ?, state_at = ?, received_at = ?
+      `UPDATE matches SET state = ?, revision = ?, state_at = ?
        WHERE fixture_id = ? AND (revision < ? OR (revision = ? AND state_at <= ?))`,
       [
         JSON.stringify(state),
         state.revision,
         serverNow,
-        at,
         fixtureId,
         state.revision,
         state.revision,
@@ -170,7 +217,7 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
   }
 
   return {
-    savePack(userId, orgId, pack) {
+    savePack(userId, orgId, pack, times) {
       const at = now();
       const { state, ...info } = pack;
       const fixtureId = pack.fixture.id;
@@ -180,15 +227,16 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
       return write(async () => {
         await db.runAsync(
           `INSERT INTO matches (fixture_id, org_id, info, info_at, state, revision, state_at,
-             received_at, touched_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (fixture_id) DO NOTHING`,
-          [fixtureId, orgId, infoJson, serverNow, stateJson, state.revision, serverNow, at, at],
+             touched_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (fixture_id) DO NOTHING`,
+          [fixtureId, orgId, infoJson, serverNow, stateJson, state.revision, serverNow, at],
         );
         await db.runAsync(
           'UPDATE matches SET info = ?, info_at = ? WHERE fixture_id = ? AND info_at <= ?',
           [infoJson, serverNow, fixtureId, serverNow],
         );
-        await saveState(fixtureId, state, at);
+        await saveState(fixtureId, state);
+        await learnServerTime(state, times);
         await db.runAsync('UPDATE matches SET touched_at = ? WHERE fixture_id = ?', [
           at,
           fixtureId,
@@ -201,13 +249,13 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
     },
 
     async pack(fixtureId) {
-      const row = await first<MatchRow>('SELECT * FROM matches WHERE fixture_id = ?', fixtureId);
+      const row = await first<MatchRow>(`${SELECT_MATCH} WHERE m.fixture_id = ?`, fixtureId);
       return row && toStoredPack(row);
     },
 
     async packs(userId) {
       const rows = await all<MatchRow>(
-        `SELECT m.* FROM matches m JOIN match_users u ON u.fixture_id = m.fixture_id
+        `${SELECT_MATCH} JOIN match_users u ON u.fixture_id = m.fixture_id
          WHERE u.user_id = ? ORDER BY m.fixture_id`,
         userId,
       );
@@ -248,11 +296,14 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
       return rows.map((r) => JSON.parse(r.op) as ScoringOp);
     },
 
-    settle(fixtureId, results, state) {
+    settle(fixtureId, results, state, times) {
       const at = now();
       return write(async () => {
         for (const result of results) await settleOne(fixtureId, result, at);
-        if (state) await saveState(fixtureId, state, at);
+        if (state) {
+          await saveState(fixtureId, state);
+          await learnServerTime(state, times);
+        }
         await db.runAsync('UPDATE matches SET touched_at = ? WHERE fixture_id = ?', [
           at,
           fixtureId,
@@ -288,6 +339,12 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
         userId,
       );
       return row?.n ?? 0;
+    },
+
+    discardUnsent(userId) {
+      return write(async () => {
+        await db.runAsync('DELETE FROM ops WHERE user_id = ?', [userId]);
+      });
     },
 
     purge(userId, olderThanDays) {

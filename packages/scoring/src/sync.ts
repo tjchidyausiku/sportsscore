@@ -5,7 +5,7 @@ import {
   type ScoringPack,
   type SyncResult,
 } from '@ss/sdk';
-import type { ScoringStore, SyncOutcome } from './types';
+import type { RequestTimes, ScoringStore, SyncOutcome } from './types';
 
 /** The most operations the API takes at once. */
 const MAX_BATCH = 100;
@@ -28,6 +28,11 @@ interface Run {
   promise: Promise<SyncOutcome>;
   /** The next request takes the match over. */
   takeOver: boolean;
+  /**
+   * The last answer said that an admin typed the result, which only the pack holds. It is
+   * fetched once, when everything has been sent.
+   */
+  typedResult: 'none' | 'toFetch' | 'fetched';
 }
 
 /** The runs going on, by match. */
@@ -38,7 +43,8 @@ const running = new WeakMap<ScoringStore, Map<string, Run>>();
  * any time: there is one run at a time per match, and a call during a run joins it.
  *
  * It only sends, and makes no request when nothing waits. For the latest state of a match,
- * fetch its pack and save that.
+ * fetch its pack and save that. The one exception: when an answer says that an admin typed the
+ * result, it fetches the pack itself, once, after everything was sent.
  *
  * Rejects only when the phone's own database fails. Nothing is lost then either.
  */
@@ -56,7 +62,7 @@ export function syncMatch(input: SyncMatchInput): Promise<SyncOutcome> {
     current.takeOver ||= takeOver;
     return current.promise;
   }
-  const run: Run = { userId, takeOver, promise: Promise.resolve('synced') };
+  const run: Run = { userId, takeOver, typedResult: 'none', promise: Promise.resolve('synced') };
   runs.set(fixtureId, run);
   // `send` removes the run itself, as soon as it finds nothing waiting. Any later, and a call
   // could join a run that no longer looks for new operations. No operation falls in between:
@@ -72,7 +78,13 @@ async function send(input: SyncMatchInput, run: Run, end: () => void): Promise<S
   try {
     for (;;) {
       const waiting = await store.pending(fixtureId, userId);
-      if (waiting.length === 0) return 'synced';
+      if (waiting.length === 0) {
+        if (run.typedResult !== 'toFetch') return 'synced';
+        run.typedResult = 'fetched';
+        await fetchTypedResult(input);
+        // Something may have been logged meanwhile.
+        continue;
+      }
       const batch = waiting.slice(0, single > 0 ? 1 : MAX_BATCH);
       const answer = await request(input, run, batch);
       if (answer === 'malformed') {
@@ -105,12 +117,14 @@ async function request(
   const { takeOver } = run;
   run.takeOver = false;
 
+  const sentAt = Math.floor(now());
+  const times = (): RequestTimes => ({ sentAt, receivedAt: Math.floor(now()) });
   let result: SyncResult;
   try {
     result = await api.scoring.sync(pack.orgId, fixtureId, {
       deviceId,
       ...(takeOver ? { takeOver } : {}),
-      sentAt: Math.floor(now()),
+      sentAt,
       ops,
     });
   } catch (err) {
@@ -124,7 +138,7 @@ async function request(
         outcome: 'rejected' as const,
         error: failure.refused,
       }));
-      await store.settle(fixtureId, answers, null);
+      await store.settle(fixtureId, answers, null, times());
       return 'settled';
     }
     // The scorer chose to take over while this request was on its way.
@@ -132,29 +146,40 @@ async function request(
     return failure;
   }
 
+  const answeredAt = times();
   if (!answersSome(result, ops)) return 'offline';
-  await store.settle(fixtureId, result.results, result.state);
-  if (result.state.resultSource === 'MANUAL') await fetchTypedResult(input, pack.orgId);
+  await store.settle(fixtureId, result.results, result.state, answeredAt);
+  if (run.typedResult !== 'fetched') {
+    run.typedResult = result.state.resultSource === 'MANUAL' ? 'toFetch' : 'none';
+  }
   return 'settled';
 }
 
-/** What a failed request means. `refused` is the server's key for a body it could not read. */
+/** A text that came with a keyed error; empty when it did not. */
+function detail(err: ApiError, field: 'path' | 'holderName'): string {
+  const value = (err.details as Record<string, unknown> | undefined)?.[field];
+  return typeof value === 'string' ? value : '';
+}
+
+/** What a failed request means. `refused` is the server's key for an operation it cannot read. */
 function failureOf(err: unknown): SyncOutcome | { refused: string } {
   if (!(err instanceof ApiError)) return 'offline';
   switch (err.status) {
     case 400:
-      // Without a key it is not our server that answered, but something on the way to it.
-      return err.message === 'errors.unknown' ? 'offline' : { refused: err.message };
+      // Only the API's complaint about an operation is that operation's fault. Any other 400
+      // comes from something on the way to the API, or is about the phone's own fields.
+      return err.message === 'scoring.invalid' && detail(err, 'path').startsWith('ops')
+        ? { refused: err.message }
+        : 'offline';
     case 401:
       return 'signedOut';
     case 403:
     case 404:
       return 'forbidden';
-    case 409: {
-      if (err.message !== 'scoring.takenOver') return 'offline';
-      const name = (err.details as { holderName?: unknown } | undefined)?.holderName;
-      return { takenOverBy: typeof name === 'string' ? name : '' };
-    }
+    case 409:
+      return err.message === 'scoring.takenOver'
+        ? { takenOverBy: detail(err, 'holderName') }
+        : 'offline';
     default:
       return 'offline';
   }
@@ -173,9 +198,11 @@ function answersSome(result: SyncResult | undefined, ops: ScoringOp[]): boolean 
   );
 }
 
-/** The state says that an admin typed a result, but only the pack holds it. */
-async function fetchTypedResult(input: SyncMatchInput, orgId: string): Promise<void> {
-  const { store, api, fixtureId, userId } = input;
+async function fetchTypedResult(input: SyncMatchInput): Promise<void> {
+  const { store, api, fixtureId, userId, now } = input;
+  const orgId = (await store.pack(fixtureId))?.orgId;
+  if (orgId === undefined) return;
+  const sentAt = Math.floor(now());
   let pack: ScoringPack;
   try {
     pack = await api.scoring.pack(orgId, fixtureId);
@@ -183,5 +210,6 @@ async function fetchTypedResult(input: SyncMatchInput, orgId: string): Promise<v
     // Everything was sent; the app shows the typed score when it next fetches the match.
     return;
   }
-  if (pack?.state) await store.savePack(userId, orgId, pack);
+  const times = { sentAt, receivedAt: Math.floor(now()) };
+  if (pack?.state) await store.savePack(userId, orgId, pack, times);
 }

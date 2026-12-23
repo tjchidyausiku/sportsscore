@@ -28,9 +28,26 @@ export interface SqlDb {
 export interface StoredPack extends ScoringPack {
   orgId: string;
   /**
-   * The phone's time when `state` arrived. With `state.serverNow` it turns the server's
-   * times into the phone's, so a phone whose clock is wrong still shows the right match clock.
+   * How far the server's clock is ahead of the phone's, as far as the store knows now. It
+   * turns the server's times into the phone's, so that a phone whose clock is wrong still
+   * shows the right match clock.
    */
+  serverAheadMs: number;
+}
+
+/**
+ * When a request was made and when its answer arrived, by the phone's clock (the store's
+ * `now`). Take the first right before the call and the second right after it:
+ *
+ *   const sentAt = Date.now();
+ *   const pack = await api.scoring.pack(orgId, fixtureId);
+ *   await store.savePack(userId, orgId, pack, { sentAt, receivedAt: Date.now() });
+ *
+ * The server's `serverNow` lies between the two, which is how the store learns the
+ * difference between the clocks. An answer that is handled late does no harm.
+ */
+export interface RequestTimes {
+  sentAt: number;
   receivedAt: number;
 }
 
@@ -49,7 +66,7 @@ export interface Problem {
 
 export interface ScoringStore {
   /** Keeps the match for this user. Pending operations stay, and so does a newer state. */
-  savePack(userId: string, orgId: string, pack: ScoringPack): Promise<void>;
+  savePack(userId: string, orgId: string, pack: ScoringPack, times: RequestTimes): Promise<void>;
   pack(fixtureId: string): Promise<StoredPack | null>;
   /** The matches kept for this user, by kick-off. */
   packs(userId: string): Promise<StoredPack[]>;
@@ -72,10 +89,19 @@ export interface ScoringStore {
     fixtureId: string,
     results: readonly SyncOpResult[],
     state: ScoringState | null,
+    times: RequestTimes,
   ): Promise<void>;
   problems(fixtureId: string): Promise<Problem[]>;
   dismissProblem(opId: string): Promise<void>;
   unsentCount(userId: string): Promise<number>;
+  /**
+   * Deletes all that this user logged and the server has not answered, in every match. Only
+   * for a scorer who confirmed it: it cannot be undone. Problems stay.
+   *
+   * A request that is under way is not stopped. What it carries may still count on the
+   * server, and then shows in the state it answers with; its rejections are dropped.
+   */
+  discardUnsent(userId: string): Promise<void>;
   /**
    * Forgets this user's matches that nothing has touched for longer than this, except those
    * with an unsent operation or a problem of any user.
@@ -103,6 +129,8 @@ export interface LocalEvent {
   side: 'home' | 'away';
   playerId: string | null;
   secondaryPlayerId: string | null;
+  /** The new position, for an action that changes it. */
+  position: string | null;
   period: number;
   clockMs: number;
   /** `{ minute: 45, added: 3 }` reads 45+3. */
