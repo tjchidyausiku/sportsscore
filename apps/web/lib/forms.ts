@@ -45,6 +45,15 @@ export function numberOrNull(value: string | undefined): number | null {
   return Number(value);
 }
 
+/**
+ * The new state of a checkbox, or undefined when it is as the page drew it (the
+ * form's `<name>Was` field), so that saving an old page leaves the setting alone.
+ */
+export function changedCheckbox(values: Record<string, string>, name: string): boolean | undefined {
+  const checked = name in values;
+  return checked === (values[`${name}Was`] === 'on') ? undefined : checked;
+}
+
 export function oneOf<T extends string>(value: string | undefined, list: readonly T[]): T | null {
   return (list as readonly string[]).includes(value ?? '') ? (value as T) : null;
 }

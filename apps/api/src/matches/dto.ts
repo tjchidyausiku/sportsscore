@@ -96,6 +96,6 @@ export class AdjustmentDto {
   @IsString()
   @MinLength(1)
   @MaxLength(200)
-  @Matches(NO_CONTROL_CHARS, { message: 'must not contain control characters' })
+  @Matches(NO_CONTROL_CHARS, { message: '$property must not contain control characters' })
   reason!: string;
 }

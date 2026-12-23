@@ -20,11 +20,11 @@ import {
 } from 'class-validator';
 import { NO_CONTROL_CHARS, QueryInt, Trim } from '../club/common';
 
-const NO_CONTROL = { message: 'must not contain control characters' };
+const NO_CONTROL = { message: '$property must not contain control characters' };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-const DATE_FORMAT = { message: 'must be a date as YYYY-MM-DD' };
-const TIME_FORMAT = { message: 'must be a time as HH:mm' };
+const DATE_FORMAT = { message: '$property must be a date as YYYY-MM-DD' };
+const TIME_FORMAT = { message: '$property must be a time as HH:mm' };
 
 export const MAX_ENTRIES = 64;
 export const MAX_SQUAD = 200;

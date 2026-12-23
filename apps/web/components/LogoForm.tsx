@@ -73,7 +73,8 @@ export function LogoForm(props: Props) {
             {t(error)}
           </p>
         )}
-        {state.saved && !error && (
+        {/* An upload's "Saved" says nothing once the image is gone. */}
+        {state.saved && url && !error && (
           <p role="status" className="text-sm text-emerald-800">
             {t('common.saved')}
           </p>

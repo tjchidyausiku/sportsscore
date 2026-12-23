@@ -3,7 +3,15 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { serverApi } from '@/lib/api';
-import { attempt, attemptFields, blankToNull, langOf, readForm, type FormState } from '@/lib/forms';
+import {
+  attempt,
+  attemptFields,
+  blankToNull,
+  changedCheckbox,
+  langOf,
+  readForm,
+  type FormState,
+} from '@/lib/forms';
 import { readLogo } from '@/lib/logo';
 import { SITE_TEXT_FIELD_NAMES } from '@/lib/site-fields';
 
@@ -23,7 +31,7 @@ export async function updateSite(
   const failed = await attemptFields(langOf(locale), values, SITE_TEXT_FIELD_NAMES, async () =>
     (await serverApi({ canSetCookies: true })).site.update(orgId, {
       ...texts,
-      showPlayers: 'showPlayers' in values,
+      showPlayers: changedCheckbox(values, 'showPlayers'),
     }),
   );
   if (failed) return failed;

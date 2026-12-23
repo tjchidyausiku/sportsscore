@@ -26,6 +26,12 @@ export function PlayerForm({ locale, action, label, submitLabel, initial }: Prop
   const [state, formAction, pending] = useActionState(action, {});
   const value = (name: string, fallback: string | null | undefined): string =>
     state.values?.[name] ?? fallback ?? '';
+  // As in SiteForm: the box is saved only when it differs from what it showed.
+  const hiddenWas = state.values
+    ? state.values.hiddenFromPublicWas
+    : initial?.hiddenFromPublic
+      ? 'on'
+      : '';
 
   return (
     <form action={formAction} aria-label={label} className="flex flex-col gap-4" noValidate>
@@ -98,7 +104,8 @@ export function PlayerForm({ locale, action, label, submitLabel, initial }: Prop
       </label>
       {/* Only an existing player can be hidden: a new one is hidden by editing. */}
       {initial && (
-        <div className="flex flex-col gap-1">
+        <div key={hiddenWas} className="flex flex-col gap-1">
+          <input type="hidden" name="hiddenFromPublicWas" value={hiddenWas} />
           <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
             <input
               type="checkbox"

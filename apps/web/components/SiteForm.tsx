@@ -19,6 +19,10 @@ export function SiteForm({ locale, action, initial }: Props) {
   const [state, formAction, pending] = useActionState(action, {});
   const typed = state.values;
   const colour = initial.primaryColor;
+  // What the box showed when it was drawn: the action saves the box only when it
+  // differs, so an old tab can't undo another admin's choice. After a refusal it
+  // stays what was submitted, and a new value from the server draws the box anew.
+  const namesWere = typed ? typed.showPlayersWas : initial.showPlayers ? 'on' : '';
 
   /** The attributes and message of one text input. */
   function field(name: SiteTextField) {
@@ -74,7 +78,8 @@ export function SiteForm({ locale, action, initial }: Props) {
       {field('primaryColor')}
       {field('tagline')}
       {field('about')}
-      <div className="flex flex-col gap-1">
+      <div key={namesWere} className="flex flex-col gap-1">
+        <input type="hidden" name="showPlayersWas" value={namesWere} />
         <label className="flex items-center gap-2 text-sm font-medium">
           <input
             type="checkbox"

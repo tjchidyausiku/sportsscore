@@ -12,7 +12,7 @@ import {
 } from 'class-validator';
 import { NO_CONTROL_CHARS, Trim, TrimOrNull } from '../club/common';
 
-const NO_CONTROL = { message: 'must not contain control characters' };
+const NO_CONTROL = { message: '$property must not contain control characters' };
 
 /** NO_CONTROL_CHARS, but for multi-line text: `\n` is allowed. */
 const MULTILINE_TEXT = /^(?:\n|[^\p{Cc}\p{Cs}])*$/u;
@@ -114,7 +114,9 @@ export class UpdateSiteSettingsDto {
   @IsOptional()
   @IsEmail()
   @MaxLength(254)
-  @Matches(PLAIN_EMAIL, { message: 'must not be a quoted address or contain control characters' })
+  @Matches(PLAIN_EMAIL, {
+    message: '$property must not be a quoted address or contain control characters',
+  })
   contactEmail?: string | null;
 
   @TrimOrNull()

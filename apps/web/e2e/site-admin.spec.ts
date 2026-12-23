@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { Org } from '@ss/sdk';
 import {
   inviteAndReadLink,
@@ -38,6 +38,24 @@ async function signedIn(page: Page, tag: string) {
     await page.waitForLoadState('networkidle');
   };
   return { owner, org, open };
+}
+
+/** A second tab on the same session, with JavaScript off. */
+async function withoutScripts(
+  browser: Browser,
+  page: Page,
+  run: (plain: Page) => Promise<void>,
+): Promise<void> {
+  const context = await browser.newContext({
+    baseURL: WEB_URL,
+    javaScriptEnabled: false,
+    storageState: await page.context().storageState(),
+  });
+  try {
+    await run(await context.newPage());
+  } finally {
+    await context.close();
+  }
 }
 
 test('an admin brands and publishes the site', async ({ page }) => {
@@ -103,8 +121,13 @@ test('an admin brands and publishes the site', async ({ page }) => {
   await expect(page.getByText('Your website is not published.')).toBeVisible();
   expect((await owner.api.site.get(org.id)).published).toBe(false);
 
+  // An upload's "Saved" goes with the logo.
+  await form(page, 'Logo').getByLabel('Logo image').setInputFiles(image());
+  await form(page, 'Logo').getByRole('button', { name: 'Upload logo' }).click();
+  await expect(form(page, 'Logo').getByRole('status')).toHaveText('Saved');
   await page.getByRole('button', { name: 'Remove logo' }).click();
   await expect(logo).toHaveCount(0);
+  await expect(form(page, 'Logo').getByRole('status')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Remove logo' })).toHaveCount(0);
 });
 
@@ -373,4 +396,159 @@ test('a scorer sees the settings and news read-only', async ({ page }) => {
   await noControls();
   await page.goto(`/en/orgs/${org.id}/site/news/new`);
   await expect(page).toHaveURL(`/en/orgs/${org.id}/site/news`);
+});
+
+test('a tab in the About text marks that field and keeps the text', async ({ page }) => {
+  const { owner, org, open } = await signedIn(page, 'tab');
+  await open('/site');
+  const about = settings(page).getByLabel('About');
+  await about.fill('Before\tafter');
+  await settings(page).getByRole('button', { name: 'Save changes' }).click();
+  await expect(about).toHaveAttribute('aria-invalid', 'true');
+  await expect(about).toHaveAccessibleDescription(
+    'This text is too long or has characters that are not allowed.',
+  );
+  await expect(about).toHaveValue('Before\tafter');
+  await expect(settings(page).getByLabel('Tagline')).not.toHaveAttribute('aria-invalid', 'true');
+  expect((await owner.api.site.get(org.id)).about).toBeNull();
+});
+
+test('an old settings page does not turn player names back on', async ({ page }) => {
+  const { owner, org, open } = await signedIn(page, 'stale');
+  const showPlayers = async () => (await owner.api.site.get(org.id)).showPlayers;
+  const names = settings(page).getByRole('checkbox', { name: 'Show player names' });
+  const tagline = settings(page).getByLabel('Tagline');
+  const save = async () => {
+    await settings(page).getByRole('button', { name: 'Save changes' }).click();
+    await expect(settings(page).getByRole('status')).toHaveText('Saved');
+  };
+
+  // Another admin turns names off after this page was opened.
+  await owner.api.site.update(org.id, { showPlayers: true });
+  await open('/site');
+  await expect(names).toBeChecked();
+  await owner.api.site.update(org.id, { showPlayers: false });
+  await tagline.fill('An unrelated edit');
+  await save();
+  expect(await showPlayers()).toBe(false);
+  await expect(names).not.toBeChecked();
+  await tagline.fill('A second one');
+  await save();
+  expect(await showPlayers()).toBe(false);
+
+  // Publishing refreshes the page under the form.
+  await owner.api.site.update(org.id, { showPlayers: true });
+  await open('/site');
+  await names.uncheck();
+  await names.check();
+  await owner.api.site.update(org.id, { showPlayers: false });
+  await page.getByRole('button', { name: 'Publish website' }).click();
+  await expect(page.getByText('Your website is published.')).toBeVisible();
+  await tagline.fill('After publishing');
+  await save();
+  expect(await showPlayers()).toBe(false);
+
+  // A refused save, then a good one, still leaves the other admin's choice.
+  await owner.api.site.update(org.id, { showPlayers: true });
+  await open('/site');
+  await owner.api.site.update(org.id, { showPlayers: false });
+  await settings(page).getByLabel('Main colour').fill('bad');
+  await settings(page).getByRole('button', { name: 'Save changes' }).click();
+  await expect(settings(page).getByRole('alert')).toBeVisible();
+  await settings(page).getByLabel('Main colour').fill('');
+  await save();
+  expect(await showPlayers()).toBe(false);
+
+  // A deliberate change is saved, also on the second try.
+  await open('/site');
+  await names.check();
+  await settings(page).getByLabel('Main colour').fill('bad');
+  await settings(page).getByRole('button', { name: 'Save changes' }).click();
+  await expect(settings(page).getByRole('alert')).toBeVisible();
+  await settings(page).getByLabel('Main colour').fill('');
+  await save();
+  expect(await showPlayers()).toBe(true);
+});
+
+test('an old player page does not unhide the player', async ({ page }) => {
+  const { owner, org, open } = await signedIn(page, 'stalep');
+  const player = await owner.api.players.create(org.id, {
+    firstName: 'Rudo',
+    lastName: 'Stale',
+    gender: 'FEMALE',
+  });
+  const hidden = async () => (await owner.api.players.get(org.id, player.id)).hiddenFromPublic;
+  const edit = form(page, 'Edit player');
+  const save = edit.getByRole('button', { name: 'Save changes' });
+
+  await open(`/players/${player.id}`);
+  await owner.api.players.update(org.id, player.id, { hiddenFromPublic: true });
+  await edit.getByLabel('Display name').fill('Ru');
+  await save.click();
+  await expect(page).toHaveURL(`/en/orgs/${org.id}/players`);
+  expect(await hidden()).toBe(true);
+
+  // Refused first: the second try must not count the old box as a change.
+  await owner.api.players.update(org.id, player.id, { hiddenFromPublic: false });
+  await open(`/players/${player.id}`);
+  await owner.api.players.update(org.id, player.id, { hiddenFromPublic: true });
+  await edit.getByLabel('First name').fill('');
+  await save.click();
+  await expect(edit.getByRole('alert')).toBeVisible();
+  await edit.getByLabel('First name').fill('Rudo');
+  await save.click();
+  await expect(page).toHaveURL(`/en/orgs/${org.id}/players`);
+  expect(await hidden()).toBe(true);
+});
+
+test('settings, unpublishing and deleting a post work without JavaScript', async ({
+  page,
+  browser,
+}) => {
+  const { owner, org } = await signedIn(page, 'nojs');
+  await owner.api.site.update(org.id, { published: true, showPlayers: true });
+  await owner.api.news.create(org.id, { title: 'Old post', body: 'Text' });
+
+  await withoutScripts(browser, page, async (plain) => {
+    const showPlayers = async () => (await owner.api.site.get(org.id)).showPlayers;
+    const names = settings(plain).getByRole('checkbox', { name: 'Show player names' });
+    const colour = settings(plain).getByLabel('Main colour');
+    const save = settings(plain).getByRole('button', { name: 'Save changes' });
+    await plain.goto(`/en/orgs/${org.id}/site`);
+    await owner.api.site.update(org.id, { showPlayers: false });
+
+    // The refused page is rendered again from fresh data.
+    await colour.fill('bad');
+    await save.click();
+    await expect(colour).toHaveAttribute('aria-invalid', 'true');
+    await expect(colour).toHaveValue('bad');
+    await colour.fill('#123456');
+    await settings(plain).getByLabel('Tagline').fill('No scripts');
+    await save.click();
+    await expect(settings(plain).getByRole('status')).toHaveText('Saved');
+    expect(await owner.api.site.get(org.id)).toMatchObject({
+      tagline: 'No scripts',
+      primaryColor: '#123456',
+      showPlayers: false,
+    });
+    await expect(names).not.toBeChecked();
+    await names.check();
+    await save.click();
+    await expect(settings(plain).getByRole('status')).toHaveText('Saved');
+    expect(await showPlayers()).toBe(true);
+
+    await plain.getByRole('link', { name: 'Unpublish website' }).click();
+    await plain.getByRole('button', { name: 'Yes, unpublish' }).click();
+    await expect(plain).toHaveURL(`/en/orgs/${org.id}/site`);
+    await expect(plain.getByText('Your website is not published.')).toBeVisible();
+    expect((await owner.api.site.get(org.id)).published).toBe(false);
+
+    await plain.goto(`/en/orgs/${org.id}/site/news`);
+    await plain.getByRole('link', { name: 'Old post' }).click();
+    await plain.getByRole('link', { name: 'Delete post' }).click();
+    await plain.getByRole('button', { name: 'Yes, delete this post' }).click();
+    await expect(plain).toHaveURL(`/en/orgs/${org.id}/site/news`);
+    await expect(plain.getByText('No news posts yet.')).toBeVisible();
+    expect(await owner.api.news.list(org.id)).toHaveLength(0);
+  });
 });

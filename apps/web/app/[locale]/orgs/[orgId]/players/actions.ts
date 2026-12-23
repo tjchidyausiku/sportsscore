@@ -6,6 +6,7 @@ import { serverApi } from '@/lib/api';
 import {
   attempt,
   blankToNull,
+  changedCheckbox,
   invalid,
   langOf,
   oneOf,
@@ -54,8 +55,7 @@ export async function updatePlayer(
       displayName: blankToNull(values.displayName),
       dateOfBirth: blankToNull(values.dateOfBirth),
       gender,
-      // An unticked box sends nothing.
-      hiddenFromPublic: 'hiddenFromPublic' in values,
+      hiddenFromPublic: changedCheckbox(values, 'hiddenFromPublic'),
     }),
   );
   if (failed) return failed;
