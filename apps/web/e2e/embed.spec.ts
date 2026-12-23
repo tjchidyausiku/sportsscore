@@ -332,6 +332,8 @@ test('the countdown ticks, and after kickoff says the match has started', async 
   await expect(timer).toContainText(/0\s*Days\s*0\s*Hours\s*0\s*Minutes\s*[0-5]\s*Seconds/);
   await page.clock.fastForward(6_000);
   await expect(page.getByRole('status')).toHaveText('The match has started');
+  // Nothing else is left where the numbers were.
+  await expect(page.getByRole('status').locator('..')).toHaveText('The match has started');
   await expect(timer).toHaveCount(0);
   expect(errors).toEqual([]);
 });

@@ -34,12 +34,14 @@ export function Countdown({
     return () => clearTimeout(timer);
   }, [target]);
 
-  const values = left && {
-    days: Math.floor(left / 86_400),
-    hours: Math.floor(left / 3600) % 24,
-    minutes: Math.floor(left / 60) % 60,
-    seconds: left % 60,
-  };
+  const values = left
+    ? {
+        days: Math.floor(left / 86_400),
+        hours: Math.floor(left / 3600) % 24,
+        minutes: Math.floor(left / 60) % 60,
+        seconds: left % 60,
+      }
+    : null;
   return (
     <div>
       {/* Always there, so that its one change is announced. The ticking timer is not. */}
