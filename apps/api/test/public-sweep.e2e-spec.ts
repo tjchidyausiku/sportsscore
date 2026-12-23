@@ -37,6 +37,7 @@ const SENTINELS = {
   'a hidden player’s display name': 'Zqhiddenshown',
   'a child’s first name': 'Zqchildfirst',
   'a child’s last name': 'Zqchildlast',
+  'a player of unknown age in an age-group team': 'Zqunknownage',
   'a player’s gender': 'UNDISCLOSED',
   'an adjustment reason': 'Zqreason',
   'a draft news title': 'Zqdrafttitle',
@@ -45,8 +46,12 @@ const SENTINELS = {
   'an archived competition’s season': 'Zqarchivedseason',
   'an archived competition’s division': 'Zqarchiveddivision',
   'a member’s email': uniqueEmail('zqmember'),
+  'a member’s name': 'Zqmembername',
   'another organisation’s team': 'Zqforeignteam',
 };
+
+/** The full name of a visible adult: it must appear, or the sweep would prove nothing. */
+const ADULT_NAME = 'Zqopenfirst Zqopenlast';
 
 /** Field names that are never public, whatever they hold. */
 const PRIVATE_FIELDS = [
@@ -89,12 +94,22 @@ describe('Privacy sweep of the public API', () => {
   let foreignOrgId: string;
   let mediaKey: string;
   let divisionId: string;
+  let teamId: string;
+  let fixtureId: string;
+  /** Ids of the players who may not be named: not even those are public. */
+  let unnamedIds: string[];
   const slug = uniqueSlug('sweep');
 
   /** Every public route as registered, with a request for the seeded organisation. */
   const PUBLIC_ROUTES: Record<string, (siteSlug: string) => string> = {
     '/v1/public/sites/:slug': (s) => `/v1/public/sites/${s}`,
     '/v1/public/sites/:slug/competitions': (s) => `/v1/public/sites/${s}/competitions`,
+    '/v1/public/sites/:slug/fixtures': (s) => `/v1/public/sites/${s}/fixtures`,
+    '/v1/public/sites/:slug/fixtures/:id': (s) => `/v1/public/sites/${s}/fixtures/${fixtureId}`,
+    '/v1/public/sites/:slug/divisions/:id/standings': (s) =>
+      `/v1/public/sites/${s}/divisions/${divisionId}/standings`,
+    '/v1/public/sites/:slug/teams': (s) => `/v1/public/sites/${s}/teams`,
+    '/v1/public/sites/:slug/teams/:id': (s) => `/v1/public/sites/${s}/teams/${teamId}`,
     '/v1/public/media/:key': () => `/v1/public/media/${mediaKey}`,
   };
 
@@ -119,7 +134,7 @@ describe('Privacy sweep of the public API', () => {
     mediaDir = await mkdtemp(join(tmpdir(), 'ss-media-sweep-'));
     app = await createApp(loadConfig({ ...process.env, MEDIA_DIR: mediaDir }));
     db = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
-    owner = await registerUser(app, SENTINELS['a member’s email']);
+    owner = await registerUser(app, SENTINELS['a member’s email'], SENTINELS['a member’s name']);
 
     const send = async (method: 'post' | 'put' | 'patch', path: string, body: object) => {
       const call = http()[method](`/v1/orgs${path}`);
@@ -150,8 +165,8 @@ describe('Privacy sweep of the public API', () => {
 
     const gender = SENTINELS['a player’s gender'];
     const adult = await add(`/${orgId}/players`, {
-      firstName: 'Open',
-      lastName: 'Adult',
+      firstName: ADULT_NAME.split(' ')[0],
+      lastName: ADULT_NAME.split(' ')[1],
       gender,
       dateOfBirth: SENTINELS['an adult’s date of birth'],
     });
@@ -170,7 +185,16 @@ describe('Privacy sweep of the public API', () => {
       dateOfBirth: SENTINELS['a child’s date of birth'],
     });
 
+    const unknownAge = await add(`/${orgId}/players`, {
+      firstName: SENTINELS['a player of unknown age in an age-group team'],
+      lastName: 'Player',
+      gender,
+    });
+    unnamedIds = [hidden, child, unknownAge];
+
     const home = await add(`/${orgId}/teams`, { ...team, name: 'Sweep Home' });
+    teamId = home;
+    const juniors = await add(`/${orgId}/teams`, { ...team, name: 'Juniors', ageGroup: 'U15' });
     const away = await add(`/${orgId}/teams`, { ...team, name: 'Sweep Away' });
     const competition = async (name: string, season: string, division: string) => {
       const id = await add(`/${orgId}/competitions`, { name, sport: 'football' });
@@ -180,8 +204,24 @@ describe('Privacy sweep of the public API', () => {
         endsOn: `${YEAR}-12-31`,
       });
       const division_ = await add(`/${orgId}/seasons/${seasonId}/divisions`, { name: division });
-      await send('put', `/${orgId}/divisions/${division_}/teams`, { teamIds: [home, away] });
+      await send('put', `/${orgId}/divisions/${division_}/teams`, {
+        teamIds: [home, away, juniors],
+      });
       return { id, seasonId, divisionId: division_ };
+    };
+    const played = async (division: string, kickoffDate: string) => {
+      const id = await add(`/${orgId}/divisions/${division}/fixtures`, {
+        round: 1,
+        homeTeamId: home,
+        awayTeamId: away,
+        kickoffDate,
+        kickoffTime: '15:00',
+      });
+      await send('put', `/${orgId}/fixtures/${id}/result`, {
+        home: { score: 1 },
+        away: { score: 0 },
+      });
+      return id;
     };
     const shown = await competition('Sweep Cup', 'Sweep Season', 'Sweep Division');
     divisionId = shown.divisionId;
@@ -190,33 +230,41 @@ describe('Privacy sweep of the public API', () => {
       SENTINELS['an archived competition’s season'],
       SENTINELS['an archived competition’s division'],
     );
+    // Earlier matches between the same teams: one is a past meeting, one is archived.
+    await played(divisionId, `${YEAR}-01-03`);
+    await played(archived.divisionId, `${YEAR}-01-04`);
     // No API archives a competition yet.
     await db.competition.update({ where: { id: archived.id }, data: { archivedAt: new Date() } });
 
-    // A played match with all three players in the squad, the lineup and the events.
-    const players = [adult, hidden, child];
+    // A played match with all four players in the squad, the lineup and the events.
+    const players = [adult, ...unnamedIds];
+    await send('put', `/${orgId}/seasons/${shown.seasonId}/teams/${juniors}/squad`, {
+      members: [{ playerId: unknownAge }],
+    });
     await send('put', `/${orgId}/seasons/${shown.seasonId}/teams/${home}/squad`, {
       members: players.map((playerId, i) => ({ playerId, shirtNumber: i + 1 })),
     });
-    const fixture = await add(`/${orgId}/divisions/${divisionId}/fixtures`, {
+    fixtureId = await add(`/${orgId}/divisions/${divisionId}/fixtures`, {
       round: 1,
       homeTeamId: home,
       awayTeamId: away,
       kickoffDate: `${YEAR}-01-10`,
       kickoffTime: '15:00',
     });
-    await send('put', `/${orgId}/fixtures/${fixture}/lineups/${home}`, {
+    await send('put', `/${orgId}/fixtures/${fixtureId}/lineups/${home}`, {
       entries: players.map((playerId) => ({ playerId, starter: true })),
     });
     for (const playerId of players) {
-      await add(`/${orgId}/fixtures/${fixture}/events`, {
+      await add(`/${orgId}/fixtures/${fixtureId}/events`, {
         type: 'goal',
         teamId: home,
         playerId,
+        // Everyone who may not be named is also somebody's assist.
+        secondaryPlayerId: players[(players.indexOf(playerId) + 1) % players.length],
         clockMs: 1000,
       });
     }
-    await send('post', `/${orgId}/fixtures/${fixture}/result/from-events`, {});
+    await send('post', `/${orgId}/fixtures/${fixtureId}/result/from-events`, {});
     await add(`/${orgId}/divisions/${divisionId}/adjustments`, {
       teamId: away,
       column: 'PTS',
@@ -276,9 +324,40 @@ describe('Privacy sweep of the public API', () => {
       expect(res.status).toBe(200);
       expect(res.body.length).toBeGreaterThan(0);
       expect(leaks(res.text)).toEqual([]);
+      expect(unnamedIds.filter((id) => res.text.includes(id))).toEqual([]);
       expect(res.headers['cache-control']).toMatch(/^public, max-age=\d+/);
       expect(res.headers['set-cookie']).toBeUndefined();
     });
+  });
+
+  // The other half of the proof: names do get out here, so the ones above were held back.
+  it('names the visible adult in the squad, the lineup and the timeline', async () => {
+    const team = JSON.parse((await raw(`/v1/public/sites/${slug}/teams/${teamId}`)).body) as {
+      squad: { player: { name: string } }[];
+    };
+    expect(team.squad.map((m) => m.player.name)).toEqual([ADULT_NAME]);
+    const match = JSON.parse(
+      (await raw(`/v1/public/sites/${slug}/fixtures/${fixtureId}`)).body,
+    ) as {
+      lineups: { home: { player: { name: string } | null }[] };
+      timeline: {
+        player: { name: string } | null;
+        secondaryPlayer: { name: string } | null;
+      }[];
+      pastMeetings: unknown[];
+    };
+    const names = (list: ({ name: string } | null)[]) => list.map((p) => p?.name ?? null);
+    expect(names(match.lineups.home.map((e) => e.player)).sort()).toEqual(
+      [ADULT_NAME, null, null, null].sort(),
+    );
+    expect(names(match.timeline.map((e) => e.player))).toEqual([ADULT_NAME, null, null, null]);
+    expect(names(match.timeline.map((e) => e.secondaryPlayer))).toEqual([
+      null,
+      null,
+      null,
+      ADULT_NAME,
+    ]);
+    expect(match.pastMeetings).toHaveLength(1);
   });
 
   it.each(Object.entries(PUBLIC_ROUTES).filter(([route]) => route.includes(':slug')))(

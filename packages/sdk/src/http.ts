@@ -90,6 +90,14 @@ export function resolveFetch(fetch: FetchLike | undefined): FetchLike {
 /** One path segment. */
 export const seg = encodeURIComponent;
 
+/** `?a=1&b=2` from the defined values (order kept), or '' when there are none. */
+export function qs(params: object = {}): string {
+  const parts = Object.entries(params as Record<string, string | number | boolean | undefined>)
+    .filter(([, v]) => v !== undefined)
+    .map(([k, v]) => `${seg(k)}=${seg(String(v))}`);
+  return parts.length > 0 ? `?${parts.join('&')}` : '';
+}
+
 /** The JSON body of a successful response; any other becomes an ApiError. */
 export async function readJson<T>(res: FetchResponseLike): Promise<T> {
   let text: string;

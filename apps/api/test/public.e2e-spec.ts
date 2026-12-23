@@ -1,10 +1,13 @@
 import { Logger, type INestApplication } from '@nestjs/common';
-import { PrismaClient } from '@ss/db';
+import { PrismaClient, tenantScoped } from '@ss/db';
 import Redis from 'ioredis';
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
+import { StandingsQueueService } from '../src/matches/standings-queue.service';
+import { PublicMatchesService } from '../src/public/public-matches.service';
+import type { PublicSiteCtx } from '../src/public/public-site.guard';
 import { PublicSitesService } from '../src/public/public-sites.service';
 import { bearer, listRoutes, registerUser, uniqueSlug, type RegisteredUser } from './helpers';
 
@@ -277,6 +280,792 @@ describe('Public API', () => {
       freeze(now);
       const [league] = await competitions();
       expect(league?.seasons.filter((s) => s.current).map((s) => s.name)).toEqual([expected]);
+    });
+  });
+
+  describe('match data', () => {
+    // Wednesday 1 July 2026, 14:00 in Harare; its day started at 22:00 UTC the day before.
+    const NOW = '2026-07-01T12:00:00Z';
+    const SEASON = { name: '2026', startsOn: '2026-03-01', endsOn: '2026-11-30' };
+    const FIXTURE_404 = { message: 'fixtures.notFound' };
+    const DIVISION_404 = { message: 'divisions.notFound' };
+    const TEAM_404 = { message: 'teams.notFound' };
+
+    interface Division {
+      competitionId: string;
+      seasonId: string;
+      divisionId: string;
+    }
+    interface FixtureRow {
+      id: string;
+      kickoffAt: string;
+      status: string;
+    }
+    interface Named {
+      id: string;
+      name: string;
+    }
+    interface LineupRow {
+      player: Named | null;
+      starter: boolean;
+      shirtNumber: number | null;
+      position: string | null;
+    }
+    interface MatchBody extends FixtureRow {
+      lineups: { home: LineupRow[]; away: LineupRow[] } | null;
+      timeline: {
+        type: string;
+        labelKey: string | null;
+        side: string;
+        minute: number;
+        player: Named | null;
+        secondaryPlayer: Named | null;
+      }[];
+      pastMeetings: FixtureRow[];
+    }
+    interface TeamBody extends Named {
+      divisions: { id: string; competitionName: string; seasonName: string; current: boolean }[];
+      squad: { player: Named; shirtNumber: number | null; position: string | null }[] | null;
+    }
+
+    let home: string;
+    let away: string;
+    let league: Division;
+
+    // The rows are written directly: the admin routes have their own suites.
+    const addTeam = async (name: string, more: object = {}): Promise<string> =>
+      (
+        await db.team.create({
+          data: { organisationId: orgId, name, sport: 'football', gender: 'MEN', ...more },
+        })
+      ).id;
+    async function addSeason(competitionId: string, dates = SEASON) {
+      const season = await db.season.create({
+        data: {
+          organisationId: orgId,
+          competitionId,
+          name: dates.name,
+          startsOn: new Date(dates.startsOn),
+          endsOn: new Date(dates.endsOn),
+        },
+      });
+      const division = await db.division.create({
+        data: { organisationId: orgId, seasonId: season.id, name: 'Premier' },
+      });
+      return { competitionId, seasonId: season.id, divisionId: division.id };
+    }
+    async function addCompetition(name: string, teamIds: string[]): Promise<Division> {
+      const { id } = await db.competition.create({
+        data: { organisationId: orgId, name, sport: 'football' },
+      });
+      const added = await addSeason(id);
+      await enter(added.divisionId, teamIds);
+      return added;
+    }
+    const enter = (divisionId: string, teamIds: string[]) =>
+      db.divisionEntry.createMany({
+        data: teamIds.map((teamId) => ({ organisationId: orgId, divisionId, teamId })),
+      });
+    const archive = (competitionId: string) =>
+      db.competition.update({ where: { id: competitionId }, data: { archivedAt: new Date() } });
+    const addFixture = async (kickoffAt: string, more: object = {}): Promise<string> =>
+      (
+        await db.fixture.create({
+          data: {
+            organisationId: orgId,
+            divisionId: league.divisionId,
+            round: 1,
+            homeTeamId: home,
+            awayTeamId: away,
+            kickoffAt: new Date(kickoffAt),
+            ...more,
+          },
+        })
+      ).id;
+    const addPlayer = async (firstName: string, more: object = {}): Promise<string> =>
+      (
+        await db.player.create({
+          data: {
+            organisationId: orgId,
+            firstName,
+            lastName: 'Moyo',
+            gender: 'UNDISCLOSED',
+            dateOfBirth: new Date('1995-05-05'),
+            ...more,
+          },
+        })
+      ).id;
+    const CHILD = { dateOfBirth: new Date('2014-05-05') };
+    const addToSquad = (playerId: string, teamId = home, more: object = {}) =>
+      db.squadMember.create({
+        data: { organisationId: orgId, seasonId: league.seasonId, teamId, playerId, ...more },
+      });
+    const addToLineup = (fixtureId: string, playerId: string, more: object = {}) =>
+      db.lineupEntry.create({
+        data: { organisationId: orgId, fixtureId, teamId: home, playerId, starter: true, ...more },
+      });
+    let seq = 0;
+    const addEvent = (fixtureId: string, more: object = {}) =>
+      db.matchEvent.create({
+        data: {
+          organisationId: orgId,
+          fixtureId,
+          seq: ++seq,
+          type: 'goal',
+          teamId: home,
+          clockMs: 0,
+          ...more,
+        },
+      });
+
+    const read = async <T>(path: string): Promise<T> =>
+      (await http().get(`${url()}${path}`).expect(200)).body as T;
+    const missing = async (path: string): Promise<unknown> =>
+      (await http().get(`${url()}${path}`).expect(404)).body;
+    const list = (query = '') =>
+      read<{ items: FixtureRow[]; nextCursor: string | null }>(`/fixtures${query}`);
+    const ids = async (query = ''): Promise<string[]> => (await list(query)).items.map((f) => f.id);
+    /** Follows the cursors to the end; `between` runs after the first page. */
+    async function pages(query: string, between?: () => Promise<unknown>): Promise<string[]> {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      for (let i = 0; i < 50; i++) {
+        const page: Awaited<ReturnType<typeof list>> = await list(
+          `${query}${cursor === null ? '' : `&cursor=${cursor}`}`,
+        );
+        seen.push(...page.items.map((f) => f.id));
+        cursor = page.nextCursor;
+        if (cursor === null) return seen;
+        if (i === 0) await between?.();
+      }
+      throw new Error('the pages never end');
+    }
+
+    beforeEach(async () => {
+      await patchSite({ published: true, showPlayers: true });
+      home = await addTeam('Home FC');
+      away = await addTeam('Away FC');
+      league = await addCompetition('League', [home, away]);
+      freeze(NOW);
+    });
+
+    describe('fixtures', () => {
+      it('shows exactly the public fields', async () => {
+        const venue = await db.venue.create({
+          data: {
+            organisationId: orgId,
+            name: 'Rufaro',
+            address: 'Mbare',
+            latitude: '-17.85',
+            longitude: '31.03',
+            capacity: 35000,
+          },
+        });
+        const juniors = await addTeam('Juniors', { ageGroup: 'U15', gender: 'MIXED' });
+        const id = await addFixture('2026-06-01T13:00:00Z', {
+          awayTeamId: juniors,
+          venueId: venue.id,
+          round: 3,
+          status: 'COMPLETED',
+          homeResult: { score: 2 },
+          awayResult: { score: 1 },
+          resultSource: 'MANUAL',
+        });
+        const fixture = {
+          id,
+          divisionId: league.divisionId,
+          divisionName: 'Premier',
+          competitionName: 'League',
+          sport: 'football',
+          round: 3,
+          home: { id: home, name: 'Home FC', gender: 'MEN', ageGroup: null, logoUrl: null },
+          away: { id: juniors, name: 'Juniors', gender: 'MIXED', ageGroup: 'U15', logoUrl: null },
+          venue: { name: 'Rufaro', address: 'Mbare', latitude: -17.85, longitude: 31.03 },
+          kickoffAt: '2026-06-01T13:00:00.000Z',
+          status: 'COMPLETED',
+          homeResult: { score: 2 },
+          awayResult: { score: 1 },
+        };
+        expect(await list()).toEqual({ items: [fixture], nextCursor: null });
+        expect(await read(`/fixtures/${id}`)).toEqual({
+          ...fixture,
+          lineups: null,
+          timeline: [],
+          pastMeetings: [],
+        });
+      });
+
+      it("upcoming keeps today's match after kickoff and drops yesterday's", async () => {
+        await addFixture('2026-06-30T21:59:59.999Z');
+        // The first moment of the day in Harare.
+        const early = await addFixture('2026-06-30T22:00:00Z');
+        const started = await addFixture('2026-07-01T10:00:00Z', { status: 'LIVE' });
+        const late = await addFixture('2026-07-02T10:00:00Z', { status: 'POSTPONED' });
+        for (const status of ['COMPLETED', 'CANCELLED', 'ABANDONED']) {
+          await addFixture('2026-07-01T11:00:00Z', { status });
+        }
+        expect(await ids('?view=upcoming')).toEqual([early, started, late]);
+        expect(await ids('?view=all')).toHaveLength(7);
+        expect(await ids()).toEqual(await ids('?view=all'));
+      });
+
+      it('results are newest first', async () => {
+        const status = 'COMPLETED';
+        const b = await addFixture('2026-05-02T13:00:00Z', { status });
+        const a = await addFixture('2026-05-01T13:00:00Z', { status });
+        const c = await addFixture('2026-05-03T13:00:00Z', { status });
+        await addFixture('2026-05-04T13:00:00Z');
+        expect(await ids('?view=results')).toEqual([c, b, a]);
+      });
+
+      describe.each([
+        ['upcoming', 'SCHEDULED'],
+        ['results', 'COMPLETED'],
+        ['all', 'SCHEDULED'],
+      ])('paging %s', (view, status) => {
+        const DAYS = ['2026-07-02', '2026-07-03', '2026-07-03', '2026-07-03', '2026-07-03'];
+        const seed = async (): Promise<string[]> => {
+          for (const day of [...DAYS, '2026-07-04']) {
+            await addFixture(`${day}T13:00:00Z`, { status });
+          }
+          return ids(`?view=${view}`);
+        };
+
+        it('neither repeats nor loses matches with equal kickoffs', async () => {
+          const all = await seed();
+          expect(new Set(all).size).toBe(6);
+          for (const limit of [1, 2, 3, 5, 6]) {
+            expect(await pages(`?view=${view}&limit=${limit}`)).toEqual(all);
+          }
+        });
+
+        it('pages without gaps when a match moves between pages', async () => {
+          for (const to of ['2026-07-01T13:00:00Z', '2026-07-09T13:00:00Z']) {
+            await db.fixture.deleteMany({ where: { organisationId: orgId } });
+            const all = await seed();
+            // The last match of the first page, which its cursor points at.
+            const moved = all[2] as string;
+            const seen = await pages(`?view=${view}&limit=3`, () =>
+              db.fixture.update({ where: { id: moved }, data: { kickoffAt: new Date(to) } }),
+            );
+            expect(seen.filter((id) => id !== moved)).toEqual(all.filter((id) => id !== moved));
+          }
+        });
+      });
+
+      it('filters by division and team, and shows nothing for what is not public', async () => {
+        const third = await addTeam('Third FC');
+        const cup = await addCompetition('Cup', [home, third]);
+        const gone = await addCompetition('Gone', [home, away]);
+        const l = await addFixture('2026-07-02T13:00:00Z');
+        const c = await addFixture('2026-07-03T13:00:00Z', {
+          divisionId: cup.divisionId,
+          homeTeamId: third,
+          awayTeamId: home,
+        });
+        await addFixture('2026-07-02T09:00:00Z', { divisionId: gone.divisionId });
+        await archive(gone.competitionId);
+
+        // A full page: the archived match, first by date, takes no place in it.
+        expect(await ids('?limit=2')).toEqual([l, c]);
+        expect(await ids(`?divisionId=${cup.divisionId}`)).toEqual([c]);
+        expect(await ids(`?teamId=${home}`)).toEqual([l, c]);
+        expect(await ids(`?teamId=${third}`)).toEqual([c]);
+        expect(await ids(`?teamId=${away}&divisionId=${cup.divisionId}`)).toEqual([]);
+
+        const mine = slug;
+        const theirs = { team: home, division: league.divisionId };
+        await newOrg();
+        await patchSite({ published: true });
+        const empty = { items: [], nextCursor: null };
+        for (const query of [
+          `divisionId=${theirs.division}`,
+          `teamId=${theirs.team}`,
+          'teamId=nobody',
+          'teamId=',
+          'divisionId=%00',
+          `divisionId=${encodeURIComponent("' OR 1=1 --")}`,
+          'teamId=a&teamId=b',
+          'teamId[not]=x',
+        ]) {
+          expect(await list(`?${query}`)).toEqual(empty);
+        }
+        slug = mine;
+        expect(await list(`?divisionId=${gone.divisionId}`)).toEqual(empty);
+      });
+
+      it.each([
+        ['view=past', 'fixtures.invalidView'],
+        ['view=', 'fixtures.invalidView'],
+        ['view=constructor', 'fixtures.invalidView'],
+        ['view=all&view=all', 'fixtures.invalidView'],
+        ['limit=0', 'fixtures.invalidLimit'],
+        ['limit=101', 'fixtures.invalidLimit'],
+        ['limit=-1', 'fixtures.invalidLimit'],
+        ['limit=1.5', 'fixtures.invalidLimit'],
+        ['limit=ten', 'fixtures.invalidLimit'],
+        ['limit=', 'fixtures.invalidLimit'],
+        ['cursor=', 'fixtures.invalidCursor'],
+        ['cursor=nope', 'fixtures.invalidCursor'],
+        ['cursor=a&cursor=b', 'fixtures.invalidCursor'],
+      ])('%s is 400 %s', async (query, message) => {
+        const res = await http().get(`${url()}/fixtures?${query}`).expect(400);
+        expect(res.body).toEqual({ message });
+        expect(res.headers['cache-control']).toBe('no-store');
+      });
+
+      it('has 20 a page unless asked, and at most 100', async () => {
+        await db.fixture.createMany({
+          data: Array.from({ length: 101 }, (_, i) => ({
+            organisationId: orgId,
+            divisionId: league.divisionId,
+            round: 1,
+            homeTeamId: home,
+            awayTeamId: away,
+            kickoffAt: new Date(Date.UTC(2026, 7, 1, 0, i)),
+          })),
+        });
+        expect(await ids()).toHaveLength(20);
+        expect(await ids('?limit=100')).toHaveLength(100);
+      });
+
+      it('asks the database the same number of times for one match as for many', async () => {
+        const counting = new PrismaClient({
+          datasourceUrl: process.env.DATABASE_URL,
+          log: [{ emit: 'event', level: 'query' }],
+        });
+        let queries = 0;
+        counting.$on('query', () => queries++);
+        const site: PublicSiteCtx = {
+          db: tenantScoped(counting, orgId),
+          orgId,
+          slug,
+          timezone: 'Africa/Harare',
+          showPlayers: true,
+        };
+        const count = async (): Promise<number> => {
+          queries = 0;
+          await app.get(PublicMatchesService).list(site, { limit: '100' });
+          return queries;
+        };
+        try {
+          await addFixture('2026-07-02T13:00:00Z');
+          await count();
+          const one = await count();
+          expect(one).toBeGreaterThan(0);
+          for (let i = 0; i < 8; i++) {
+            const teams = [await addTeam(`H${i}`), await addTeam(`A${i}`)];
+            const { divisionId } = await addCompetition(`Cup ${i}`, teams);
+            await addFixture('2026-07-03T13:00:00Z', {
+              divisionId,
+              homeTeamId: teams[0],
+              awayTeamId: teams[1],
+            });
+          }
+          expect(await count()).toBe(one);
+        } finally {
+          await counting.$disconnect();
+        }
+      });
+    });
+
+    it('a fixture, team or division of an archived competition is 404', async () => {
+      const [x, y] = [await addTeam('Old X'), await addTeam('Old Y')];
+      const old = await addCompetition('Old', [x, y]);
+      const fixture = await addFixture('2026-07-02T13:00:00Z', {
+        divisionId: old.divisionId,
+        homeTeamId: x,
+        awayTeamId: y,
+      });
+      const standings = `/divisions/${old.divisionId}/standings`;
+      await read(`/fixtures/${fixture}`);
+      await read(`/teams/${x}`);
+      await read(standings);
+      await archive(old.competitionId);
+      expect(await missing(`/fixtures/${fixture}`)).toEqual(FIXTURE_404);
+      expect(await missing(`/teams/${x}`)).toEqual(TEAM_404);
+      expect(await missing(standings)).toEqual(DIVISION_404);
+    });
+
+    it("a foreign org's id is 404, like one that cannot exist", async () => {
+      const fixture = await addFixture('2026-07-02T13:00:00Z');
+      const theirs = { fixture, team: home, division: league.divisionId };
+      await newOrg();
+      await patchSite({ published: true });
+      for (const id of [theirs.fixture, 'nope', '%00', 'a'.repeat(200), '..%2Fx']) {
+        expect(await missing(`/fixtures/${id}`)).toEqual(FIXTURE_404);
+      }
+      for (const id of [theirs.team, 'nope', '%00']) {
+        expect(await missing(`/teams/${id}`)).toEqual(TEAM_404);
+      }
+      for (const id of [theirs.division, 'nope', '%00']) {
+        expect(await missing(`/divisions/${id}/standings`)).toEqual(DIVISION_404);
+      }
+    });
+
+    describe('standings', () => {
+      const path = () => `/divisions/${league.divisionId}/standings`;
+      const row = (teamId: string, teamName: string, position: number) => ({
+        position,
+        teamId,
+        teamName,
+        values: { P: 1, PTS: 3 },
+        form: ['W'],
+        streak: 'W1',
+      });
+
+      it('a table shows its columns and point changes without the reason', async () => {
+        const rows = [row(home, 'Home FC', 1), row(away, 'Away FC', 2)];
+        await db.standingsSnapshot.create({
+          data: {
+            organisationId: orgId,
+            divisionId: league.divisionId,
+            sourceVersion: 0,
+            // More than the engine writes: none of the rest may get out.
+            tables: {
+              overall: rows.map((r) => ({ ...r, note: 'secret' })),
+              home: [],
+              away: [{ ...row(away, 'Away FC', 1), values: { P: 1, note: 'secret' } }],
+              notes: 'secret',
+            },
+            computedAt: new Date('2026-06-30T10:00:00Z'),
+          },
+        });
+        await db.standingAdjustment.create({
+          data: {
+            organisationId: orgId,
+            divisionId: league.divisionId,
+            teamId: away,
+            column: 'PTS',
+            delta: -3,
+            reason: 'Fielded a secret player',
+          },
+        });
+        const body = await read<{ columns: { key: string }[] }>(path());
+        expect(body).toEqual({
+          division: {
+            id: league.divisionId,
+            name: 'Premier',
+            seasonName: '2026',
+            competitionName: 'League',
+            sport: 'football',
+          },
+          columns: expect.any(Array),
+          tables: {
+            overall: rows,
+            home: [],
+            away: [{ ...row(away, 'Away FC', 1), values: { P: 1 } }],
+          },
+          computedAt: '2026-06-30T10:00:00.000Z',
+          teams: [
+            { id: away, name: 'Away FC', gender: 'MEN', ageGroup: null, logoUrl: null },
+            { id: home, name: 'Home FC', gender: 'MEN', ageGroup: null, logoUrl: null },
+          ],
+          adjustments: [{ teamId: away, column: 'PTS', delta: -3 }],
+        });
+        expect(body.columns).toContainEqual({
+          key: 'PTS',
+          labelKey: 'sports.football.column.PTS',
+          format: 'int',
+        });
+        for (const c of body.columns) {
+          expect(Object.keys(c).sort()).toEqual(['format', 'key', 'labelKey']);
+        }
+        expect(JSON.stringify(body)).not.toContain('secret');
+      });
+
+      it("shows the season's own columns when it has them", async () => {
+        const tableConfig = {
+          columns: [{ key: 'PTS', labelKey: 'Points', kind: 'sum', expr: 'W*2', format: 'int' }],
+          sort: [{ column: 'PTS', dir: 'desc' }],
+        };
+        await db.season.update({ where: { id: league.seasonId }, data: { tableConfig } });
+        expect(await read(path())).toMatchObject({
+          columns: [{ key: 'PTS', labelKey: 'Points', format: 'int' }],
+        });
+      });
+
+      it('leaves out point changes that no longer apply', async () => {
+        const left = await addTeam('Left the division');
+        for (const [teamId, column] of [
+          [left, 'PTS'],
+          [home, 'OLD'],
+          [home, 'PTS'],
+        ] as const) {
+          await db.standingAdjustment.create({
+            data: {
+              organisationId: orgId,
+              divisionId: league.divisionId,
+              teamId,
+              column,
+              delta: 1,
+              reason: 'x',
+            },
+          });
+        }
+        expect(await read(path())).toMatchObject({
+          adjustments: [{ teamId: home, column: 'PTS', delta: 1 }],
+        });
+      });
+
+      it('a division with no table yet returns tables null, and reading queues nothing', async () => {
+        const enqueue = jest.spyOn(StandingsQueueService.prototype, 'enqueue');
+        expect(await read(path())).toMatchObject({
+          tables: null,
+          computedAt: null,
+          adjustments: [],
+        });
+        expect(enqueue).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('teams', () => {
+      it('lists the teams of competitions that are not archived, by name', async () => {
+        const retired = await addTeam('Retired', { archivedAt: new Date() });
+        await enter(league.divisionId, [retired]);
+        await addTeam('Never entered');
+        const old = await addTeam('Old');
+        await archive((await addCompetition('Gone', [old, home])).competitionId);
+        await addCompetition('Cup', [home]);
+        const ref = { gender: 'MEN', ageGroup: null, logoUrl: null, sport: 'football' };
+        expect(await read('/teams')).toEqual([
+          { id: away, name: 'Away FC', ...ref },
+          { id: home, name: 'Home FC', ...ref },
+        ]);
+        expect(await missing(`/teams/${old}`)).toEqual(TEAM_404);
+      });
+
+      it('an archived team has no page but keeps its place in its matches', async () => {
+        const id = await addFixture('2026-06-01T13:00:00Z');
+        await db.team.update({ where: { id: away }, data: { archivedAt: new Date() } });
+        expect(await missing(`/teams/${away}`)).toEqual(TEAM_404);
+        expect(await read(`/fixtures/${id}`)).toMatchObject({ away: { name: 'Away FC' } });
+        expect(await read(`/divisions/${league.divisionId}/standings`)).toMatchObject({
+          teams: [{ id: away }, { id: home }],
+        });
+      });
+
+      it('shows a team with its divisions and current squad', async () => {
+        const venue = await db.venue.create({
+          data: { organisationId: orgId, name: 'Rufaro', address: null, latitude: 1, longitude: 2 },
+        });
+        await db.team.update({ where: { id: home }, data: { homeVenueId: venue.id } });
+        const last = await addSeason(league.competitionId, {
+          name: '2025',
+          startsOn: '2025-03-01',
+          endsOn: '2025-11-30',
+        });
+        await enter(last.divisionId, [home]);
+        const former = await addPlayer('Former');
+        await addToSquad(former, home, { seasonId: last.seasonId });
+        await archive((await addCompetition('Gone', [home])).competitionId);
+
+        const unnumbered = await addPlayer('Unnumbered');
+        const ten = await addPlayer('Ten', { displayName: 'Tenner' });
+        await addToSquad(unnumbered);
+        await addToSquad(ten, home, { shirtNumber: 10, position: 'FWD' });
+        await addToSquad(await addPlayer('Other'), away);
+        // The same player in a cup squad is still one player.
+        const cup = await addCompetition('Cup', [home]);
+        await addToSquad(ten, home, { seasonId: cup.seasonId, shirtNumber: 10, position: 'FWD' });
+
+        const division = { name: 'Premier', competitionName: 'League' };
+        expect(await read(`/teams/${home}`)).toEqual({
+          id: home,
+          name: 'Home FC',
+          gender: 'MEN',
+          ageGroup: null,
+          logoUrl: null,
+          sport: 'football',
+          homeVenue: { name: 'Rufaro', address: null },
+          divisions: [
+            {
+              id: cup.divisionId,
+              name: 'Premier',
+              competitionName: 'Cup',
+              seasonName: '2026',
+              current: true,
+            },
+            { id: league.divisionId, ...division, seasonName: '2026', current: true },
+            { id: last.divisionId, ...division, seasonName: '2025', current: false },
+          ],
+          squad: [
+            { player: { id: ten, name: 'Tenner' }, shirtNumber: 10, position: 'FWD' },
+            {
+              player: { id: unnumbered, name: 'Unnumbered Moyo' },
+              shirtNumber: null,
+              position: null,
+            },
+          ],
+        });
+      });
+
+      it('has no squad at all while players are not shown', async () => {
+        await addToSquad(await addPlayer('Open'));
+        expect((await read<TeamBody>(`/teams/${home}`)).squad).toHaveLength(1);
+        await db.siteSettings.update({
+          where: { organisationId: orgId },
+          data: { showPlayers: false },
+        });
+        expect((await read<TeamBody>(`/teams/${home}`)).squad).toBeNull();
+      });
+    });
+
+    describe('match page', () => {
+      it("a child's goal shows in the timeline without a name", async () => {
+        const id = await addFixture('2026-06-01T13:00:00Z', { status: 'LIVE' });
+        const child = await addPlayer('Child', CHILD);
+        const adult = await addPlayer('Adult');
+        await addEvent(id, { playerId: child, secondaryPlayerId: adult });
+        await addEvent(id, { playerId: adult, secondaryPlayerId: child, teamId: away });
+        const goal = { type: 'goal', labelKey: 'sports.football.action.goal', minute: 1 };
+        const named = { id: adult, name: 'Adult Moyo' };
+        const body = await read<MatchBody>(`/fixtures/${id}`);
+        expect(body.timeline).toEqual([
+          { ...goal, side: 'home', player: null, secondaryPlayer: named },
+          { ...goal, side: 'away', player: named, secondaryPlayer: null },
+        ]);
+        expect(JSON.stringify(body)).not.toContain(child);
+      });
+
+      it('voided events are left out', async () => {
+        const id = await addFixture('2026-06-01T13:00:00Z', { status: 'LIVE' });
+        await addEvent(id, { voidedAt: new Date() });
+        await addEvent(id, { type: 'yellowCard' });
+        const { timeline } = await read<MatchBody>(`/fixtures/${id}`);
+        expect(timeline.map((e) => e.type)).toEqual(['yellowCard']);
+      });
+
+      it('the minute is clock time rounded down plus one', async () => {
+        const id = await addFixture('2026-06-01T13:00:00Z', { status: 'LIVE' });
+        // Logged out of order: shown in clock order.
+        for (const clockMs of [5_400_000, 0, 59_999, 60_000]) await addEvent(id, { clockMs });
+        const { timeline } = await read<MatchBody>(`/fixtures/${id}`);
+        expect(timeline.map((e) => e.minute)).toEqual([1, 1, 2, 91]);
+      });
+
+      it('an event type the sport no longer has is still shown, without a label', async () => {
+        const id = await addFixture('2026-06-01T13:00:00Z', { status: 'LIVE' });
+        await addEvent(id, { type: 'constructor', data: { note: 'secret' } });
+        const body = await read<MatchBody>(`/fixtures/${id}`);
+        expect(body.timeline).toEqual([
+          {
+            type: 'constructor',
+            labelKey: null,
+            side: 'home',
+            minute: 1,
+            player: null,
+            secondaryPlayer: null,
+          },
+        ]);
+        expect(JSON.stringify(body)).not.toContain('secret');
+      });
+
+      it('a hidden player is missing from the squad and unnamed in the lineup', async () => {
+        const id = await addFixture('2026-06-01T13:00:00Z');
+        const open = await addPlayer('Open');
+        const hidden = await addPlayer('Hidden', { hiddenFromPublic: true });
+        await addToSquad(open, home, { shirtNumber: 7 });
+        await addToSquad(hidden, home, { shirtNumber: 9 });
+        await addToLineup(id, open, { starter: false, shirtNumber: 7 });
+        await addToLineup(id, hidden, { shirtNumber: 9, position: 'FWD' });
+
+        const team = await read<TeamBody>(`/teams/${home}`);
+        expect(team.squad?.map((m) => m.player.id)).toEqual([open]);
+        const body = await read<MatchBody>(`/fixtures/${id}`);
+        expect(body.lineups).toEqual({
+          home: [
+            { player: null, starter: true, shirtNumber: 9, position: 'FWD' },
+            {
+              player: { id: open, name: 'Open Moyo' },
+              starter: false,
+              shirtNumber: 7,
+              position: null,
+            },
+          ],
+          away: [],
+        });
+        for (const answer of [team, body]) expect(JSON.stringify(answer)).not.toContain(hidden);
+      });
+
+      it('a player of unknown age is unnamed once in any age-group squad, whatever the match', async () => {
+        const id = await addFixture('2026-06-01T13:00:00Z');
+        const unknown = await addPlayer('Unknown', { dateOfBirth: null });
+        await addToLineup(id, unknown);
+        const inLineup = async () =>
+          (await read<MatchBody>(`/fixtures/${id}`)).lineups?.home.map((e) => e.player);
+        expect(await inLineup()).toEqual([{ id: unknown, name: 'Unknown Moyo' }]);
+
+        // Blank is no age group.
+        await addToSquad(unknown, await addTeam('Blank', { ageGroup: '  ' }));
+        expect(await inLineup()).toEqual([{ id: unknown, name: 'Unknown Moyo' }]);
+
+        // Years ago, in a team and a competition that are both archived.
+        const juniors = await addTeam('Juniors', { ageGroup: 'U15', archivedAt: new Date() });
+        const gone = await addCompetition('Gone', [juniors]);
+        await addToSquad(unknown, juniors, { seasonId: gone.seasonId });
+        await archive(gone.competitionId);
+        expect(await inLineup()).toEqual([null]);
+      });
+
+      it("judges age by the date in the organisation's timezone", async () => {
+        const id = await addFixture('2026-06-01T13:00:00Z');
+        const player = await addPlayer('Almost', { dateOfBirth: new Date('2008-07-02') });
+        await addToLineup(id, player);
+        const names = async () =>
+          (await read<MatchBody>(`/fixtures/${id}`)).lineups?.home.map((e) => e.player?.name);
+        freeze('2026-07-01T21:59:00Z');
+        expect(await names()).toEqual([undefined]);
+        freeze('2026-07-01T22:01:00Z');
+        expect(await names()).toEqual(['Almost Moyo']);
+      });
+
+      it('while players are not shown, the lineup and timeline keep their shape', async () => {
+        const id = await addFixture('2026-06-01T13:00:00Z', { status: 'LIVE' });
+        const adult = await addPlayer('Adult');
+        await addToLineup(id, adult, { shirtNumber: 4 });
+        await addEvent(id, { playerId: adult });
+        await db.siteSettings.update({
+          where: { organisationId: orgId },
+          data: { showPlayers: false },
+        });
+        const body = await read<MatchBody>(`/fixtures/${id}`);
+        expect(body.lineups?.home).toEqual([
+          { player: null, starter: true, shirtNumber: 4, position: null },
+        ]);
+        expect(body.timeline).toMatchObject([{ type: 'goal', player: null }]);
+        expect(JSON.stringify(body)).not.toContain(adult);
+      });
+
+      it('past meetings are the last 5 completed matches between the two teams, either way round, before this kickoff', async () => {
+        const status = 'COMPLETED';
+        const swapped = { homeTeamId: away, awayTeamId: home, status };
+        const third = await addTeam('Third FC');
+        const gone = await addCompetition('Gone', [home, away]);
+        const cup = await addCompetition('Cup', [home, away]);
+        const expected: string[] = [];
+        for (let day = 1; day <= 6; day++) {
+          expected.unshift(
+            await addFixture(`2026-05-0${day}T13:00:00Z`, {
+              status,
+              ...(day % 2 === 0 ? swapped : {}),
+              ...(day === 3 ? { divisionId: cup.divisionId } : {}),
+            }),
+          );
+        }
+        await addFixture('2026-05-10T13:00:00Z');
+        await addFixture('2026-05-11T13:00:00Z', { status, awayTeamId: third });
+        await addFixture('2026-05-12T13:00:00Z', { status, divisionId: gone.divisionId });
+        await archive(gone.competitionId);
+        const id = await addFixture('2026-06-01T13:00:00Z', { status });
+        await addFixture('2026-06-01T13:00:00Z', { status });
+        await addFixture('2026-06-02T13:00:00Z', { status });
+        const { pastMeetings } = await read<MatchBody>(`/fixtures/${id}`);
+        expect(pastMeetings.map((f) => f.id)).toEqual(expected.slice(0, 5));
+        expect(Object.keys(pastMeetings[0] ?? {}).sort()).toEqual(
+          Object.keys((await list()).items[0] ?? {}).sort(),
+        );
+      });
     });
   });
 

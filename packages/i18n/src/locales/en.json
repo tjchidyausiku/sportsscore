@@ -203,6 +203,8 @@
   "fixtures.sameTeam": "A team can't play itself",
   "fixtures.invalidDate": "Enter a real date (YYYY-MM-DD) within the supported years",
   "fixtures.invalidCursor": "That page cursor is not valid",
+  "fixtures.invalidView": "Choose upcoming, results or all",
+  "fixtures.invalidLimit": "Ask for 1 to 100 fixtures at a time",
   "fixtures.useResultEndpoint": "Enter or correct the result to complete a fixture or change a completed one",
   "fixtures.invalidStatus": "The fixture can't change to that status",
   "fixtures.statusChanged": "The fixture status was changed by someone else. Reload and try again.",

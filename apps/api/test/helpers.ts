@@ -33,10 +33,11 @@ export interface RegisteredUser {
 export async function registerUser(
   app: INestApplication,
   email: string = uniqueEmail(),
+  displayName = 'Test User',
 ): Promise<RegisteredUser> {
   const res = await request(app.getHttpServer())
     .post('/v1/auth/register')
-    .send({ email, password: PASSWORD, displayName: 'Test User' })
+    .send({ email, password: PASSWORD, displayName })
     .expect(201);
   return res.body as RegisteredUser;
 }

@@ -127,7 +127,7 @@ function mapForeignKey(err: unknown): unknown {
  * Because it is a position and not a row reference, moving or deleting that row
  * between pages cannot make the next page skip or repeat anything.
  */
-function encodeCursor(row: { kickoffAt: Date; id: string }): string {
+export function encodeCursor(row: { kickoffAt: Date; id: string }): string {
   return Buffer.from(JSON.stringify({ k: row.kickoffAt.toISOString(), i: row.id })).toString(
     'base64url',
   );
@@ -136,7 +136,7 @@ function encodeCursor(row: { kickoffAt: Date; id: string }): string {
 /** Four-digit years only: extended years (+275760-..., -000001-...) are not storable. */
 const CURSOR_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-function decodeCursor(cursor: string): { kickoffAt: Date; id: string } {
+export function decodeCursor(cursor: string): { kickoffAt: Date; id: string } {
   const bad = new BadRequestException({ message: 'fixtures.invalidCursor' });
   if (!/^[A-Za-z0-9_-]{1,200}$/.test(cursor)) throw bad;
   let parsed: unknown;

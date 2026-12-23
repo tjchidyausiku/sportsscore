@@ -1,10 +1,16 @@
 import { Module } from '@nestjs/common';
+import { SportsModule } from '../sports/sports.module';
+import { PublicMatchesController } from './public-matches.controller';
+import { PublicMatchesService } from './public-matches.service';
 import { PublicSitesController } from './public-sites.controller';
 import { PublicSitesService } from './public-sites.service';
+import { PublicTeamsController } from './public-teams.controller';
+import { PublicTeamsService } from './public-teams.service';
 
 /** The API without a login: read-only, published organisations only. */
 @Module({
-  controllers: [PublicSitesController],
-  providers: [PublicSitesService],
+  imports: [SportsModule],
+  controllers: [PublicSitesController, PublicMatchesController, PublicTeamsController],
+  providers: [PublicSitesService, PublicMatchesService, PublicTeamsService],
 })
 export class PublicModule {}

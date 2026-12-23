@@ -2,6 +2,7 @@ import {
   ApiError,
   apiBase,
   NETWORK_ERROR,
+  qs,
   readJson,
   resolveFetch,
   seg,
@@ -148,13 +149,6 @@ export function createApiClient(options: ApiClientOptions) {
     return readJson<T>(res);
   }
 
-  /** `?a=1&b=2` from the defined values (order kept), or '' when there are none. */
-  const qs = (params: object = {}): string => {
-    const parts = Object.entries(params as Record<string, string | number | boolean | undefined>)
-      .filter(([, v]) => v !== undefined)
-      .map(([k, v]) => `${seg(k)}=${seg(String(v))}`);
-    return parts.length > 0 ? `?${parts.join('&')}` : '';
-  };
   const org = (orgId: string) => `/orgs/${seg(orgId)}`;
 
   const putLogo = (path: string, bytes: Uint8Array, contentType: string) =>

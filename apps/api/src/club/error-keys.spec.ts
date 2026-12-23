@@ -53,6 +53,8 @@ describe('club, sports and competitions error keys', () => {
       'fixtures.sameTeam',
       'fixtures.invalidDate',
       'fixtures.invalidCursor',
+      'fixtures.invalidView',
+      'fixtures.invalidLimit',
       'fixtures.useResultEndpoint',
       'fixtures.invalidStatus',
       'fixtures.statusChanged',

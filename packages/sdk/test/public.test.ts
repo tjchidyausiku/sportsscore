@@ -25,6 +25,25 @@ describe('createPublicClient', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it('reads fixtures, tables and teams', async () => {
+    const { client, fetch } = setup(async () => reply(200, {}));
+    const site = client.site('a');
+    await site.fixtures();
+    await site.fixtures({ view: 'results', divisionId: 'd/1', cursor: undefined, limit: 5 });
+    await site.fixture('f/1');
+    await site.standings('d/1');
+    await site.teams();
+    await site.team('t/1');
+    expect(fetch.mock.calls.map(([url]) => url.replace('http://api.test/v1/public', ''))).toEqual([
+      '/sites/a/fixtures',
+      '/sites/a/fixtures?view=results&divisionId=d%2F1&limit=5',
+      '/sites/a/fixtures/f%2F1',
+      '/sites/a/divisions/d%2F1/standings',
+      '/sites/a/teams',
+      '/sites/a/teams/t%2F1',
+    ]);
+  });
+
   it('only ever sends a GET without credentials', async () => {
     const { client, fetch } = setup(async () => reply(200, []));
     await client.site('a').get();

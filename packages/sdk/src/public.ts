@@ -2,13 +2,22 @@ import {
   apiBase,
   ApiError,
   NETWORK_ERROR,
+  qs,
   readJson,
   resolveFetch,
   seg,
   type FetchLike,
   type FetchResponseLike,
 } from './http';
-import type { OrgType } from './types';
+import type {
+  FixtureStatus,
+  OrgType,
+  Page,
+  SideResult,
+  StandingsTables,
+  TableColumn,
+  TeamGender,
+} from './types';
 
 /** A published organisation (`GET /v1/public/sites/:slug`). */
 export interface PublicSite {
@@ -59,6 +68,117 @@ export interface PublicCompetition {
   seasons: PublicSeason[];
 }
 
+/** A player the site may name. Anyone else is `null`, or left out of a list. */
+export interface PublicPlayer {
+  id: string;
+  name: string;
+}
+
+export interface PublicTeamRef {
+  id: string;
+  name: string;
+  gender: TeamGender;
+  /** null when the team has no age group. */
+  ageGroup: string | null;
+  logoUrl: string | null;
+}
+
+export interface PublicFixture {
+  id: string;
+  divisionId: string;
+  divisionName: string;
+  competitionName: string;
+  sport: string;
+  round: number;
+  home: PublicTeamRef;
+  away: PublicTeamRef;
+  venue: {
+    name: string;
+    address: string | null;
+    latitude: number | null;
+    longitude: number | null;
+  } | null;
+  /** UTC instant (ISO). Show it in the site's `timezone`. */
+  kickoffAt: string;
+  status: FixtureStatus;
+  homeResult: SideResult | null;
+  awayResult: SideResult | null;
+}
+
+export interface PublicFixturesQuery {
+  /**
+   * `upcoming`: not played yet, from the start of today, oldest first. `results`:
+   * completed, newest first. `all` (the default): everything, oldest first.
+   */
+  view?: 'upcoming' | 'results' | 'all';
+  divisionId?: string;
+  teamId?: string;
+  /** The previous page's `nextCursor`, unchanged. */
+  cursor?: string;
+  /** 1 to 100, default 20. */
+  limit?: number;
+}
+
+export interface PublicLineupEntry {
+  player: PublicPlayer | null;
+  starter: boolean;
+  shirtNumber: number | null;
+  position: string | null;
+}
+
+export interface PublicTimelineEvent {
+  type: string;
+  /** null when the sport no longer has this type of event. */
+  labelKey: string | null;
+  side: 'home' | 'away';
+  /** Starts at 1. */
+  minute: number;
+  /** null when nobody was recorded or the player may not be named. */
+  player: PublicPlayer | null;
+  secondaryPlayer: PublicPlayer | null;
+}
+
+export interface PublicMatch extends PublicFixture {
+  /** null when neither side has a lineup. */
+  lineups: { home: PublicLineupEntry[]; away: PublicLineupEntry[] } | null;
+  timeline: PublicTimelineEvent[];
+  /** Up to 5, newest first. */
+  pastMeetings: PublicFixture[];
+}
+
+export interface PublicStandings {
+  division: {
+    id: string;
+    name: string;
+    seasonName: string;
+    competitionName: string;
+    sport: string;
+  };
+  columns: Pick<TableColumn, 'key' | 'labelKey' | 'format'>[];
+  /** null until the table has been computed once. */
+  tables: StandingsTables | null;
+  computedAt: string | null;
+  teams: PublicTeamRef[];
+  /** Point changes made by the organisers, already part of the overall table. */
+  adjustments: { teamId: string; column: string; delta: number }[];
+}
+
+export type PublicTeamListItem = PublicTeamRef & { sport: string };
+
+export interface PublicTeam extends PublicTeamListItem {
+  homeVenue: { name: string; address: string | null } | null;
+  /** Newest season first. */
+  divisions: {
+    id: string;
+    name: string;
+    competitionName: string;
+    seasonName: string;
+    current: boolean;
+  }[];
+  /** The current season's; null while the site does not show players. */
+  squad: { player: PublicPlayer; shirtNumber: number | null; position: string | null }[] | null;
+}
+
 export interface PublicClientOptions {
   /** API origin, e.g. `http://localhost:4000`; the `/v1` prefix is added here. */
   baseUrl: string;
@@ -95,6 +215,13 @@ export function createPublicClient(options: PublicClientOptions) {
       return {
         get: () => get<PublicSite>(site),
         competitions: () => get<PublicCompetition[]>(`${site}/competitions`),
+        fixtures: (query?: PublicFixturesQuery) =>
+          get<Page<PublicFixture>>(`${site}/fixtures${qs(query)}`),
+        fixture: (id: string) => get<PublicMatch>(`${site}/fixtures/${seg(id)}`),
+        standings: (divisionId: string) =>
+          get<PublicStandings>(`${site}/divisions/${seg(divisionId)}/standings`),
+        teams: () => get<PublicTeamListItem[]>(`${site}/teams`),
+        team: (id: string) => get<PublicTeam>(`${site}/teams/${seg(id)}`),
       };
     },
   };
