@@ -21,6 +21,9 @@ function inline(over: Partial<SportDefinition> = {}): SportDefinition {
     key: 'inline',
     version: 1,
     nameKey: 'sports.inline',
+    clock: 'up',
+    notify: 'everyScore',
+    leaders: [],
     periods: { count: 2, minutes: 10 },
     positions: [
       { key: 'FWD', labelKey: 'p.fwd', group: 'FWD' },
@@ -134,6 +137,16 @@ describe('validateDefinition', () => {
   it('rejects allowedPositions naming an unknown position', () => {
     const a = inline().actions[0]!;
     expect(bad({ actions: [{ ...a, allowedPositions: ['NOPE'] }] })).toThrow();
+  });
+
+  it('rejects a leaders stat that no action produces', () => {
+    expect(bad({ leaders: [{ stat: 'goals', labelKey: 'l.goals' }] })).not.toThrow();
+    expect(bad({ leaders: [{ stat: 'shots', labelKey: 'l.shots' }] })).toThrow(/leaders/);
+    const a = inline().actions[0]!;
+    const assist = { ...a, effects: { secondaryPlayer: { assists: 1 } } };
+    expect(
+      bad({ actions: [assist], leaders: [{ stat: 'assists', labelKey: 'l.assists' }] }),
+    ).not.toThrow();
   });
 
   it('rejects non-positive periods', () => {

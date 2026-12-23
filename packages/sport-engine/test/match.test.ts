@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { MatchError, reduceMatch, sideResultSchema } from '../src';
+import { MatchError, liveScore, onField, reduceMatch, sideResultSchema } from '../src';
 import type { LineupInput, MatchEventInput, SportDefinition } from '../src';
+import { footballLike } from './fixtures/football-like';
 import { miniSport } from './fixtures/mini-sport';
 
 const MIN = 60000;
@@ -289,6 +290,161 @@ describe('reduceMatch', () => {
       expect(q1(95)).toBe(105);
       expect(q1(110)).toBe(120);
     });
+  });
+});
+
+describe('periods', () => {
+  const full = (events: MatchEventInput[], periodsPlayed?: number) =>
+    reduceMatch(footballLike, {
+      lineups: lineups(),
+      events,
+      ...(periodsPlayed === undefined ? {} : { periodsPlayed }),
+    });
+  const goal = (min: number, period: number) => ev('goal', 'home', min, { playerId: 'p1', period });
+
+  it('stoppage time is not extra time', () => {
+    expect(line(full([goal(93, 2)]), 'q1').minutesPlayed).toBe(90);
+  });
+
+  it('extra time counts when it was played without an event', () => {
+    expect(line(full([], 4), 'q1').minutesPlayed).toBe(120);
+  });
+
+  it('periodsPlayed never shortens the match the events show', () => {
+    expect(line(full([goal(100, 3)], 2), 'q1').minutesPlayed).toBe(105);
+    expect(line(full([], 1), 'q1').minutesPlayed).toBe(90);
+  });
+
+  it('a substitution at 45+2 splits 45 and 45', () => {
+    const s = full([ev('sub', 'home', 47, { playerId: 'p1', secondaryPlayerId: 'p2', period: 1 })]);
+    expect(line(s, 'p1').minutesPlayed).toBe(45);
+    expect(line(s, 'p2').minutesPlayed).toBe(45);
+  });
+
+  it('events are ordered by period, then clock, then seq', () => {
+    // p2 comes on at 47:00 of the first half and goes off again at 45:30 of the second.
+    const s = full([
+      ev('sub', 'home', 45.5, { playerId: 'p2', secondaryPlayerId: 'p1', period: 2 }),
+      ev('sub', 'home', 47, { playerId: 'p1', secondaryPlayerId: 'p2', period: 1 }),
+    ]);
+    expect(line(s, 'p2').minutesPlayed).toBe(0);
+    expect(line(s, 'p1').minutesPlayed).toBe(89);
+  });
+
+  it('refuses a period the sport cannot have', () => {
+    expect(key(() => full([goal(1, 0)]))).toBe('results.invalidPeriod');
+    expect(key(() => run([goal(1, 3)]))).toBe('results.invalidPeriod');
+    expect(
+      key(() => reduceMatch(miniSport, { lineups: lineups(), events: [], periodsPlayed: 3 })),
+    ).toBe('results.invalidPeriod');
+  });
+});
+
+describe('positions during the match', () => {
+  const squad = (): { home: LineupInput[]; away: LineupInput[] } => ({
+    home: [
+      { playerId: 'p1', starter: true, position: 'WA' },
+      { playerId: 'p2', starter: false, position: 'WA' },
+      { playerId: 'p3', starter: true, position: 'GS' },
+    ],
+    away: [],
+  });
+  const at = (events: MatchEventInput[]) => run(events, footballLike, squad());
+  const move = (min: number, position?: string) =>
+    ev('move', 'home', min, { playerId: 'p1', ...(position ? { position } : {}) });
+  const shot = (min: number, playerId = 'p1') => ev('shot', 'home', min, { playerId });
+
+  it('a move takes effect from its place on the clock, not its seq', () => {
+    expect(at([shot(20), move(10, 'GS')]).home.score).toBe(1);
+    expect(key(() => at([move(10, 'GS'), shot(5)]))).toBe('results.positionCannotScore');
+  });
+
+  it('a voided move changes nothing', () => {
+    expect(key(() => at([{ ...move(10, 'GS'), voided: true }, shot(20)]))).toBe(
+      'results.positionCannotScore',
+    );
+  });
+
+  it('a move needs a position of this sport', () => {
+    expect(key(() => at([move(10)]))).toBe('results.positionRequired');
+    expect(key(() => at([move(10, 'XX')]))).toBe('results.positionRequired');
+  });
+
+  it('a substitute takes the position of the player going off', () => {
+    const sub = ev('sub', 'home', 10, { playerId: 'p3', secondaryPlayerId: 'p2' });
+    const s = at([sub, shot(20, 'p2')]);
+    expect(line(s, 'p2')).toMatchObject({ position: 'WA', stats: { goals: 1 } });
+  });
+});
+
+describe('liveScore', () => {
+  it('counts own goals for the other side, without needing lineups or players', () => {
+    expect(
+      liveScore(miniSport, [
+        ev('goal', 'home', 1, { playerId: 'nobody' }),
+        ev('goal', 'home', 2),
+        ev('own-goal', 'home', 3, { playerId: 'p1' }),
+        ev('goal', 'away', 4, { voided: true }),
+      ]),
+    ).toEqual({ home: 2, away: 1 });
+  });
+
+  it('survives unknown actions and bad values', () => {
+    expect(
+      liveScore(miniSport, [
+        ev('nope', 'home', 1),
+        ev('constructor', 'home', 1),
+        ev('goal', 'middle' as 'home', 1),
+        { ...ev('goal', 'away', 1), period: -3, clockMs: Number.NaN },
+      ]),
+    ).toEqual({ home: 0, away: 1 });
+  });
+});
+
+describe('onField', () => {
+  const squad = {
+    home: [
+      { playerId: 'p1', starter: true, position: 'GS' },
+      { playerId: 'p2', starter: false },
+      { playerId: 'p3', starter: true, position: 'WA' },
+    ],
+    away: [{ playerId: 'q1', starter: true }],
+  };
+
+  it('shows who is on, who was sent off and where each one plays now', () => {
+    const state = onField(footballLike, {
+      lineups: squad,
+      events: [
+        ev('red', 'away', 30, { playerId: 'q1' }),
+        ev('sub', 'home', 20, { playerId: 'p1', secondaryPlayerId: 'p2' }),
+        ev('move', 'home', 25, { playerId: 'p3', position: 'GS' }),
+      ],
+    });
+    expect(state.home).toEqual([
+      { playerId: 'p1', on: false, sentOff: false, position: 'GS' },
+      { playerId: 'p2', on: true, sentOff: false, position: 'GS' },
+      { playerId: 'p3', on: true, sentOff: false, position: 'GS' },
+    ]);
+    expect(state.away).toEqual([{ playerId: 'q1', on: false, sentOff: true }]);
+  });
+
+  it('skips what it cannot apply instead of throwing', () => {
+    const state = onField(footballLike, {
+      lineups: { home: squad.home } as { home: LineupInput[]; away: LineupInput[] },
+      events: [
+        ev('nope', 'home', 1),
+        ev('red', 'away', 2, { playerId: 'q1' }),
+        ev('red', 'home', 3, { playerId: 'stranger' }),
+        ev('move', 'home', 4, { playerId: 'p3', position: 'XX' }),
+        ev('red', 'home', 5, { playerId: 'p1', period: 0 }),
+      ],
+    });
+    expect(state.away).toEqual([]);
+    expect(state.home.map((p) => [p.playerId, p.on, p.position])).toEqual([
+      ['p1', false, 'GS'],
+      ['p2', false, undefined],
+      ['p3', true, 'WA'],
+    ]);
   });
 });
 

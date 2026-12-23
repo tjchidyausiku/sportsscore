@@ -72,6 +72,9 @@ const tugofwar: SportDefinition = {
   key: 'tugofwar',
   version: 1,
   nameKey: 'sports.tugofwar',
+  clock: 'up',
+  notify: 'everyScore',
+  leaders: [],
   periods: { count: 1, minutes: 10 },
   positions: [{ key: 'anchor', labelKey: 'sports.tugofwar.position.anchor', group: 'anchor' }],
   actions: [

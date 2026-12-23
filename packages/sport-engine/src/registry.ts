@@ -62,6 +62,15 @@ export function validateDefinition(def: SportDefinition): void {
     }
   }
 
+  const playerStats = new Set(
+    def.actions.flatMap((a) =>
+      Object.keys({ ...a.effects.player, ...a.effects.secondaryPlayer }),
+    ),
+  );
+  for (const l of def.leaders) {
+    if (!playerStats.has(l.stat)) fail(def, `leaders stat "${l.stat}" comes from no action`);
+  }
+
   checkKeys(def, 'table columns', def.table.columns.map((c) => c.key));
 
   const zero = (): SideResult => {

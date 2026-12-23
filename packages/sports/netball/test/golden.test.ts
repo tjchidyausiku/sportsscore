@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { MatchError, computeStandings, reduceMatch } from '@ss/sport-engine';
-import type { CompletedMatch, FantasyContext, PlayerLine } from '@ss/sport-engine';
+import { MatchError, computeStandings, onField, reduceMatch } from '@ss/sport-engine';
+import type { CompletedMatch, FantasyContext, MatchEventInput, PlayerLine } from '@ss/sport-engine';
 import { netball } from '../src';
 
 const m = (id: string, day: number, h: string, hs: number, a: string, as: number): CompletedMatch => ({
@@ -44,6 +44,58 @@ describe('netball scoring positions', () => {
   it('a goal by a WA throws results.positionCannotScore', () => {
     expect(() => run('WA')).toThrow(MatchError);
     expect(() => run('WA')).toThrow('results.positionCannotScore');
+  });
+});
+
+describe('netball position changes', () => {
+  const lineups = {
+    home: [
+      { playerId: 'wa', starter: true, position: 'WA' },
+      { playerId: 'ga', starter: true, position: 'GA' },
+      { playerId: 'bench', starter: false, position: 'GS' },
+    ],
+    away: [],
+  };
+  const at = (
+    seq: number,
+    type: string,
+    playerId: string,
+    extra: Partial<MatchEventInput> = {},
+  ): MatchEventInput => ({
+    id: `e${seq}`,
+    seq,
+    type,
+    side: 'home',
+    playerId,
+    clockMs: seq * 60000,
+    ...extra,
+  });
+  const run = (events: MatchEventInput[]) => reduceMatch(netball, { lineups, events });
+  const toGS = (seq: number) => at(seq, 'positionChange', 'wa', { position: 'GS' });
+
+  it('a goal counts after a player moves to GS', () => {
+    const s = run([toGS(1), at(2, 'goal', 'wa')]);
+    expect(s.home.score).toBe(1);
+    expect(s.players.find((p) => p.playerId === 'wa')?.position).toBe('WA');
+  });
+
+  it('the same goal before the move throws results.positionCannotScore', () => {
+    expect(() => run([at(1, 'goal', 'wa'), toGS(2)])).toThrow('results.positionCannotScore');
+  });
+
+  it('a position change needs a position', () => {
+    expect(() => run([at(1, 'positionChange', 'wa')])).toThrow('results.positionRequired');
+  });
+
+  it('a substitute takes the bib of the player going off', () => {
+    const events = [at(1, 'substitution', 'wa', { secondaryPlayerId: 'bench' })];
+    expect(() => run([...events, at(2, 'goal', 'bench')])).toThrow('results.positionCannotScore');
+    expect(onField(netball, { lineups, events }).home[2]).toEqual({
+      playerId: 'bench',
+      on: true,
+      sentOff: false,
+      position: 'WA',
+    });
   });
 });
 

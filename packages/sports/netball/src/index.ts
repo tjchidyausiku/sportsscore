@@ -2,6 +2,7 @@ import type { ActionType, SportDefinition, TableColumn } from '@ss/sport-engine'
 
 const k = 'netball';
 const pos = (key: string) => ({ key, labelKey: `sports.${k}.position.${key}`, group: key });
+const leader = (stat: string) => ({ stat, labelKey: `sports.${k}.leader.${stat}` });
 const act = (key: string, rest: Omit<ActionType, 'key' | 'labelKey'>): ActionType => ({
   key,
   labelKey: `sports.${k}.action.${key}`,
@@ -24,9 +25,12 @@ const stat = (key: string, stat: string): ActionType =>
 
 export const netball: SportDefinition = {
   key: k,
-  version: 1,
+  version: 2,
   nameKey: `sports.${k}`,
   periods: { count: 4, minutes: 15, overtimeMinutes: 7 },
+  clock: 'down',
+  notify: 'periodEnd',
+  leaders: [leader('goals'), leader('intercepts')],
   positions: ['GS', 'GA', 'WA', 'C', 'WD', 'GD', 'GK'].map(pos),
   actions: [
     act('goal', {
@@ -38,6 +42,7 @@ export const netball: SportDefinition = {
     stat('missedShot', 'missedShots'),
     stat('intercept', 'intercepts'),
     stat('rebound', 'rebounds'),
+    act('positionChange', { requiresPlayer: true, secondary: null, setsPosition: true, effects: {} }),
     act('substitution', { requiresPlayer: true, secondary: 'subOn', substitution: true, effects: {} }),
   ],
   sideFields: [],
