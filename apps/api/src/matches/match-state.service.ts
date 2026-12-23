@@ -12,12 +12,8 @@ const MAX_CLOCK_RUN_MS = 3 * 60 * 60 * 1000;
 export class MatchStateService {
   constructor(@Inject(SPORT_REGISTRY) private readonly registry: SportRegistry) {}
 
-  /**
-   * Recalculates the live score from the events, raises the match's revision and
-   * returns it; the first call creates the row. Call it after the writes, in their
-   * transaction, while it holds the fixture's row lock.
-   */
-  async touchState(tx: TenantTx, ctx: ClubCtx, fixtureId: string): Promise<number> {
+  /** The score that the unvoided events make; 404 when the fixture is missing. Only reads. */
+  async liveScoreOf(tx: TenantTx, fixtureId: string): Promise<{ home: number; away: number }> {
     const fixture = await tx.fixture.findUnique({
       where: { id: fixtureId },
       select: { divisionId: true, homeTeamId: true },
@@ -26,13 +22,21 @@ export class MatchStateService {
     const key = await sportOfDivision(tx, fixture.divisionId);
     // A sport that is no longer registered has no score, but its fixtures can still be moved.
     const sport = this.registry.list().find((s) => s.key === key);
+    if (!sport) return { home: 0, away: 0 };
     const events = await tx.matchEvent.findMany({ where: { fixtureId, voidedAt: null } });
-    const score = sport
-      ? liveScore(
-          sport,
-          events.map((e) => toEventInput(e, fixture.homeTeamId)),
-        )
-      : { home: 0, away: 0 };
+    return liveScore(
+      sport,
+      events.map((e) => toEventInput(e, fixture.homeTeamId)),
+    );
+  }
+
+  /**
+   * Recalculates the live score from the events, raises the match's revision and
+   * returns it; the first call creates the row. Call it after the writes, in their
+   * transaction, while it holds the fixture's row lock.
+   */
+  async touchState(tx: TenantTx, ctx: ClubCtx, fixtureId: string): Promise<number> {
+    const score = await this.liveScoreOf(tx, fixtureId);
     const data = { homeScore: score.home, awayScore: score.away };
     const { revision } = await tx.matchState.upsert({
       where: { fixtureId },

@@ -622,6 +622,43 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       expect(done.state).toMatchObject({ status: 'COMPLETED', holder: null });
       expect((await footprint(m)).homeResult).toEqual({ score: 0 });
     });
+
+    it('a sign-off never takes the match: after finishing, another phone signs freely', async () => {
+      const m = await mkMatch();
+      await sync(m, wholeMatch(m));
+      const mine = await sync(m, [signOff('HOME_CAPTAIN', 'H One')]);
+      expect(outcomes(mine)).toEqual(['applied']);
+      expect(mine.state.holder).toBeNull();
+      const theirs = await sync(m, [signOff('AWAY_CAPTAIN', 'A Two')], B, owner);
+      expect(outcomes(theirs)).toEqual(['applied']);
+      expect(theirs.state.holder).toBeNull();
+      expect(theirs.state.signOffs.map((s) => s.name)).toEqual(['H One', 'A Two']);
+      // The next phone corrects the match without having to take it over.
+      const next = await sync(m, [goal(m)], B, owner);
+      expect(next.state.holder?.deviceId).toBe('phone-b');
+    });
+
+    it('finish and sign-offs in one batch leave the match free', async () => {
+      const m = await mkMatch();
+      const body = await sync(m, [...wholeMatch(m), signOff(), signOff('HOME_CAPTAIN')]);
+      expect(body.results.every((r) => r.outcome === 'applied')).toBe(true);
+      expect(body.state.holder).toBeNull();
+      expect(body.state.signOffs).toHaveLength(2);
+    });
+
+    it('a sign-off is refused while another phone holds the match, and keeps its own hold', async () => {
+      const m = await mkMatch();
+      const ops = wholeMatch(m);
+      await sync(m, ops);
+      // A correction takes the finished match again, also together with a sign-off.
+      const held = await sync(m, [signOff(), op('void', { eventOpId: ops[3]?.opId })]);
+      expect(outcomes(held)).toEqual(['applied', 'applied']);
+      expect(held.state.holder?.deviceId).toBe('phone-a');
+      expect(await refused(m, [signOff()], B, owner)).toBe('Scorer Sibanda');
+      const own = await sync(m, [signOff()]);
+      expect(outcomes(own)).toEqual(['applied']);
+      expect(own.state.holder?.deviceId).toBe('phone-a');
+    });
   });
 
   describe('sync: the clock, the result and the sign-off', () => {
@@ -673,6 +710,29 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       const other = await mkMatch();
       await setStatus(other, 'ABANDONED');
       expect(outcomes(await sync(other, [clock()]))).toEqual(['rejected scoring.finished']);
+    });
+
+    it('finish does not complete a match that an admin abandoned', async () => {
+      const m = await mkMatch();
+      await sync(m, [lineup(m), clock(), goal(m)]);
+      await setStatus(m, 'ABANDONED');
+      const before = await footprint(m);
+      const body = await sync(m, [op('finish')]);
+      expect(outcomes(body)).toEqual(['rejected scoring.finished']);
+      expect(body.state).toMatchObject({ status: 'ABANDONED', resultSource: null });
+      expect(await footprint(m)).toMatchObject({
+        status: 'ABANDONED',
+        homeResult: null,
+        version: before.version,
+        jobs: before.jobs,
+        audits: before.audits,
+        stats: 0,
+      });
+      // On the web an admin still can.
+      await http()
+        .post(`/v1/orgs/${orgId}/fixtures/${m.fixtureId}/result/from-events`)
+        .set(...as(owner))
+        .expect(200);
     });
 
     it('a typed result is not overwritten by finish', async () => {
@@ -894,6 +954,21 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       const { squads } = await getPack(m);
       expect(squads.home.map((p) => p.playerId).sort()).toEqual([m.p1, m.p2].sort());
       expect(squads.away.map((p) => p.playerId)).toEqual([m.q1]);
+    });
+
+    it('a match without a saved state shows the score of its events, and reading saves nothing', async () => {
+      const m = await mkMatch();
+      const undone = goal(m);
+      await sync(m, [goal(m), goal(m), undone, op('void', { eventOpId: undone.opId })]);
+      // As a match scored before match states existed.
+      await db.matchState.delete({ where: { fixtureId: m.fixtureId } });
+      const score = { homeScore: 2, awayScore: 0 };
+      expect((await getPack(m)).state).toMatchObject({ ...score, revision: 0, holder: null });
+      expect((await sync(m, [])).state).toMatchObject(score);
+      expect(await db.matchState.count({ where: { fixtureId: m.fixtureId } })).toBe(0);
+      // Taking the match saves a state, with the right score even if nothing is applied.
+      const held = await sync(m, [goal(m, { type: 'nope' })]);
+      expect(held.state).toMatchObject({ ...score, holder: { deviceId: 'phone-a' } });
     });
 
     it('the pack holds no date of birth', async () => {

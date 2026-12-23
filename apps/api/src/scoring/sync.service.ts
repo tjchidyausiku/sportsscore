@@ -49,6 +49,9 @@ const FORBIDDEN = 'orgs.forbidden';
 /** The answers that mean "this operation is wrong", whenever it is sent. */
 const REJECTING = [400, 403, 404, 409];
 
+/** A lineup may come from any phone, and a sign-off changes nothing that is being scored. */
+const takesMatch = (op: ScoringOp): boolean => op.kind !== 'lineup' && op.kind !== 'signOff';
+
 /** Another phone holds the match. It ends the batch: it is not the operation that is wrong. */
 class TakenOverException extends ConflictException {
   constructor(holderName: string) {
@@ -73,7 +76,7 @@ interface Batch {
   serverTime: (at: number) => Date;
   /** The sender may do more than set lineups. */
   mayScore: boolean;
-  /** It does more than set lineups, so its phone must hold the match. */
+  /** It does more than set lineups, so no other phone may hold the match. */
   scores: boolean;
 }
 
@@ -136,15 +139,16 @@ export class SyncService {
 
   /**
    * Refuses the batch when another phone holds the match, unless it takes over.
-   * Otherwise its phone holds the match from here on. A batch that was answered
-   * before does not take a free match: it may be the one that finished it.
+   * Otherwise its phone holds the match from here on, unless the batch has nothing
+   * new that takes a free match: it may only sign off, or be a repeat of the batch
+   * that finished the match.
    */
   private enter(batch: Batch, ops: readonly ScoringOp[], takeOver: boolean): Promise<void> {
     return batch.ctx.db.$transaction(async (tx) => {
       await lockFixture(tx, batch.fixtureId);
       if (takeOver && (await this.otherHolder(tx, batch)) !== null) return this.claim(tx, batch);
       await this.assertHolder(tx, batch);
-      const opIds = new Set(ops.filter((op) => op.kind !== 'lineup').map((op) => op.opId));
+      const opIds = new Set(ops.filter(takesMatch).map((op) => op.opId));
       const known = await tx.scoringOp.count({
         where: { fixtureId: batch.fixtureId, opId: { in: [...opIds] } },
       });
@@ -170,10 +174,17 @@ export class SyncService {
   private async claim(tx: TenantTx, batch: Batch): Promise<void> {
     const { ctx, fixtureId, deviceId } = batch;
     const holder = { deviceId, scorerUserId: ctx.userId };
-    await tx.matchState.upsert({
-      where: { fixtureId },
-      create: { organisationId: ctx.orgId, fixtureId, ...holder },
-      update: holder,
+    const { count } = await tx.matchState.updateMany({ where: { fixtureId }, data: holder });
+    if (count > 0) return;
+    const score = await this.states.liveScoreOf(tx, fixtureId);
+    await tx.matchState.create({
+      data: {
+        organisationId: ctx.orgId,
+        fixtureId,
+        homeScore: score.home,
+        awayScore: score.away,
+        ...holder,
+      },
     });
   }
 
@@ -205,7 +216,7 @@ export class SyncService {
       const before = await this.findAnswer(tx, fixtureId, op.opId);
       if (before) throw new AlreadyAnswered(before);
       // A finish earlier in the batch, or an admin, may have released the match.
-      if (op.kind !== 'lineup') await this.claim(tx, batch);
+      if (takesMatch(op)) await this.claim(tx, batch);
       await this.apply(tx, batch, op, bumped[0]?.version ?? 0);
       await tx.scoringOp.create({
         data: { organisationId: ctx.orgId, fixtureId, opId: op.opId, kind: op.kind },
@@ -267,7 +278,9 @@ export class SyncService {
         await this.events.voidEventIn(tx, ctx, fixtureId, await this.eventToVoid(tx, batch, op));
         return;
       case 'finish': {
-        const { resultSource } = await this.fixtureOf(tx, fixtureId);
+        const { status, resultSource } = await this.fixtureOf(tx, fixtureId);
+        // An admin decided this; a phone that was offline must not undo it.
+        if (status === 'ABANDONED') throw new ConflictException({ message: FINISHED });
         if (resultSource === 'MANUAL') throw new ConflictException({ message: RESULT_ENTERED });
         return this.results.finishIn(tx, ctx, fixtureId, resultsVersion);
       }

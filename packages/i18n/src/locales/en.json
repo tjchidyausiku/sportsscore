@@ -236,7 +236,7 @@
   "results.positionCannotScore": "A player in that position cannot do this",
   "results.invalidPeriod": "That period does not exist in this sport",
   "results.positionRequired": "A position change needs one of the positions of this sport",
-  "scoring.finished": "This match is over, so its clock can't change",
+  "scoring.finished": "This match is over, so that can no longer change",
   "scoring.invalid": "The match data sent by the phone could not be read. Update the app and try again.",
   "scoring.invalidRange": "Choose a last day that is on or after the first, at most 31 days later",
   "scoring.notFinished": "A match can be signed off only once it is finished",

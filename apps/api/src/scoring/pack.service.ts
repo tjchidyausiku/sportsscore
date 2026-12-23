@@ -11,6 +11,7 @@ import {
 } from '../competitions/fixtures.service';
 import { divisionOfFixture } from '../matches/common';
 import { toEventView, type EventView } from '../matches/events.service';
+import { MatchStateService } from '../matches/match-state.service';
 import type { ScoringFixturesQuery } from './dto';
 
 export interface ScoringFixture extends FixtureView {
@@ -79,6 +80,8 @@ export async function scorerName(db: TenantTx, userId: string | null): Promise<s
 
 @Injectable()
 export class PackService {
+  constructor(private readonly states: MatchStateService) {}
+
   /** The fixtures that kick off from the day `from` to the day `to`, both included. */
   async fixtures(ctx: ClubCtx, query: ScoringFixturesQuery): Promise<ScoringFixture[]> {
     const timeZone = await orgTimezone(ctx);
@@ -202,6 +205,10 @@ export class PackService {
   private async readState(tx: TenantTx, fixtureId: string): Promise<ScoringState> {
     const fixture = await readFixtureView(tx, fixtureId);
     const state = await tx.matchState.findUnique({ where: { fixtureId } });
+    // Matches scored before states were kept have events, but no state until their next change.
+    const score = state
+      ? { home: state.homeScore, away: state.awayScore }
+      : await this.states.liveScoreOf(tx, fixtureId);
     const lineups = await tx.lineupEntry.findMany({
       where: { fixtureId },
       orderBy: [{ starter: 'desc' }, { shirtNumber: 'asc' }, { playerId: 'asc' }],
@@ -235,8 +242,8 @@ export class PackService {
       elapsedMs: state?.elapsedMs ?? 0,
       serverNow,
       anchorAt: state?.anchorAt ?? serverNow,
-      homeScore: state?.homeScore ?? 0,
-      awayScore: state?.awayScore ?? 0,
+      homeScore: score.home,
+      awayScore: score.away,
       resultSource: fixture.resultSource,
       holder,
       lineups: { home: lineupOf(fixture.home.id), away: lineupOf(fixture.away.id) },
