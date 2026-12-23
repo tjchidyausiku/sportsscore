@@ -1008,6 +1008,77 @@ describe('Public API', () => {
         expect(await inLineup()).toEqual([null]);
       });
 
+      describe('a player who is in no squad of an age-group team, but played for one', () => {
+        let juniors: string;
+        let juniorMatch: string;
+        let seniorMatch: string;
+
+        beforeEach(async () => {
+          juniors = await addTeam('Juniors', { ageGroup: 'U15' });
+          juniorMatch = await addFixture('2026-05-01T13:00:00Z', { awayTeamId: juniors });
+          seniorMatch = await addFixture('2026-06-01T13:00:00Z', { status: 'LIVE' });
+        });
+
+        /** Puts the player in a senior squad, lineup and timeline; reads every place that could name them. */
+        async function shownNames(playerId: string): Promise<(string | null | undefined)[]> {
+          await addToSquad(playerId);
+          await addToLineup(seniorMatch, playerId);
+          await addEvent(seniorMatch, { playerId, secondaryPlayerId: playerId });
+          const team = await read<TeamBody>(`/teams/${home}`);
+          const senior = await read<MatchBody>(`/fixtures/${seniorMatch}`);
+          const junior = await read<MatchBody>(`/fixtures/${juniorMatch}`);
+          const names = [
+            team.squad?.[0]?.player.name ?? null,
+            senior.lineups?.home[0]?.player?.name ?? null,
+            senior.timeline[0]?.player?.name ?? null,
+            senior.timeline[0]?.secondaryPlayer?.name ?? null,
+            ...[...(junior.lineups?.home ?? []), ...(junior.lineups?.away ?? [])].map(
+              (e) => e.player?.name ?? null,
+            ),
+            ...junior.timeline.flatMap((e) => [
+              e.player?.name ?? null,
+              e.secondaryPlayer?.name ?? null,
+            ]),
+          ];
+          if (names.every((n) => n === null)) {
+            expect(JSON.stringify([team, senior, junior])).not.toContain(playerId);
+          }
+          return names;
+        }
+        const NOBODY = { dateOfBirth: null };
+
+        it('is unnamed everywhere after a lineup, when their age is unknown', async () => {
+          const player = await addPlayer('Unknown', NOBODY);
+          await addToLineup(juniorMatch, player, { teamId: juniors });
+          expect(await shownNames(player)).toEqual([null, null, null, null, null]);
+        });
+
+        it.each(['playerId', 'secondaryPlayerId'])(
+          'is unnamed everywhere after an event as %s, when their age is unknown',
+          async (role) => {
+            const player = await addPlayer('Unknown', NOBODY);
+            await addEvent(juniorMatch, { teamId: juniors, [role]: player });
+            expect(await shownNames(player)).toEqual([null, null, null, null, null, null]);
+          },
+        );
+
+        it('is named when known to be an adult', async () => {
+          const player = await addPlayer('Adult');
+          await addToLineup(juniorMatch, player, { teamId: juniors });
+          await addEvent(juniorMatch, { teamId: juniors, playerId: player });
+          const name = 'Adult Moyo';
+          expect(await shownNames(player)).toEqual([name, name, name, name, name, name, null]);
+        });
+
+        it('an opponent of the age-group team is named', async () => {
+          const player = await addPlayer('Opponent', NOBODY);
+          await addToLineup(juniorMatch, player, { teamId: home });
+          await addEvent(juniorMatch, { teamId: home, playerId: player });
+          const name = 'Opponent Moyo';
+          expect(await shownNames(player)).toEqual([name, name, name, name, name, name, null]);
+        });
+      });
+
       it("judges age by the date in the organisation's timezone", async () => {
         const id = await addFixture('2026-06-01T13:00:00Z');
         const player = await addPlayer('Almost', { dateOfBirth: new Date('2008-07-02') });

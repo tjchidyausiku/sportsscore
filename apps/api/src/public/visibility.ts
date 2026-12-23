@@ -8,8 +8,9 @@ const ADULT_AGE = 18;
  * Whether a player may be named on public pages. This is the only place that
  * decides it. Never while the organisation does not show players, for a player it
  * hides, or before their 18th birthday. Without a date of birth, only when the
- * player was never in an age-group team. `today` is YYYY-MM-DD in the
- * organisation's timezone.
+ * player was never in an age-group team: no squad membership in, lineup entry for
+ * or match event for a team with an age group, in any season. `today` is
+ * YYYY-MM-DD in the organisation's timezone.
  */
 export function isPubliclyNamed(
   player: { dateOfBirth: Date | null; hiddenFromPublic: boolean },
@@ -40,7 +41,11 @@ export async function loadPublicPlayers(
   const ids = [...new Set(playerIds.filter((id) => id !== null))];
   if (ids.length === 0) return () => null;
 
-  const [players, memberships] = await Promise.all([
+  // Any season and any team, archived or not. By the row's own team: playing
+  // against an age-group team does not count.
+  const forAgeGroup = { team: { ageGroup: { not: '' } } };
+  const ageGroup = { select: { ageGroup: true } };
+  const [players, memberships, lineups, events] = await Promise.all([
     site.db.player.findMany({
       where: { id: { in: ids } },
       select: {
@@ -52,14 +57,30 @@ export async function loadPublicPlayers(
         hiddenFromPublic: true,
       },
     }),
-    // Any season and any team, archived or not.
     site.db.squadMember.findMany({
-      where: { playerId: { in: ids }, team: { ageGroup: { not: '' } } },
-      select: { playerId: true, team: { select: { ageGroup: true } } },
+      where: { playerId: { in: ids }, ...forAgeGroup },
+      select: { playerId: true, team: ageGroup },
+    }),
+    // A lineup may hold players of no squad, and an event players of no lineup.
+    site.db.lineupEntry.findMany({
+      where: { playerId: { in: ids }, ...forAgeGroup },
+      select: { playerId: true, team: ageGroup },
+    }),
+    // Voided events count too: when in doubt, no name.
+    site.db.matchEvent.findMany({
+      where: {
+        OR: [{ playerId: { in: ids } }, { secondaryPlayerId: { in: ids } }],
+        ...forAgeGroup,
+      },
+      select: { playerId: true, secondaryPlayerId: true, team: ageGroup },
     }),
   ]);
   const inAgeGroup = new Set(
-    memberships.filter((m) => m.team.ageGroup.trim() !== '').map((m) => m.playerId),
+    [...memberships, ...lineups, ...events]
+      .filter((row) => row.team.ageGroup.trim() !== '')
+      .flatMap((row) =>
+        'secondaryPlayerId' in row ? [row.playerId, row.secondaryPlayerId] : [row.playerId],
+      ),
   );
   const { date: today } = localParts(new Date(), site.timezone);
 
