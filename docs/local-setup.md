@@ -92,12 +92,18 @@ Run it on its own with:
 pnpm --filter @ss/worker build && pnpm --filter @ss/worker start   # or: pnpm --filter @ss/worker dev
 ```
 
-It reads `DATABASE_URL`, `REDIS_URL`, `QUEUE_PREFIX` (must equal the API's) and
-`WORKER_HEALTH_PORT` from the root `.env`, and exits at once with a clear
-message if `DATABASE_URL` or `REDIS_URL` is missing. `GET /health` on the
-health port answers 200 while Redis is reachable and 503 when it is not.
+It reads `DATABASE_URL`, `REDIS_URL`, `QUEUE_PREFIX` (must equal the API's),
+`WORKER_HEALTH_PORT` and `STANDINGS_SWEEP_SECONDS` from the root `.env`, and
+exits at once with a clear message if `DATABASE_URL` or `REDIS_URL` is missing.
+`GET /health` on the health port answers 200 while Redis is reachable and 503 when it is not.
 `SIGTERM`/`Ctrl-C` stops it taking jobs, lets running ones finish, then closes
 Redis, the database and the health server.
+
+**The sweep.** A job can be lost (Redis was down when the result was saved, or
+the job ran out of retries). So when it starts, and then every
+`STANDINGS_SWEEP_SECONDS` (default 300), the worker queues every division whose
+table is missing or behind its results. A version that is already queued is not
+queued twice.
 
 **What "stale" means when the worker is not running.** `GET .../standings`
 returns `stale: true` whenever the stored snapshot is older than the division's
