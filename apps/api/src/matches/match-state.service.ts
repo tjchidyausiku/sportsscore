@@ -5,6 +5,9 @@ import { FIXTURE_NOT_FOUND, sportOfDivision } from '../competitions/common';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import { toEventInput } from './common';
 
+/** A clock that nothing has updated for this long counts as stopped. */
+const MAX_CLOCK_RUN_MS = 3 * 60 * 60 * 1000;
+
 @Injectable()
 export class MatchStateService {
   constructor(@Inject(SPORT_REGISTRY) private readonly registry: SportRegistry) {}
@@ -38,6 +41,41 @@ export class MatchStateService {
       select: { revision: true },
     });
     return revision;
+  }
+
+  /**
+   * Stops the clock, keeping the time it ran, and releases the phone that holds
+   * the match. Call it after `touchState`, which makes sure there is a row.
+   */
+  async stopClock(tx: TenantTx, fixtureId: string): Promise<void> {
+    const state = await tx.matchState.findUniqueOrThrow({
+      where: { fixtureId },
+      select: { running: true, elapsedMs: true, anchorAt: true },
+    });
+    const now = new Date();
+    const ran = state.running
+      ? Math.min(Math.max(0, now.getTime() - state.anchorAt.getTime()), MAX_CLOCK_RUN_MS)
+      : 0;
+    await tx.matchState.update({
+      where: { fixtureId },
+      data: {
+        running: false,
+        elapsedMs: state.elapsedMs + ran,
+        anchorAt: now,
+        deviceId: null,
+        scorerUserId: null,
+      },
+    });
+  }
+
+  /** Puts the match back to not started, unless it has events that give its time a meaning. */
+  async resetClockIfNoEvents(tx: TenantTx, fixtureId: string): Promise<void> {
+    const events = await tx.matchEvent.count({ where: { fixtureId, voidedAt: null } });
+    if (events > 0) return;
+    await tx.matchState.update({
+      where: { fixtureId },
+      data: { period: 0, periodEnded: false, elapsedMs: 0 },
+    });
   }
 }
 

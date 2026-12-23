@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
-import { Prisma, type FixtureStatus } from '@ss/db';
+import { Prisma } from '@ss/db';
 import {
   MatchError,
   reduceMatch,
@@ -86,7 +86,7 @@ export class ResultsService {
     const divisionId = await divisionOfFixture(ctx.db, fixtureId);
     const sport = await sportDefinitionOfDivision(ctx.db, this.registry, divisionId);
     const sides = parseSides(sport, body);
-    return this.commit(ctx, fixtureId, divisionId, async (tx, version, fixture) => {
+    return this.commit(ctx, fixtureId, divisionId, async (tx, version, previous) => {
       await tx.playerMatchStat.deleteMany({ where: { fixtureId } });
       await tx.fixture.update({
         where: { id: fixtureId },
@@ -100,10 +100,11 @@ export class ResultsService {
       });
       await clearSignOffs(tx, fixtureId);
       await this.states.touchState(tx, ctx, fixtureId);
+      await this.states.stopClock(tx, fixtureId);
       await audit(tx, ctx, 'result.set', 'Fixture', fixtureId, {
         source: 'MANUAL',
         version,
-        previous: storedSides(fixture.homeResult, fixture.awayResult),
+        previous: storedSides(previous.homeResult, previous.awayResult),
         next: newSides(sides),
       });
     });
@@ -193,11 +194,7 @@ export class ResultsService {
     });
     await clearSignOffs(tx, fixtureId);
     await this.states.touchState(tx, ctx, fixtureId);
-    // The match is over: the clock stops and no phone holds it.
-    await tx.matchState.update({
-      where: { fixtureId },
-      data: { running: false, deviceId: null, scorerUserId: null },
-    });
+    await this.states.stopClock(tx, fixtureId);
     await audit(tx, ctx, 'result.fromEvents', 'Fixture', fixtureId, {
       source: 'EVENTS',
       version,
@@ -214,8 +211,8 @@ export class ResultsService {
       ctx,
       fixtureId,
       divisionId,
-      async (tx, version, fixture) => {
-        if (fixture.homeResult === null || fixture.awayResult === null) {
+      async (tx, version, previous) => {
+        if (previous.homeResult === null || previous.awayResult === null) {
           throw new ConflictException({ message: NOT_ENTERED });
         }
         await tx.playerMatchStat.deleteMany({ where: { fixtureId } });
@@ -231,9 +228,11 @@ export class ResultsService {
         });
         await clearSignOffs(tx, fixtureId);
         await this.states.touchState(tx, ctx, fixtureId);
+        await this.states.stopClock(tx, fixtureId);
+        await this.states.resetClockIfNoEvents(tx, fixtureId);
         await audit(tx, ctx, 'result.clear', 'Fixture', fixtureId, {
           version,
-          previous: storedSides(fixture.homeResult, fixture.awayResult),
+          previous: storedSides(previous.homeResult, previous.awayResult),
           next: null,
         });
       },
@@ -253,13 +252,7 @@ export class ResultsService {
     work: (
       tx: TenantTx,
       version: number,
-      fixture: {
-        status: FixtureStatus;
-        homeTeamId: string;
-        awayTeamId: string;
-        homeResult: Prisma.JsonValue;
-        awayResult: Prisma.JsonValue;
-      },
+      previous: { homeResult: Prisma.JsonValue; awayResult: Prisma.JsonValue },
     ) => Promise<void>,
     playableOnly = true,
   ): Promise<FixtureView> {
@@ -268,13 +261,7 @@ export class ResultsService {
       await lockFixture(tx, fixtureId);
       const fixture = await tx.fixture.findUnique({
         where: { id: fixtureId },
-        select: {
-          status: true,
-          homeTeamId: true,
-          awayTeamId: true,
-          homeResult: true,
-          awayResult: true,
-        },
+        select: { status: true, homeResult: true, awayResult: true },
       });
       if (!fixture) throw notFound(FIXTURE_NOT_FOUND);
       if (playableOnly) assertPlayable(fixture.status);

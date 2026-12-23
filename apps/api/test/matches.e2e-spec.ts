@@ -1315,6 +1315,113 @@ describe('Lineups, match events, results and the standings queue', () => {
       expect((await state(other.fixtureId))?.revision).toBe(1);
     });
 
+    const HOUR = 3_600_000;
+    const patchFixture = (fixtureId: string, body: object) =>
+      http()
+        .patch(`${base()}/fixtures/${fixtureId}`)
+        .set(...as(owner))
+        .send(body)
+        .expect(200);
+    /** A state as a scoring phone leaves it mid-half: 1 s played up to `ago` ms back. */
+    const startClock = async (fixtureId: string, ago = 60_000, running = true) => {
+      const data = {
+        period: 2,
+        periodEnded: true,
+        running,
+        elapsedMs: 1000,
+        anchorAt: new Date(Date.now() - ago),
+        deviceId: 'device-1',
+        scorerUserId: owner.user.id,
+      };
+      await db.matchState.upsert({
+        where: { fixtureId },
+        create: { organisationId: orgId, fixtureId, ...data },
+        update: data,
+      });
+    };
+    const typed = { home: { score: 1 }, away: { score: 0 } };
+    type Change = (m: Match) => Promise<unknown>;
+    const move =
+      (status: FixtureStatus): Change =>
+      (m) =>
+        patchFixture(m.fixtureId, { status });
+    const enterResult: Change = (m) => putResult(m.fixtureId, typed).expect(200);
+
+    it.each<[string, Change, Change]>([
+      ['a result by hand', async () => undefined, enterResult],
+      ['clearing the result', enterResult, (m) => clearResult(m.fixtureId).expect(200)],
+      ['finishing from events', eventFlow, (m) => fromEvents(m.fixtureId).expect(200)],
+      ['abandoning', (m) => lineupFootball(m), move('ABANDONED')],
+      ['postponing', async () => undefined, move('POSTPONED')],
+      ['cancelling', async () => undefined, move('CANCELLED')],
+      ['scheduling again', move('POSTPONED'), move('SCHEDULED')],
+    ])('%s stops the clock, keeps its time and releases the phone', async (_w, before, change) => {
+      const m = await mkMatch();
+      await before(m);
+      await startClock(m.fixtureId);
+      // Without events, clearing and scheduling again would start the time over.
+      if ((await db.matchEvent.count({ where: { fixtureId: m.fixtureId } })) === 0) {
+        await db.matchEvent.create({
+          data: {
+            organisationId: orgId,
+            fixtureId: m.fixtureId,
+            seq: 1,
+            type: 'goal',
+            teamId: m.homeId,
+            clockMs: 1000,
+          },
+        });
+      }
+      await change(m);
+      const after = await state(m.fixtureId);
+      expect(after).toMatchObject({ running: false, deviceId: null, scorerUserId: null });
+      expect(after?.elapsedMs).toBeGreaterThanOrEqual(61_000);
+      expect(after?.elapsedMs).toBeLessThan(91_000);
+      expect(Date.now() - (after?.anchorAt.getTime() ?? 0)).toBeLessThan(30_000);
+    });
+
+    it.each([
+      ['adds at most 3 hours', 5 * HOUR, true, 1000 + 3 * HOUR],
+      ['adds nothing for an anchor ahead of the server', -HOUR, true, 1000],
+      ['adds nothing to a clock that was not running', HOUR, false, 1000],
+    ])('stopping the clock %s', async (_w, ago, running, elapsedMs) => {
+      const m = await mkMatch();
+      await startClock(m.fixtureId, ago, running);
+      await enterResult(m);
+      expect(await state(m.fixtureId)).toMatchObject({ running: false, elapsedMs });
+    });
+
+    describe.each<[string, Change, Change]>([
+      ['clearing the result', enterResult, (m) => clearResult(m.fixtureId).expect(200)],
+      ['scheduling again', move('ABANDONED'), move('SCHEDULED')],
+    ])('%s', (_w, before, change) => {
+      const played = async (voided: boolean) => {
+        const m = await mkMatch();
+        const event = (await goal(m, 'home', m.p1, 1000).expect(201)).body as EventBody;
+        if (voided) await voidEvent(m.fixtureId, event.id).expect(200);
+        await before(m);
+        await startClock(m.fixtureId);
+        await change(m);
+        return state(m.fixtureId);
+      };
+
+      it('starts the clock over when no event is left', async () => {
+        expect(await played(true)).toMatchObject({
+          period: 0,
+          periodEnded: false,
+          elapsedMs: 0,
+          running: false,
+          deviceId: null,
+        });
+      });
+
+      it('keeps the time played while there are events', async () => {
+        const after = await played(false);
+        expect(after).toMatchObject({ period: 2, periodEnded: true, running: false });
+        expect(after?.elapsedMs).toBeGreaterThanOrEqual(61_000);
+      });
+    });
+
     it('correcting an event of a finished match clears its sign-offs', async () => {
       const m = await mkMatch();
       const events = await eventFlow(m);

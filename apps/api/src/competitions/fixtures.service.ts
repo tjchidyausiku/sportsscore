@@ -437,8 +437,11 @@ export class FixturesService {
         if (changed.count === 0) {
           throw new ConflictException({ message: 'fixtures.statusChanged' });
         }
-        // The update holds the fixture's row lock.
+        // The update holds the fixture's row lock. No status an admin can set is one
+        // of a match in play.
         await this.states.touchState(tx, ctx, id);
+        await this.states.stopClock(tx, id);
+        if (data.status === 'SCHEDULED') await this.states.resetClockIfNoEvents(tx, id);
       } else {
         await tx.fixture.update({ where: { id }, data });
       }
