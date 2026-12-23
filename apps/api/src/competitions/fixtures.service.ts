@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { localDateTimeToUtc, localParts } from '@ss/core';
-import { FixtureStatus, Prisma } from '@ss/db';
+import { FixtureStatus, Prisma, type ResultSource } from '@ss/db';
 import { roundRobin } from '@ss/sport-engine';
 import {
   audit,
@@ -45,7 +45,7 @@ export interface FixtureView {
   status: FixtureStatus;
   homeResult: Prisma.JsonValue | null;
   awayResult: Prisma.JsonValue | null;
-  resultSource: string | null;
+  resultSource: ResultSource | null;
   /** The sport of the fixture's teams, which always equals its competition's. */
   sport: string;
 }
@@ -159,6 +159,19 @@ export async function readFixtureView(db: TenantTx, id: string): Promise<Fixture
   const row = await db.fixture.findUnique({ where: { id }, include: WITH_NAMES });
   if (!row) throw notFound(FIXTURE_NOT_FOUND);
   return toView(row);
+}
+
+/** The matching fixtures as the API shows them, in kickoff order. */
+export async function readFixtureViews(
+  db: TenantTx,
+  where: Prisma.FixtureWhereInput,
+): Promise<FixtureView[]> {
+  const rows = await db.fixture.findMany({
+    where,
+    include: WITH_NAMES,
+    orderBy: [{ kickoffAt: 'asc' }, { id: 'asc' }],
+  });
+  return rows.map(toView);
 }
 
 @Injectable()

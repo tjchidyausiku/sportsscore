@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, createApiClient, type FetchLike, type FetchResponseLike } from '../src';
+import {
+  ApiError,
+  createApiClient,
+  type FetchLike,
+  type FetchResponseLike,
+  type ScoringOp,
+} from '../src';
 
 function res(status: number, body?: unknown): FetchResponseLike {
   const text = body === undefined ? '' : JSON.stringify(body);
@@ -7,6 +13,8 @@ function res(status: number, body?: unknown): FetchResponseLike {
 }
 
 const ME = { id: 'u1', email: 'a@b.co', displayName: 'Taka', locale: 'en', memberships: [] };
+
+const FINISH: ScoringOp = { opId: '3f0c', at: 1, kind: 'finish' };
 
 type Call = {
   url: string;
@@ -692,6 +700,26 @@ describe('resource groups', () => {
         { published: true },
       ],
       ['news.remove', () => api.news.remove('o1', 'p1'), 'DELETE', `${base}/news/p1`],
+      [
+        'scoring.fixtures',
+        () => api.scoring.fixtures('o1', { from: '2027-03-01', to: '2027-03-31' }),
+        'GET',
+        `${base}/scoring/fixtures?from=2027-03-01&to=2027-03-31`,
+      ],
+      [
+        'scoring.fixtures without dates',
+        () => api.scoring.fixtures('o1'),
+        'GET',
+        `${base}/scoring/fixtures`,
+      ],
+      ['scoring.pack', () => api.scoring.pack('o1', 'f1'), 'GET', `${base}/scoring/fixtures/f1`],
+      [
+        'scoring.sync',
+        () => api.scoring.sync('o1', 'f1', { deviceId: 'd1', sentAt: 2, ops: [FINISH] }),
+        'POST',
+        `${base}/scoring/fixtures/f1/sync`,
+        { deviceId: 'd1', sentAt: 2, ops: [FINISH] },
+      ],
     ];
     for (const [name, call, method, url, body] of table) {
       calls.length = 0;
@@ -748,6 +776,11 @@ describe('ApiError details', () => {
       message: 'equations.invalid',
       details: { column: 'PTS', position: 4, code: 'unknownVariable' },
     });
+  });
+
+  it('says who holds a match that was taken over', async () => {
+    const err = await errorFor(409, { message: 'scoring.takenOver', holderName: 'Rudo' });
+    expect(err).toMatchObject({ status: 409, details: { holderName: 'Rudo' } });
   });
 
   it('has no details when the body carries nothing extra', async () => {

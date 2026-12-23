@@ -27,7 +27,14 @@ import { StandingsService } from './standings.service';
     MatchStateService,
   ],
   // The other modules raise `Division.resultsVersion` and queue a job when they change what a table shows,
-  // and touch the match state when they move a fixture's status.
-  exports: [StandingsQueueService, MatchStateService],
+  // and touch the match state when they move a fixture's status. Scoring phones log events, set
+  // lineups and finish matches in transactions of their own.
+  exports: [
+    StandingsQueueService,
+    MatchStateService,
+    EventsService,
+    LineupsService,
+    ResultsService,
+  ],
 })
 export class MatchesModule {}

@@ -11,6 +11,7 @@ import { OrgsModule } from './orgs/orgs.module';
 import { PublicModule } from './public/public.module';
 import { PrismaService } from './prisma.service';
 import { REDIS_OPTIONS, RedisService } from './redis.service';
+import { ScoringModule } from './scoring/scoring.module';
 import { SitesModule } from './sites/sites.module';
 import { SportsModule } from './sports/sports.module';
 
@@ -28,6 +29,7 @@ export class AppModule {
         ClubModule,
         CompetitionsModule,
         MatchesModule,
+        ScoringModule,
         SitesModule,
         MediaModule,
         PublicModule,

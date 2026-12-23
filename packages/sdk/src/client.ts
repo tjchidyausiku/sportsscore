@@ -64,6 +64,14 @@ import type {
   VenueView,
 } from './types';
 
+import type {
+  ScoringFixture,
+  ScoringFixturesQuery,
+  ScoringPack,
+  SyncInput,
+  SyncResult,
+} from './scoring';
+
 export { ApiError, type FetchInit, type FetchLike, type FetchResponseLike } from './http';
 
 export type MaybePromise<T> = T | Promise<T>;
@@ -361,6 +369,23 @@ export function createApiClient(options: ApiClientOptions) {
       clearResult: (orgId: string, fixtureId: string) =>
         request<FixtureView>(`${org(orgId)}/fixtures/${seg(fixtureId)}/result`, {
           method: 'DELETE',
+        }),
+    },
+    scoring: {
+      /** The fixtures a scorer may choose from, in kickoff order. */
+      fixtures: (orgId: string, query?: ScoringFixturesQuery) =>
+        request<ScoringFixture[]>(`${org(orgId)}/scoring/fixtures${qs(query)}`),
+      pack: (orgId: string, fixtureId: string) =>
+        request<ScoringPack>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}`),
+      /**
+       * Applies each operation exactly once, so after any failure the same batch can be
+       * sent again. `scoring.takenOver` (409, `details.holderName`) while another phone
+       * scores the match.
+       */
+      sync: (orgId: string, fixtureId: string, input: SyncInput) =>
+        request<SyncResult>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/sync`, {
+          method: 'POST',
+          body: input,
         }),
     },
     standings: {

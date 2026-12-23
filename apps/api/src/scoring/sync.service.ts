@@ -1,0 +1,350 @@
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  Inject,
+  Injectable,
+} from '@nestjs/common';
+import type { Role, ScoringOp as ScoringOpRow } from '@ss/db';
+import type { SportRegistry } from '@ss/sport-engine';
+import { audit, notFound, type ClubCtx, type TenantTx } from '../club/common';
+import { FIXTURE_NOT_FOUND, lockFixture } from '../competitions/common';
+import {
+  assertPlayable,
+  divisionOfFixture,
+  EVENT_NOT_FOUND,
+  sportDefinitionOfDivision,
+} from '../matches/common';
+import { checkPeriod, EventsService } from '../matches/events.service';
+import { LineupsService } from '../matches/lineups.service';
+import { MatchStateService } from '../matches/match-state.service';
+import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
+import { ResultsService } from '../matches/results.service';
+import { StandingsQueueService } from '../matches/standings-queue.service';
+import { RESULT_ROLES } from '../orgs/role-grants';
+import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
+import { syncSchema, type ScoringOp, type SyncInput } from './dto';
+import { PackService, scorerName, type ScoringState } from './pack.service';
+
+export interface OpResult {
+  opId: string;
+  outcome: 'applied' | 'duplicate' | 'rejected';
+  /** Why it was rejected: an i18n key. */
+  error?: string;
+}
+
+export interface SyncResult {
+  /** One for each operation, in the order they were sent. */
+  results: OpResult[];
+  state: ScoringState;
+}
+
+const INVALID = 'scoring.invalid';
+const TAKEN_OVER = 'scoring.takenOver';
+const FINISHED = 'scoring.finished';
+const NOT_FINISHED = 'scoring.notFinished';
+const RESULT_ENTERED = 'scoring.resultEntered';
+const FORBIDDEN = 'orgs.forbidden';
+
+/** The answers that mean "this operation is wrong", whenever it is sent. */
+const REJECTING = [400, 403, 404, 409];
+
+/** Another phone holds the match. It ends the batch: it is not the operation that is wrong. */
+class TakenOverException extends ConflictException {
+  constructor(holderName: string) {
+    super({ message: TAKEN_OVER, holderName });
+  }
+}
+
+/** Rolls a transaction back when it finds that the operation was already answered. */
+class AlreadyAnswered extends Error {
+  constructor(readonly result: OpResult) {
+    super('operation already answered');
+  }
+}
+
+/** One batch on its way through. */
+interface Batch {
+  ctx: ClubCtx;
+  fixtureId: string;
+  divisionId: string;
+  deviceId: string;
+  /** The server's time for a time on the phone, however wrong the phone's clock is. */
+  serverTime: (at: number) => Date;
+  /** The sender may do more than set lineups. */
+  mayScore: boolean;
+  /** It does more than set lineups, so its phone must hold the match. */
+  scores: boolean;
+}
+
+function parse(body: unknown): SyncInput {
+  const parsed = syncSchema.safeParse(body);
+  if (parsed.success) return parsed.data;
+  const path = parsed.error.issues[0]?.path.join('.') ?? '';
+  throw new BadRequestException({ message: INVALID, path });
+}
+
+function answered(row: Pick<ScoringOpRow, 'opId' | 'errorKey'>): OpResult {
+  return row.errorKey === null
+    ? { opId: row.opId, outcome: 'duplicate' }
+    : { opId: row.opId, outcome: 'rejected', error: row.errorKey };
+}
+
+/** The error key of a rule the operation broke; null for a failure that may pass. */
+function ruleBroken(err: unknown): string | null {
+  if (!(err instanceof HttpException) || !REJECTING.includes(err.getStatus())) return null;
+  const response = err.getResponse();
+  const message = typeof response === 'object' && 'message' in response ? response.message : null;
+  return typeof message === 'string' ? message : null;
+}
+
+@Injectable()
+export class SyncService {
+  constructor(
+    @Inject(SPORT_REGISTRY) private readonly registry: SportRegistry,
+    private readonly events: EventsService,
+    private readonly lineups: LineupsService,
+    private readonly results: ResultsService,
+    private readonly states: MatchStateService,
+    private readonly queue: StandingsQueueService,
+    private readonly packs: PackService,
+  ) {}
+
+  /**
+   * Applies a phone's operations in order, each exactly once, and answers with the
+   * match as it then is. Each has its own transaction, together with the row that
+   * remembers its answer, so a batch that fails halfway can simply be sent again.
+   */
+  async sync(ctx: ClubCtx, fixtureId: string, body: unknown): Promise<SyncResult> {
+    const receivedAt = Date.now();
+    const input = parse(body);
+    const mayScore = ctx.roles.some((r) => (RESULT_ROLES as readonly Role[]).includes(r));
+    const batch: Batch = {
+      ctx,
+      fixtureId,
+      divisionId: await divisionOfFixture(ctx.db, fixtureId),
+      deviceId: input.deviceId,
+      serverTime: (at) => new Date(receivedAt - Math.max(0, input.sentAt - at)),
+      mayScore,
+      scores: mayScore && input.ops.some((op) => op.kind !== 'lineup'),
+    };
+    if (batch.scores) await this.enter(batch, input.ops, input.takeOver ?? false);
+    const results: OpResult[] = [];
+    for (const op of input.ops) results.push(await this.answer(batch, op));
+    return { results, state: await this.packs.state(ctx, fixtureId) };
+  }
+
+  /**
+   * Refuses the batch when another phone holds the match, unless it takes over.
+   * Otherwise its phone holds the match from here on. A batch that was answered
+   * before does not take a free match: it may be the one that finished it.
+   */
+  private enter(batch: Batch, ops: readonly ScoringOp[], takeOver: boolean): Promise<void> {
+    return batch.ctx.db.$transaction(async (tx) => {
+      await lockFixture(tx, batch.fixtureId);
+      if (takeOver && (await this.otherHolder(tx, batch)) !== null) return this.claim(tx, batch);
+      await this.assertHolder(tx, batch);
+      const opIds = new Set(ops.filter((op) => op.kind !== 'lineup').map((op) => op.opId));
+      const known = await tx.scoringOp.count({
+        where: { fixtureId: batch.fixtureId, opId: { in: [...opIds] } },
+      });
+      if (known < opIds.size) await this.claim(tx, batch);
+    });
+  }
+
+  /** The user who scores on another phone; null when the match is free or held by this one. */
+  private async otherHolder(tx: TenantTx, batch: Batch): Promise<{ userId: string | null } | null> {
+    const state = await tx.matchState.findUnique({
+      where: { fixtureId: batch.fixtureId },
+      select: { deviceId: true, scorerUserId: true },
+    });
+    if (!state || state.deviceId === null || state.deviceId === batch.deviceId) return null;
+    return { userId: state.scorerUserId };
+  }
+
+  private async assertHolder(tx: TenantTx, batch: Batch): Promise<void> {
+    const other = await this.otherHolder(tx, batch);
+    if (other) throw new TakenOverException(await scorerName(tx, other.userId));
+  }
+
+  private async claim(tx: TenantTx, batch: Batch): Promise<void> {
+    const { ctx, fixtureId, deviceId } = batch;
+    const holder = { deviceId, scorerUserId: ctx.userId };
+    await tx.matchState.upsert({
+      where: { fixtureId },
+      create: { organisationId: ctx.orgId, fixtureId, ...holder },
+      update: holder,
+    });
+  }
+
+  private async answer(batch: Batch, op: ScoringOp): Promise<OpResult> {
+    if (op.kind !== 'lineup' && !batch.mayScore) return this.reject(batch, op, FORBIDDEN);
+    let bumped: BumpedDivision[];
+    try {
+      bumped = await this.applyOnce(batch, op);
+    } catch (err) {
+      if (err instanceof AlreadyAnswered) return err.result;
+      if (err instanceof TakenOverException) throw err;
+      const key = ruleBroken(err);
+      if (key === null) throw err;
+      return this.reject(batch, op, key);
+    }
+    await enqueueBumped(this.queue, batch.ctx.orgId, bumped);
+    return { opId: op.opId, outcome: 'applied' };
+  }
+
+  /** The divisions whose table must be computed again, once this has committed. */
+  private applyOnce(batch: Batch, op: ScoringOp): Promise<BumpedDivision[]> {
+    const { ctx, fixtureId } = batch;
+    return ctx.db.$transaction(async (tx) => {
+      // Lock order: the division before the fixture. A repeated finish rolls this back.
+      const bumped = op.kind === 'finish' ? await bumpDivisions(tx, [batch.divisionId]) : [];
+      await lockFixture(tx, fixtureId);
+      // Another phone may have taken over since the batch began.
+      if (batch.scores) await this.assertHolder(tx, batch);
+      const before = await this.findAnswer(tx, fixtureId, op.opId);
+      if (before) throw new AlreadyAnswered(before);
+      // A finish earlier in the batch, or an admin, may have released the match.
+      if (op.kind !== 'lineup') await this.claim(tx, batch);
+      await this.apply(tx, batch, op, bumped[0]?.version ?? 0);
+      await tx.scoringOp.create({
+        data: { organisationId: ctx.orgId, fixtureId, opId: op.opId, kind: op.kind },
+      });
+      return bumped;
+    });
+  }
+
+  /** Remembers a rejection, unless the same operation was answered in the meantime. */
+  private reject(batch: Batch, op: ScoringOp, errorKey: string): Promise<OpResult> {
+    const { ctx, fixtureId } = batch;
+    return ctx.db.$transaction(async (tx) => {
+      await lockFixture(tx, fixtureId);
+      const before = await this.findAnswer(tx, fixtureId, op.opId);
+      if (before) return before;
+      const row = await tx.scoringOp.create({
+        data: { organisationId: ctx.orgId, fixtureId, opId: op.opId, kind: op.kind, errorKey },
+      });
+      return answered(row);
+    });
+  }
+
+  /** Call it with the fixture locked, so that the answer cannot be on its way. */
+  private async findAnswer(
+    tx: TenantTx,
+    fixtureId: string,
+    opId: string,
+  ): Promise<OpResult | null> {
+    const row = await tx.scoringOp.findFirst({ where: { fixtureId, opId } });
+    return row && answered(row);
+  }
+
+  private async apply(
+    tx: TenantTx,
+    batch: Batch,
+    op: ScoringOp,
+    resultsVersion: number,
+  ): Promise<void> {
+    const { ctx, fixtureId } = batch;
+    switch (op.kind) {
+      case 'lineup':
+        await this.lineups.replaceLineupIn(tx, ctx, fixtureId, op.teamId, op.entries);
+        return;
+      case 'clock':
+        return this.setClock(tx, batch, op);
+      case 'event':
+        await this.events.logEventIn(tx, ctx, fixtureId, {
+          type: op.type,
+          teamId: op.teamId,
+          playerId: op.playerId,
+          secondaryPlayerId: op.secondaryPlayerId,
+          position: op.position,
+          period: op.period,
+          clockMs: op.clockMs,
+          clientId: op.opId,
+        });
+        return;
+      case 'void':
+        await this.events.voidEventIn(tx, ctx, fixtureId, await this.eventToVoid(tx, batch, op));
+        return;
+      case 'finish': {
+        const { resultSource } = await this.fixtureOf(tx, fixtureId);
+        if (resultSource === 'MANUAL') throw new ConflictException({ message: RESULT_ENTERED });
+        return this.results.finishIn(tx, ctx, fixtureId, resultsVersion);
+      }
+      case 'signOff':
+        return this.signOff(tx, batch, op);
+    }
+  }
+
+  private async fixtureOf(tx: TenantTx, fixtureId: string) {
+    const fixture = await tx.fixture.findUnique({
+      where: { id: fixtureId },
+      select: { status: true, resultSource: true },
+    });
+    if (!fixture) throw notFound(FIXTURE_NOT_FOUND);
+    return fixture;
+  }
+
+  private async setClock(
+    tx: TenantTx,
+    batch: Batch,
+    op: Extract<ScoringOp, { kind: 'clock' }>,
+  ): Promise<void> {
+    const { ctx, fixtureId } = batch;
+    const { status } = await this.fixtureOf(tx, fixtureId);
+    assertPlayable(status);
+    if (status === 'COMPLETED' || status === 'ABANDONED') {
+      throw new ConflictException({ message: FINISHED });
+    }
+    checkPeriod(await sportDefinitionOfDivision(tx, this.registry, batch.divisionId), op.period);
+    if (status === 'SCHEDULED' && op.running) {
+      await tx.fixture.update({ where: { id: fixtureId }, data: { status: 'LIVE' } });
+    }
+    await this.states.touchState(tx, ctx, fixtureId);
+    await tx.matchState.update({
+      where: { fixtureId },
+      data: {
+        period: op.period,
+        running: op.running,
+        periodEnded: op.periodEnded,
+        elapsedMs: op.elapsedMs,
+        anchorAt: batch.serverTime(op.at),
+      },
+    });
+  }
+
+  private async eventToVoid(
+    tx: TenantTx,
+    batch: Batch,
+    op: Extract<ScoringOp, { kind: 'void' }>,
+  ): Promise<string> {
+    if (op.eventId !== undefined) return op.eventId;
+    const { status } = await this.fixtureOf(tx, batch.fixtureId);
+    assertPlayable(status);
+    const event = await tx.matchEvent.findFirst({
+      where: { fixtureId: batch.fixtureId, clientId: op.eventOpId },
+      select: { id: true },
+    });
+    if (!event) throw notFound(EVENT_NOT_FOUND);
+    return event.id;
+  }
+
+  private async signOff(
+    tx: TenantTx,
+    batch: Batch,
+    op: Extract<ScoringOp, { kind: 'signOff' }>,
+  ): Promise<void> {
+    const { ctx, fixtureId } = batch;
+    const { status } = await this.fixtureOf(tx, fixtureId);
+    if (status !== 'COMPLETED') throw new ConflictException({ message: NOT_FINISHED });
+    const signed = { name: op.name, signedAt: batch.serverTime(op.at) };
+    await tx.matchSignOff.upsert({
+      where: { fixtureId_role: { fixtureId, role: op.role } },
+      create: { organisationId: ctx.orgId, fixtureId, role: op.role, ...signed },
+      update: signed,
+    });
+    await this.states.touchState(tx, ctx, fixtureId);
+    // The role only: a captain may be a child, and audit data is kept.
+    await audit(tx, ctx, 'match.signOff', 'Fixture', fixtureId, { role: op.role });
+  }
+}

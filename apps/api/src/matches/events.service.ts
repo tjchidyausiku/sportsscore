@@ -39,7 +39,7 @@ export interface EventView {
 
 type EventRow = Prisma.MatchEventGetPayload<object>;
 
-function toView(e: EventRow): EventView {
+export function toEventView(e: EventRow): EventView {
   return {
     id: e.id,
     fixtureId: e.fixtureId,
@@ -64,7 +64,8 @@ const MAX_EXTRA_PERIODS = 10;
 /** An event to log; only a scoring phone gives it an id of its own. */
 export type LogEventInput = LogEventDto & { clientId?: string | null };
 
-function checkPeriod(sport: SportDefinition, period: number): void {
+/** 400 when the sport has no such period. */
+export function checkPeriod(sport: SportDefinition, period: number): void {
   if (period > sport.periods.count + MAX_EXTRA_PERIODS) throw invalid('results.invalidPeriod');
   try {
     periodWindow(sport, period);
@@ -93,7 +94,7 @@ export class EventsService {
       where: { fixtureId },
       orderBy: { seq: 'asc' },
     });
-    return rows.map(toView);
+    return rows.map(toEventView);
   }
 
   log(ctx: ClubCtx, fixtureId: string, dto: LogEventDto): Promise<EventView> {
@@ -182,7 +183,7 @@ export class EventsService {
       seq: created.seq,
       type: created.type,
     });
-    return toView(created);
+    return toEventView(created);
   }
 
   /** Marks an event voided. Idempotent: the first voidedAt is kept and only the first call is audited. */
@@ -207,7 +208,7 @@ export class EventsService {
     if (!isId(eventId)) throw notFound(EVENT_NOT_FOUND);
     const event = await tx.matchEvent.findFirst({ where: { id: eventId, fixtureId } });
     if (!event) throw notFound(EVENT_NOT_FOUND);
-    if (event.voidedAt !== null) return toView(event);
+    if (event.voidedAt !== null) return toEventView(event);
     const voided = await tx.matchEvent.update({
       where: { id: eventId },
       data: { voidedAt: new Date() },
@@ -215,6 +216,6 @@ export class EventsService {
     await clearSignOffs(tx, fixtureId);
     await this.states.touchState(tx, ctx, fixtureId);
     await audit(tx, ctx, 'event.void', 'MatchEvent', eventId, { fixtureId, seq: event.seq });
-    return toView(voided);
+    return toEventView(voided);
   }
 }
