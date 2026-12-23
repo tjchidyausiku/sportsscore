@@ -222,7 +222,7 @@ docs/public-api.md
 **Interfaces:**
 - Consumes: `PublicSiteCtx`, `@Site()` (Task 4).
 - Produces (paths under `/v1/public/sites/:slug`):
-  - `isPubliclyNamed(p: { dateOfBirth: Date | null; hiddenFromPublic: boolean }, ctx: { showPlayers: boolean; inAgeGroupTeam: boolean; today: string }): boolean`. `inAgeGroupTeam` is true when any squad membership of the player is in a team with a non-empty `ageGroup`.
+  - `isPubliclyNamed(p: { dateOfBirth: Date | null; hiddenFromPublic: boolean }, ctx: { showPlayers: boolean; inAgeGroupTeam: boolean; today: string }): boolean`. `inAgeGroupTeam` is true when the player has any squad membership in, lineup entry for or match event for a team with a non-empty `ageGroup`.
   - `PublicPlayer = { id: string; name: string }`, where the name is `displayName` or first plus last name.
   - `PublicTeamRef = { id; name; gender; ageGroup: string | null; logoUrl: string | null }`
   - `PublicFixture = { id; divisionId; divisionName; competitionName; sport; round; home: PublicTeamRef; away: PublicTeamRef; venue: { name; address; latitude; longitude } | null; kickoffAt; status; homeResult; awayResult }`
