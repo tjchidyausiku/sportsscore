@@ -20,7 +20,7 @@ export type LiveStatus = 'connecting' | 'online' | 'offline';
 export interface LiveClientOptions {
   /** API origin, e.g. `http://localhost:4000`; `/v1/live` is added here. */
   baseUrl: string;
-  /** Asked for on every connection. A phone may have 3 connections. */
+  /** Asked for on every connection. Of more than 3 of one phone, the oldest are ended. */
   deviceCredential?: DeviceCredential;
   /** Each match when it is first watched, after a reconnect, and on every change. */
   onMatch: (match: LiveMatch) => void;

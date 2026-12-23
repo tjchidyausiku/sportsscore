@@ -44,7 +44,8 @@ export class LivePublisher {
   /**
    * Call it once after the commit of any write that changes what the public match
    * shows. It returns at once and never throws. A message Redis does not take is
-   * lost: whoever watches gets the match again when Redis is back.
+   * lost: watchers then get the match with its next change, or when a
+   * LiveSubscription that lost Redis too listens again.
    */
   changed(orgId: string, fixtureId: string): void {
     if (this.waiting >= MAX_WAITING) return;

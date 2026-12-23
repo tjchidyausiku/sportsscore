@@ -1,7 +1,7 @@
 /** Places under a key, at most `max` for each. A holder has one place, whatever it asks. */
 export class Slots {
   private readonly keys = new Map<object, string>();
-  private readonly counts = new Map<string, number>();
+  private readonly holders = new Map<string, Set<object>>();
 
   constructor(private readonly max: number) {}
 
@@ -11,7 +11,7 @@ export class Slots {
     if (this.count(key) >= this.max) return false;
     this.release(holder);
     this.keys.set(holder, key);
-    this.counts.set(key, this.count(key) + 1);
+    this.holders.set(key, (this.holders.get(key) ?? new Set()).add(holder));
     return true;
   }
 
@@ -19,20 +19,17 @@ export class Slots {
     const key = this.keys.get(holder);
     if (key === undefined) return;
     this.keys.delete(holder);
-    const left = this.count(key) - 1;
-    if (left > 0) this.counts.set(key, left);
-    else this.counts.delete(key);
-  }
-
-  has(holder: object): boolean {
-    return this.keys.has(holder);
+    const others = this.holders.get(key);
+    others?.delete(holder);
+    if (others?.size === 0) this.holders.delete(key);
   }
 
   count(key: string): number {
-    return this.counts.get(key) ?? 0;
+    return this.holders.get(key)?.size ?? 0;
   }
 
-  holders(): object[] {
-    return [...this.keys.keys()];
+  /** Who took a place under the key first, of those who still have one. */
+  oldest(key: string): object | undefined {
+    return this.holders.get(key)?.values().next().value;
   }
 }

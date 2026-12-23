@@ -1362,7 +1362,9 @@ describe('Public API', () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       const a = await limited({ REDIS_URL: 'redis://127.0.0.1:1' });
       expect(await statuses(a, LIMIT + 2)).toEqual([200, 200, 200, 200, 200]);
-      expect(warn).toHaveBeenCalledTimes(1);
+      // The live scores say so too, for themselves.
+      const own = warn.mock.calls.filter(([text]) => String(text).includes('not rate limited'));
+      expect(own).toHaveLength(1);
     });
 
     it('keeps answering, soon, when Redis accepts connections but never replies', async () => {

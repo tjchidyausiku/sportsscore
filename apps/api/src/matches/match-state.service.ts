@@ -45,9 +45,11 @@ export class MatchStateService {
         : await tx.matchEvent.findMany({
             where: { fixtureId: { in: known.map((f) => f.id) }, voidedAt: null },
           });
+    const eventsOf = new Map<string, typeof events>(known.map((f) => [f.id, []]));
+    for (const event of events) eventsOf.get(event.fixtureId)?.push(event);
     const scores = new Map<string, Score>();
     for (const { id, homeTeamId, sport } of known) {
-      const own = events.filter((e) => e.fixtureId === id).map((e) => toEventInput(e, homeTeamId));
+      const own = (eventsOf.get(id) ?? []).map((e) => toEventInput(e, homeTeamId));
       scores.set(id, liveScore(sports.get(sport) as SportDefinition, own));
     }
     return (fixtureId) => scores.get(fixtureId) ?? { home: 0, away: 0 };

@@ -1,0 +1,40 @@
+/**
+ * Every limit of the live socket, counted per process. docs/public-api.md names
+ * those a client can meet. Many phones share one address on mobile networks, so
+ * verified phones are counted apart from everybody else there.
+ */
+
+/** Connections of one phone. One more takes the place of the oldest. */
+export const MAX_PER_PHONE = 3;
+/** Connections of verified phones at one address. */
+export const MAX_PHONES_PER_ADDRESS = 5000;
+/** All other connections at one address. */
+export const MAX_PER_ADDRESS = 500;
+/** Connections at one address that have not said who they are yet, or are being refused. */
+export const MAX_PENDING_PER_ADDRESS = 1000;
+
+/** Matches a connection may watch. */
+export const MAX_WATCHED = 50;
+
+/**
+ * `watch` calls in a window. The SDK makes one for each site after every
+ * reconnect, so 50 at worst: a phone can do that 5 times a minute and more.
+ */
+export const WATCH_WINDOW_MS = 60_000;
+export const WATCHES_PER_CONNECTION = 60;
+export const WATCHES_PER_PHONE = 300;
+/** All verified phones of an address together. */
+export const PHONE_WATCHES_PER_ADDRESS = 30_000;
+/** Everybody else at an address together. */
+export const WATCHES_PER_ADDRESS = 3000;
+/** Phones and addresses counted at a time; then the one counted longest is forgotten. */
+export const MAX_COUNTED = 100_000;
+
+/** More than 50 ids and the longest slug take. */
+export const MAX_MESSAGE_BYTES = 8 * 1024;
+/**
+ * What may wait for a client that reads slowly; over either it is cut off. A first
+ * look at 50 full matches is some 600 kB, in 50 messages.
+ */
+export const MAX_QUEUED_MESSAGES = 200;
+export const MAX_QUEUED_BYTES = 1024 * 1024;

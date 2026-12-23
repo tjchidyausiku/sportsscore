@@ -11,10 +11,11 @@ describe('Slots', () => {
     ]);
     expect(slots.count('k')).toBe(2);
     expect(slots.take('k', c)).toBe(false);
-    expect([slots.has(a), slots.has(c)]).toEqual([true, false]);
+    expect([slots.oldest('k'), slots.oldest('none')]).toEqual([a, undefined]);
     expect(slots.take('other', c)).toBe(true);
     slots.release(a);
     slots.release(a);
+    expect(slots.oldest('k')).toBe(b);
     expect(slots.take('k', c)).toBe(true);
     expect([slots.count('k'), slots.count('other')]).toEqual([2, 0]);
   });

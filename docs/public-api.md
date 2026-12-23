@@ -468,10 +468,23 @@ just stop.
 **Reconnecting.** The client reconnects by itself, but we then no longer know what
 it watched. Send `watch` on every `connect`, as above.
 
-**Limits.** 50 matches for each connection and 60 `watch` messages a minute; 500
-connections for each address (as under Basics) and 3 for each phone of the Sports
-Score app. A connection over the limit gets a `connect_error` with the message
-`rate.limited`. A message to us can be 8 kB at most.
+**Limits.** A connection over a limit gets a `connect_error` with the message
+`rate.limited`, or is simply closed; a `watch` over one answers `rate.limited`.
+
+| Limit                                  | Each connection | Each address (as under Basics) | Each phone of the Sports Score app |
+| -------------------------------------- | --------------- | ------------------------------ | ---------------------------------- |
+| Connections                            |                 | 500                            | 3                                  |
+| Connections that have not finished yet |                 | 1000                           |                                    |
+| Matches watched                        | 50              |                                |                                    |
+| `watch` messages a minute              | 60              | 3000                           | 300                                |
+
+Phones of the app do not count towards those of their address: they have 5000
+connections and 30,000 `watch` messages a minute for each address together. When a
+phone opens a fourth connection, its oldest one is ended.
+
+A message to us can be 8 kB at most. Each connection has one Socket.IO session, in
+the main namespace: open a new connection rather than joining again. Read what we
+send: a connection for which more than 1 MB or 200 messages are waiting is closed.
 
 ## Widgets
 

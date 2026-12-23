@@ -6,13 +6,23 @@ import Redis from 'ioredis';
 import request from 'supertest';
 import { io, type Socket } from '../../../packages/sdk/test/raw-socket';
 import { createLiveClient, type LiveMatch } from '../../../packages/sdk/src/live';
+import { rawLive, type RawLive } from './raw-live';
 import { createApp } from '../src/app';
 import { loadConfig, type AppConfig } from '../src/config';
-import { LiveGateway, MAX_PER_ADDRESS } from '../src/live/live.gateway';
+import {
+  MAX_PENDING_PER_ADDRESS,
+  MAX_PER_ADDRESS,
+  MAX_PHONES_PER_ADDRESS,
+  WATCHES_PER_ADDRESS,
+  WATCHES_PER_CONNECTION,
+  WATCHES_PER_PHONE,
+} from '../src/live/limits';
+import { LiveGateway } from '../src/live/live.gateway';
 import { LivePublisher } from '../src/live/live-publisher.service';
 import { LiveSubscription } from '../src/live/live-subscription';
 import { LiveViewService } from '../src/live/live-view.service';
 import { EventsService } from '../src/matches/events.service';
+import { RedisService } from '../src/redis.service';
 import { bearer, registerUser, uniqueSlug, type RegisteredUser } from './helpers';
 
 const HOUR = 3_600_000;
@@ -59,6 +69,7 @@ describe('Live scores', () => {
   /** An organisation that is not `seed`, published too. */
   let other: Seed;
   const sockets: Socket[] = [];
+  const raws: RawLive[] = [];
   const apps: INestApplication[] = [];
 
   async function start(change: Partial<AppConfig> = {}): Promise<INestApplication> {
@@ -162,6 +173,29 @@ describe('Live scores', () => {
   }
   type Watcher = ReturnType<typeof open>;
 
+  /** A connection of plain frames, which can do what no Socket.IO client does. */
+  async function raw(on = app, headers: Record<string, string> = {}): Promise<RawLive> {
+    const live = rawLive(portOf(on), headers);
+    raws.push(live);
+    await until('the handshake', () => live.frames.length > 0 || live.closed());
+    return live;
+  }
+  async function rawIn(on = app, headers: Record<string, string> = {}): Promise<RawLive> {
+    const live = await raw(on, headers);
+    live.send('40');
+    await until('the admission', () => live.got('40') || live.closed());
+    expect(live.closed()).toBe(false);
+    return live;
+  }
+  const register = async (): Promise<string> => {
+    const res = await request(app.getHttpServer())
+      .post('/v1/devices')
+      .send({ platform: 'android', locale: 'en' })
+      .expect(201);
+    const { deviceId, secret } = res.body as { deviceId: string; secret: string };
+    return `${deviceId}.${secret}`;
+  };
+
   /** A socket watching the fixture, once its first message has come. */
   async function watching(fixtureId: string, on = app, s = seed): Promise<Watcher> {
     const w = open(on);
@@ -225,6 +259,7 @@ describe('Live scores', () => {
   afterEach(() => {
     jest.restoreAllMocks();
     for (const socket of sockets.splice(0)) socket.disconnect();
+    for (const live of raws.splice(0)) live.destroy();
   });
 
   afterAll(async () => {
@@ -479,6 +514,14 @@ describe('Live scores', () => {
       expect(w.matches.map((m) => m.fixture.id)).toEqual([b]);
     });
 
+    it('two calls for one match do not undo each other', async () => {
+      const id = await newFixture();
+      const ask = (slug: string) => w.send('watch', { slug, fixtureIds: [id] });
+      const answers = Promise.all([ask('no-such-league'), ask(seed.slug), ask('no-such-league')]);
+      expect(await answers).toEqual([SITE_404, { ok: true }, SITE_404]);
+      await until('the match', () => w.last());
+    });
+
     it('limits how often a socket may call watch', async () => {
       const ask = () => w.send('watch', { slug: 'no-such-league', fixtureIds: [] });
       const answers = await Promise.all(Array.from({ length: 61 }, ask));
@@ -493,33 +536,26 @@ describe('Live scores', () => {
   });
 
   describe('connections', () => {
-    const register = async (): Promise<string> => {
-      const res = await request(app.getHttpServer())
-        .post('/v1/devices')
-        .send({ platform: 'android', locale: 'en' })
-        .expect(201);
-      const { deviceId, secret } = res.body as { deviceId: string; secret: string };
-      return `${deviceId}.${secret}`;
-    };
-
-    it('a phone has at most 3 sockets, by either way of saying who it is', async () => {
+    it('a phone has at most 3 sockets: the oldest makes room, by either way of saying who it is', async () => {
       const credential = await register();
+      const [phone = ''] = credential.split('.');
       const auth = { auth: { 'x-device': credential } };
       const header = { extraHeaders: { 'x-device': credential } };
-      const first = [open(app, auth), open(app, header), open(app, auth)];
-      for (const w of first) await w.connected();
-      for (const options of [auth, header]) {
-        const fourth = open(app, options);
-        expect(await until('the refusal', fourth.refused)).toBe('rate.limited');
+      const other = open(app, { auth: { 'x-device': await register() } });
+      await other.connected();
+      const all: Watcher[] = [];
+      for (const options of [auth, header, auth, header, auth]) {
+        const w = open(app, options);
+        await w.connected();
+        all.push(w);
       }
-      // Another phone at the same address is not affected, and a closed socket makes room.
-      await open(app, { auth: { 'x-device': await register() } }).connected();
-      first[0]!.socket.disconnect();
-      await until('a free place', async () => {
-        const again = open(app, auth);
-        await until('an answer', () => again.socket.connected || again.refused());
-        return again.socket.connected;
-      });
+      // Not "transport close", after which it would come back at once and push out another.
+      for (const w of all.slice(0, 2)) {
+        expect(await until('the end', w.closed)).toBe('io server disconnect');
+      }
+      expect(all.slice(2).map((w) => w.socket.connected)).toEqual([true, true, true]);
+      expect(app.get(LiveGateway).phones.count(phone)).toBe(3);
+      expect(other.socket.connected).toBe(true);
     });
 
     it('a wrong credential is only an address', async () => {
@@ -529,24 +565,176 @@ describe('Live scores', () => {
       }
     });
 
-    it('an address has at most 500 sockets, phones included', async () => {
-      const proxied = await start({ TRUST_PROXY: 1 });
-      const { addresses } = proxied.get(LiveGateway);
-      const from = (ip: string, more: object = {}) =>
-        open(proxied, { extraHeaders: { 'x-forwarded-for': `9.9.9.9, ${ip}` }, ...more });
-      const held = Array.from({ length: MAX_PER_ADDRESS - 1 }, () => ({}));
-      for (const holder of held) expect(addresses.take('203.0.113.9', holder)).toBe(true);
-      const last = from('203.0.113.9');
-      await last.connected();
-      const auth = { 'x-device': await register() };
-      const refused = from('203.0.113.9', { auth });
-      expect(await until('the refusal', refused.refused)).toBe('rate.limited');
-      await from('203.0.113.10').connected();
-      last.socket.disconnect();
-      await until('a free place', () => addresses.count('203.0.113.9') === MAX_PER_ADDRESS - 1);
-      await from('203.0.113.9').connected();
-      for (const holder of held) addresses.release(holder);
-      await stop(proxied);
+    describe('many at one address', () => {
+      const IP = '203.0.113.9';
+      const from = (ip = IP) => ({ 'x-forwarded-for': `9.9.9.9, ${ip}` });
+      let proxied: INestApplication;
+      let gateway: LiveGateway;
+      beforeEach(async () => {
+        proxied = await start({ TRUST_PROXY: 1 });
+        gateway = proxied.get(LiveGateway);
+      });
+      afterEach(() => stop(proxied));
+      const visitor = (auth?: object, ip?: string) =>
+        open(proxied, { extraHeaders: from(ip), ...(auth && { auth }) });
+      const fill = (slots: LiveGateway['addresses'], count: number) => {
+        for (let i = 0; i < count; i++) expect(slots.take(IP, {})).toBe(true);
+      };
+
+      it('500 sockets without a phone, which take no place from phones', async () => {
+        fill(gateway.addresses, MAX_PER_ADDRESS - 1);
+        const last = visitor();
+        await last.connected();
+        expect(await until('the refusal', visitor().refused)).toBe('rate.limited');
+        await visitor({ 'x-device': await register() }).connected();
+        await visitor(undefined, '203.0.113.10').connected();
+        last.socket.disconnect();
+        await until('a free place', () => gateway.addresses.count(IP) === MAX_PER_ADDRESS - 1);
+        await visitor().connected();
+      });
+
+      it('5000 sockets of phones, which take no place from others', async () => {
+        fill(gateway.phoneAddresses, MAX_PHONES_PER_ADDRESS - 1);
+        await visitor({ 'x-device': await register() }).connected();
+        const auth = { 'x-device': await register() };
+        expect(await until('the refusal', visitor(auth).refused)).toBe('rate.limited');
+        await visitor().connected();
+      });
+
+      it('1000 that have not said who they are', async () => {
+        const silent = await raw(proxied, from());
+        expect(gateway.pending.count(IP)).toBe(1);
+        fill(gateway.pending, MAX_PENDING_PER_ADDRESS - 1);
+        const refused = await raw(proxied, from());
+        await until('the close', refused.closed);
+        // One that gets in, or goes, gives its place back.
+        silent.send('40');
+        await until(
+          'a free place',
+          () => gateway.pending.count(IP) === MAX_PENDING_PER_ADDRESS - 1,
+        );
+        const next = await raw(proxied, from());
+        next.destroy();
+        await until(
+          'a free place',
+          () => gateway.pending.count(IP) === MAX_PENDING_PER_ADDRESS - 1,
+        );
+      });
+
+      it('a refused connection is closed by us, and counted until then', async () => {
+        fill(gateway.addresses, MAX_PER_ADDRESS);
+        const refused = await raw(proxied, from());
+        expect(gateway.pending.count(IP)).toBe(1);
+        refused.send('40');
+        await until('the refusal', () => refused.got('44'));
+        expect(refused.got('44')).toContain('rate.limited');
+        await until('the close', refused.closed, 1500);
+        expect(gateway.pending.count(IP)).toBe(0);
+      });
+
+      it('a phone may call watch 300 times a minute, over all its connections', async () => {
+        const phone = { ...from(), 'x-device': await register() };
+        const calls = async (headers: Record<string, string>, count: number) => {
+          const live = await rawIn(proxied, headers);
+          for (let i = 0; i < count; i++) live.watch('', []);
+          await until('the answers', () => live.acks().length === count);
+          live.destroy();
+          return live.acks().filter((a) => a.includes('rate.limited')).length;
+        };
+        const each = WATCHES_PER_CONNECTION;
+        for (let i = 0; i < WATCHES_PER_PHONE / each; i++) {
+          expect(await calls(phone, each)).toBe(0);
+        }
+        expect(await calls(phone, 2)).toBe(2);
+        expect(await calls({ ...from(), 'x-device': await register() }, 2)).toBe(0);
+
+        // Everybody without a phone shares the address's.
+        for (let i = 0; i < WATCHES_PER_ADDRESS / each; i++) {
+          expect(await calls(from(), each)).toBe(0);
+        }
+        expect(await calls(from(), 2)).toBe(2);
+        expect(await calls(from('203.0.113.10'), 2)).toBe(0);
+        expect(await calls({ ...from(), 'x-device': await register() }, 2)).toBe(0);
+      });
+
+      it('a phone on a bad signal that comes back again and again gets its 50 matches each time', async () => {
+        const phone = { ...from(), 'x-device': await register() };
+        const ids = await Promise.all(Array.from({ length: 50 }, () => newFixture()));
+        for (let i = 0; i < 5; i++) {
+          const live = await rawIn(proxied, phone);
+          // As many calls as when each match is of another site.
+          for (let n = 0; n < 49; n++) live.watch('no-such-league', []);
+          live.watch(seed.slug, ids);
+          await until('the matches', () => live.matches() === 50);
+          expect(live.acks()).toHaveLength(50);
+          expect(live.acks().join()).not.toContain('rate.limited');
+          // The signal is gone: we hear nothing, not even that it left.
+          live.pause();
+        }
+      });
+    });
+
+    it('a connection has one socket, however often it asks', async () => {
+      const { server } = app.get(LiveGateway);
+      let admitted = 0;
+      const count = () => admitted++;
+      server.of('/').on('connection', count);
+      const live = await raw();
+      for (let i = 0; i < 200; i++) live.send('40');
+      await until('the close', live.closed);
+      expect(admitted).toBeLessThanOrEqual(1);
+
+      // Nor can it leave and come in again, with its limits like new.
+      const again = await rawIn();
+      again.send('41');
+      again.send('40');
+      await until('the close', again.closed);
+      server.of('/').off('connection', count);
+    });
+
+    it('a client that does not read is cut off, and holds up nobody', async () => {
+      const id = await newFixture();
+      const views = app.get(LiveViewService);
+      const build = views.build.bind(views);
+      jest.spyOn(views, 'build').mockImplementation(async (orgId, fixtureId) => {
+        const view = await build(orgId, fixtureId);
+        return view && { ...view, slug: 'x'.repeat(800_000) };
+      });
+      const [stuck, reader] = [await rawIn(), await rawIn()];
+      const { server } = app.get(LiveGateway);
+      for (const live of [stuck, reader]) {
+        live.watch(seed.slug, [id]);
+        await until('the first', () => live.matches() === 1);
+      }
+      const connections = server.engine.clientsCount;
+      stuck.pause();
+      await until(
+        'the cut',
+        () => {
+          app.get(LivePublisher).changed(seed.orgId, id);
+          return server.engine.clientsCount === connections - 1;
+        },
+        15_000,
+      );
+      const before = reader.matches();
+      app.get(LivePublisher).changed(seed.orgId, id);
+      await until('the next', () => reader.matches() > before);
+      expect(reader.closed()).toBe(false);
+    });
+
+    it('answers pile up no more than matches do', async () => {
+      const live = await rawIn();
+      const { server } = app.get(LiveGateway);
+      const connections = server.engine.clientsCount;
+      live.pause();
+      await until(
+        'the cut',
+        () => {
+          for (let i = 0; i < 2000; i++) live.send('421["unwatch",{"fixtureIds":[]}]');
+          return server.engine.clientsCount === connections - 1;
+        },
+        15_000,
+      );
     });
 
     it('without a trusted proxy a forged address does not count', async () => {
@@ -644,10 +832,11 @@ describe('Live scores', () => {
         ),
       ));
 
-    it('a batch once, whatever is in it, and not when it changed nothing', async () => {
+    it('a batch once, whatever is in it, also when it is repeated, and not when it did nothing', async () => {
       const batch = [clock(), goal(), op('void', { eventOpId: randomUUID() }), op('finish')];
       await once(() => sync(id, batch));
-      await never(() => sync(id, batch));
+      // The answer to the first may have been lost, before it was announced.
+      await once(() => sync(id, batch));
       await never(() => sync(id, [op('void', { eventOpId: randomUUID() })]));
       await never(() => sync(id, []));
     });
@@ -670,18 +859,22 @@ describe('Live scores', () => {
     it('scoring works while Redis is down', async () => {
       const down = await start({ REDIS_URL: 'redis://127.0.0.1:1' });
       const id = await newFixture();
-      const timed = async (on: INestApplication) => {
+      for (let i = 0; i < 3; i++) {
         const started = Date.now();
-        await sync(id, [clock(), goal(), goal()], on);
-        return Date.now() - started;
-      };
-      await timed(app);
-      const usual = await timed(app);
-      for (let i = 0; i < 3; i++) expect(await timed(down)).toBeLessThan(usual + 500);
+        await sync(id, [clock(), goal(), goal()], down);
+        expect(Date.now() - started).toBeLessThan(5000);
+      }
       // Watching works too, only changes do not come.
       const w = await watching(id, down);
-      expect(score(w.last())).toEqual([10, 0]);
+      expect(score(w.last())).toEqual([6, 0]);
       await stop(down);
+    });
+
+    it('scoring does not wait for Redis to answer', async () => {
+      const publish = jest.spyOn(app.get(RedisService), 'publish');
+      publish.mockReturnValue(new Promise<number>(() => undefined));
+      await sync(await newFixture(), [clock(), goal()]);
+      expect(publish).toHaveBeenCalledTimes(1);
     });
 
     it('subscribes again after a lost connection, and sends what was missed', async () => {
@@ -754,7 +947,8 @@ describe('Live scores', () => {
       const ending = await start();
       const id = await newFixture();
       const w = await watching(id, ending);
-      const { addresses } = ending.get(LiveGateway);
+      const { addresses, pending } = ending.get(LiveGateway);
+      const connections = () => addresses.count('127.0.0.1') + pending.count('127.0.0.1');
       // A phone that lost its signal: it answers nothing, not even the close.
       const gone = connect(portOf(ending), '127.0.0.1');
       gone.on('error', () => undefined);
@@ -762,11 +956,11 @@ describe('Live scores', () => {
         'GET /v1/live/?EIO=4&transport=websocket HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\n' +
           'Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n',
       );
-      await until('both sockets', () => addresses.count('127.0.0.1') === 2);
+      await until('both sockets', () => connections() === 2);
       let openAtClose = -1;
       const close = jest.spyOn(LiveSubscription.prototype, 'close');
       close.mockImplementationOnce(function (this: LiveSubscription) {
-        openAtClose = addresses.count('127.0.0.1');
+        openAtClose = connections();
         close.mockRestore();
         return this.close();
       });
@@ -804,8 +998,7 @@ describe('Live scores', () => {
         expect(asked).toBe(1);
 
         // As when the network drops it.
-        const { addresses } = app.get(LiveGateway);
-        for (const conn of addresses.holders() as { close(discard: boolean): void }[]) {
+        for (const { conn } of app.get(LiveGateway).server.of('/').sockets.values()) {
           conn.close(true);
         }
         await until('the return', () => statuses.filter((s) => s === 'online').length === 2);

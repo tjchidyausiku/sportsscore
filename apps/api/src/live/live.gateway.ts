@@ -15,24 +15,31 @@ import { PrismaService } from '../prisma.service';
 import { publicSiteBySlug } from '../public/public-site.guard';
 import { clientOf, RATE_LIMITED } from '../public/rate-limit.guard';
 import { LiveSubscription } from './live-subscription';
+import {
+  MAX_COUNTED,
+  MAX_MESSAGE_BYTES,
+  MAX_PENDING_PER_ADDRESS,
+  MAX_PER_ADDRESS,
+  MAX_PER_PHONE,
+  MAX_PHONES_PER_ADDRESS,
+  MAX_QUEUED_BYTES,
+  MAX_QUEUED_MESSAGES,
+  MAX_WATCHED,
+  PHONE_WATCHES_PER_ADDRESS,
+  WATCH_WINDOW_MS,
+  WATCHES_PER_ADDRESS,
+  WATCHES_PER_CONNECTION,
+  WATCHES_PER_PHONE,
+} from './limits';
 import { LiveViewService, type LiveMatch } from './live-view.service';
 import { Paced } from './paced';
 import { Slots } from './slots';
+import { Windows } from './windows';
 
-export const MAX_PER_PHONE = 3;
-export const MAX_PER_ADDRESS = 500;
-const MAX_WATCHED = 50;
-/** Calls of `watch` a socket may make in a window. */
-const WATCH_CALLS = 60;
-const WATCH_WINDOW_MS = 60_000;
 /** Builds of one match start at least this far apart. */
 const BUILD_GAP_MS = 250;
 const BUILD_RETRY_MS = 2000;
-/** More than 50 ids and the longest slug take. */
-const MAX_MESSAGE_BYTES = 8 * 1024;
-/** How long a connection over the limit stays, to hear why. */
-const REFUSED_CLOSE_MS = 2000;
-/** How long shutdown waits for phones to say goodbye. */
+/** How long a closed connection may take to say goodbye. */
 const CLOSE_GRACE_MS = 500;
 const WARN_EVERY_MS = 60_000;
 
@@ -51,13 +58,28 @@ interface ServerEvents {
   match: (match: LiveMatch) => void;
 }
 interface SocketData {
-  /** What it watches, or is about to: at most MAX_WATCHED. */
-  wanted?: Set<string>;
-  calls?: { count: number; until: number };
+  /** What it watches, or is about to: at most MAX_WATCHED. With the calls that still ask for it. */
+  wanted?: Map<string, Set<symbol>>;
 }
 type LiveServer = Server<DefaultEventsMap, ServerEvents, DefaultEventsMap, SocketData>;
 type LiveSocket = Socket<DefaultEventsMap, ServerEvents, DefaultEventsMap, SocketData>;
 type Connection = LiveSocket['conn'];
+
+/** Who is at the other end of a connection. */
+interface Client {
+  address: string;
+  /** Null while it has not said, and for whoever is no verified phone. */
+  phone: string | null;
+  /** The one socket it may ever have, from the moment it asks for it. */
+  socket: LiveSocket | null;
+  watchCalls: Windows;
+}
+
+/** What waits to be sent: with Engine.IO, and with the websocket below it. */
+interface Queues {
+  writeBuffer: readonly { data?: { length: number } }[];
+  transport: { socket?: { bufferedAmount: number } };
+}
 
 /** A match somebody in this process watches. */
 interface Watched {
@@ -89,11 +111,18 @@ const roomOf = (fixtureId: string): string => roomPrefix + fixtureId;
 export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnModuleDestroy {
   @WebSocketServer() readonly server!: LiveServer;
 
-  /** Connections by address and by phone. */
+  /** Connections by address: not admitted yet, of phones, and all others. */
+  readonly pending = new Slots(MAX_PENDING_PER_ADDRESS);
+  readonly phoneAddresses = new Slots(MAX_PHONES_PER_ADDRESS);
   readonly addresses = new Slots(MAX_PER_ADDRESS);
-  private readonly phones = new Slots(MAX_PER_PHONE);
+  /** Connections by phone. */
+  readonly phones = new Slots(MAX_PER_PHONE);
 
   private readonly log = new Logger(LiveGateway.name);
+  /** Every open connection. */
+  private readonly clients = new Map<Connection, Client>();
+  /** `watch` calls by phone and by address, which outlive connections. */
+  private readonly watchCalls = new Windows(WATCH_WINDOW_MS, MAX_COUNTED);
   private readonly watched = new Map<string, Watched>();
   private readonly subscription: LiveSubscription;
   private closing = false;
@@ -131,12 +160,10 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
   /** The sockets first, then what feeds them. Redis and the database close after this. */
   async onModuleDestroy(): Promise<void> {
     this.closing = true;
-    const connections = this.addresses.holders() as Connection[];
     // Closing the connections, not the sockets: then clients come back by themselves.
     this.server?.engine.close();
     await Promise.all([...this.watched.values()].map((w) => w.builds.stop()));
     this.subscription.close();
-    await this.hangUp(connections);
   }
 
   @SubscribeMessage('watch')
@@ -144,27 +171,34 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
     @ConnectedSocket() socket: LiveSocket,
     @MessageBody() body: unknown,
   ): Promise<LiveAck> {
-    if (!this.mayCall(socket)) return { error: RATE_LIMITED };
+    if (!this.mayWatch(socket.conn)) return { error: RATE_LIMITED };
     const asked = watchSchema.safeParse(body);
     if (!asked.success) return { error: INVALID_WATCH };
     const ids = new Set(asked.data.fixtureIds);
-    const wanted = (socket.data.wanted ??= new Set());
-    if (new Set([...wanted, ...ids]).size > MAX_WATCHED) return { error: TOO_MANY };
+    const wanted = (socket.data.wanted ??= new Map<string, Set<symbol>>());
+    if (new Set([...wanted.keys(), ...ids]).size > MAX_WATCHED) return { error: TOO_MANY };
     // Before anything is waited for, so that calls at the same time share the limit,
     // and an `unwatch` meanwhile is not forgotten.
-    for (const id of ids) wanted.add(id);
+    const call = Symbol('watch');
+    for (const id of ids) wanted.set(id, (wanted.get(id) ?? new Set()).add(call));
     try {
       const site = await publicSiteBySlug(this.prisma, asked.data.slug);
       if (!site) return { error: SITE_NOT_FOUND };
       for (const id of await this.views.visible(site, [...ids])) {
-        if (wanted.has(id) && socket.connected) this.join(socket, site.orgId, id);
+        if (wanted.get(id)?.has(call) && socket.connected) this.join(socket, site.orgId, id);
       }
       return OK;
     } catch (err) {
       this.warn('a match could not be watched', err);
       return { error: UNKNOWN };
     } finally {
-      for (const id of ids) if (!socket.rooms.has(roomOf(id))) wanted.delete(id);
+      for (const id of ids) {
+        const calls = wanted.get(id);
+        // Another call may still ask for it, also one made after an `unwatch`.
+        if (calls?.delete(call) && calls.size === 0 && !socket.rooms.has(roomOf(id))) {
+          wanted.delete(id);
+        }
+      }
     }
   }
 
@@ -180,41 +214,90 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
   }
 
   private onConnection(conn: Connection): void {
-    if (this.closing) {
-      conn.close(true);
+    const address = clientOf(conn.request, this.config.TRUST_PROXY);
+    if (this.closing || !this.pending.take(address, conn)) {
+      this.cut(conn);
       return;
     }
-    if (!this.addresses.take(clientOf(conn.request, this.config.TRUST_PROXY), conn)) {
-      // `admit` tells it why. Just closing would make clients try again at once, for ever.
-      const timer = setTimeout(() => conn.close(true), REFUSED_CLOSE_MS);
-      conn.once('close', () => clearTimeout(timer));
-      return;
-    }
+    const watchCalls = new Windows(WATCH_WINDOW_MS, 1);
+    this.clients.set(conn, { address, phone: null, socket: null, watchCalls });
+    // Its answers wait for it too, whatever it asks.
+    conn.on('packet', () => this.cutIfBehind(conn));
+    const tcp = conn.request.socket;
     conn.once('close', () => {
-      this.addresses.release(conn);
-      this.phones.release(conn);
+      this.clients.delete(conn);
+      for (const slots of [this.pending, this.phoneAddresses, this.addresses, this.phones]) {
+        slots.release(conn);
+      }
+      // A phone without a signal does not say goodbye: it must not stay, or hold up shutdown.
+      setTimeout(() => tcp.destroy(), CLOSE_GRACE_MS).unref();
     });
   }
 
   /** Why the socket may not come in, or null. */
   private async admit(socket: LiveSocket): Promise<string | null> {
-    if (!this.addresses.has(socket.conn)) return RATE_LIMITED;
+    const { conn } = socket;
+    const client = this.clients.get(conn);
+    if (!client || client.socket) {
+      // Socket.IO would open one socket for each time it is asked.
+      this.cut(conn);
+      return UNKNOWN;
+    }
+    client.socket = socket;
     const credential: unknown =
       socket.handshake.auth['x-device'] ?? socket.handshake.headers['x-device'];
     // A phone that cannot be checked is just an address, as in RateLimitGuard.
     const phone = await this.devices.verify(credential).catch(() => null);
     // Gone meanwhile: nothing would give its place back.
-    if (socket.conn.readyState !== 'open') return UNKNOWN;
-    return phone === null || this.phones.take(phone, socket.conn) ? null : RATE_LIMITED;
+    if (conn.readyState !== 'open') return UNKNOWN;
+    const places = phone === null ? this.addresses : this.phoneAddresses;
+    if (!places.take(client.address, conn)) {
+      // Once it has been told. It keeps its pending place until it is gone.
+      setImmediate(() => conn.close());
+      return RATE_LIMITED;
+    }
+    if (phone !== null) {
+      client.phone = phone;
+      while (!this.phones.take(phone, conn)) this.replace(this.phones.oldest(phone) as Connection);
+    }
+    this.pending.release(conn);
+    return null;
   }
 
-  private mayCall({ data }: LiveSocket): boolean {
-    const now = Date.now();
-    if (!data.calls || data.calls.until <= now) {
-      data.calls = { count: 0, until: now + WATCH_WINDOW_MS };
-    }
-    data.calls.count += 1;
-    return data.calls.count <= WATCH_CALLS;
+  /**
+   * Ends a phone's oldest connection for a new one. On a bad signal the old ones are
+   * dead long before we can notice; refusing the new one would shut the phone out.
+   */
+  private replace(oldest: Connection): void {
+    // If it is alive after all, this makes it wait before it comes back.
+    this.clients.get(oldest)?.socket?.disconnect();
+    oldest.close(true);
+    this.phones.release(oldest);
+  }
+
+  private cut(conn: Connection): void {
+    conn.close(true);
+    conn.request.socket.destroy();
+  }
+
+  /** Ends a connection that takes in too slowly what we send, which would fill our memory. */
+  private cutIfBehind(conn: Connection): void {
+    const { writeBuffer, transport } = conn as unknown as Queues;
+    let bytes = transport.socket?.bufferedAmount ?? 0;
+    for (const { data } of writeBuffer) bytes += data?.length ?? 0;
+    if (writeBuffer.length > MAX_QUEUED_MESSAGES || bytes > MAX_QUEUED_BYTES) this.cut(conn);
+  }
+
+  /** Counts a call of `watch`: for the connection, then for whoever is behind it. */
+  private mayWatch(conn: Connection): boolean {
+    const client = this.clients.get(conn);
+    if (!client?.watchCalls.hit('', WATCHES_PER_CONNECTION)) return false;
+    const { phone, address } = client;
+    if (phone === null) return this.watchCalls.hit(`address:${address}`, WATCHES_PER_ADDRESS);
+    return (
+      this.watchCalls.hit(`phone:${phone}`, WATCHES_PER_PHONE) &&
+      this.watchCalls.hit(`phones:${address}`, PHONE_WATCHES_PER_ADDRESS)
+    );
   }
 
   private join(socket: LiveSocket, orgId: string, fixtureId: string): void {
@@ -265,17 +348,12 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
       throw err;
     }
     if (view === null || this.closing) return;
+    const { adapter, sockets } = this.server.of('/');
+    const watchers = [...(adapter.rooms.get(room) ?? [])].flatMap((id) => sockets.get(id) ?? []);
+    for (const { conn } of changed ? watchers : joined) this.cutIfBehind(conn);
     const to = changed ? room : [...joined].filter((s) => s.rooms.has(room)).map((s) => s.id);
     // Encoded once, however many get it. An empty list would mean everybody.
     if (to.length > 0) this.server.to(to).emit('match', view);
-  }
-
-  /** A phone without a signal does not answer the close: it must not hold up shutdown. */
-  private async hangUp(connections: readonly Connection[]): Promise<void> {
-    const open = () => connections.map((c) => c.request.socket).filter((s) => !s.destroyed);
-    const deadline = Date.now() + CLOSE_GRACE_MS;
-    while (open().length > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
-    for (const socket of open()) socket.destroy();
   }
 
   /** Once a minute. Only the kind of error: its message could quote what was sent. */

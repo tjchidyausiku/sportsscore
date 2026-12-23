@@ -138,8 +138,10 @@ export class SyncService {
     try {
       for (const op of input.ops) results.push(await this.answer(batch, op));
     } finally {
-      // Once for the batch, also when it stopped halfway: what was applied stays.
-      if (results.some((r) => r.outcome === 'applied')) this.live.changed(ctx.orgId, fixtureId);
+      // Once for the batch, also when it stopped halfway: what was applied stays. A repeated
+      // operation may have been applied by a request that failed before it came to this.
+      const applied = results.some((r) => r.outcome !== 'rejected');
+      if (applied) this.live.changed(ctx.orgId, fixtureId);
     }
     return { results, state: await this.packs.state(ctx, fixtureId) };
   }

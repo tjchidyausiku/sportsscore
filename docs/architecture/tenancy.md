@@ -158,7 +158,8 @@ anyone, whenever it changes.
   channel `<QUEUE_PREFIX>:live`.
 - **Whatever changes what a public match shows must call
   `LivePublisher.changed(orgId, fixtureId)` once, after its commit.** It never
-  throws or waits: without Redis, scoring goes on and watchers catch up later.
+  throws or waits: without Redis, scoring goes on, and watchers
+  get the match once the API listens again or with its next change.
 
 ## What `tenantScoped()` does and does not do
 
