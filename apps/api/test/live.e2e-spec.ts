@@ -702,6 +702,13 @@ describe('Live scores', () => {
 
     describe('clients that are slower than the matches', () => {
       type Conn = ServerSocket['conn'];
+      /** What the gateway keeps of connections and matches. */
+      const stateOf = (on: INestApplication) =>
+        on.get(LiveGateway) as unknown as {
+          clients: Map<Conn, { waiting: Set<string> }>;
+          watched: Map<string, { joined: Set<unknown>; changed: boolean }>;
+        };
+      const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       /** The connection that came in last. */
       const connOf = (on: INestApplication): Conn => {
         const all = [...on.get(LiveGateway).server.of('/').sockets.values()];
@@ -737,9 +744,10 @@ describe('Live scores', () => {
        * An app whose connections take so many bytes a second. Done where the app writes to
        * its socket: in front of a slow proxy the system's buffers would take in megabytes.
        */
-      async function onSlowLine(bytesPerSecond: number): Promise<INestApplication> {
+      async function onSlowLine(speed: number | (() => number)): Promise<INestApplication> {
         const slow = await start();
         (slow.getHttpServer() as Server).prependListener('connection', (tcp) => {
+          const bytesPerSecond = typeof speed === 'number' ? speed : speed();
           const write = tcp._write.bind(tcp);
           tcp._write = (chunk: Buffer, encoding, done) =>
             write(chunk, encoding, (err) => {
@@ -762,7 +770,8 @@ describe('Live scores', () => {
         live.watch(seed.slug, ids);
         await until('the first', () => live.matches() > 0);
         // Scored while the first look is still on its way: one it has, and some it waits for.
-        const scored = [matchesIn(live)[0]!.fixture.id, ...ids.slice(-3)];
+        const has = matchesIn(live)[0]!.fixture.id;
+        const scored = [has, ...ids.filter((id) => id !== has).slice(-3)];
         for (let goals = 0; goals < 3; goals++) {
           for (const id of scored) await sync(id, [clock(), goal()], slow);
         }
@@ -825,10 +834,7 @@ describe('Live scores', () => {
         });
         const ids = await Promise.all(Array.from({ length: 12 }, () => newFixture()));
         const live = await rawIn(slow);
-        const { clients } = slow.get(LiveGateway) as unknown as {
-          clients: Map<Conn, { waiting: Set<string> }>;
-        };
-        const { waiting } = clients.get(connOf(slow))!;
+        const { waiting } = stateOf(slow).clients.get(connOf(slow))!;
         live.watch(seed.slug, ids);
         await until('the others to wait', () => waiting.size === 11);
         const order = [...waiting];
@@ -842,6 +848,241 @@ describe('Live scores', () => {
         const got = matchesIn(live).map((m) => m.fixture.id);
         expect(got.slice(0, 13)).toEqual([first, ...order, first]);
         await stop(slow);
+      });
+
+      it('a match that changes while it is next is sent once, then the others have their turn', async () => {
+        const slow = await onSlowLine(10_000_000 / 8);
+        jest.spyOn(slow.get(LiveViewService), 'build').mockImplementation(async (_org, id) => {
+          await pause(60);
+          return { slug: 'x'.repeat(60_000), fixture: { id } } as LiveMatch;
+        });
+        const ids = await Promise.all(Array.from({ length: 12 }, () => newFixture()));
+        const live = await rawIn(slow);
+        const { waiting } = stateOf(slow).clients.get(connOf(slow))!;
+        live.watch(seed.slug, ids);
+        await until('the others to wait', () => waiting.size === 11);
+        const order = [...waiting];
+        const [first = ''] = ids.filter((id) => !waiting.has(id));
+        // So a build of it is often under way already when its turn comes.
+        const changing = setInterval(() => {
+          const [next] = waiting;
+          if (next) slow.get(LivePublisher).changed(seed.orgId, next);
+        }, 10);
+        await until('all of them', () => live.matches() >= 12, 15_000);
+        clearInterval(changing);
+        const got = matchesIn(live).map((m) => m.fixture.id);
+        expect(got.slice(0, 12)).toEqual([first, ...order]);
+        await stop(slow);
+      });
+
+      it.each([
+        ['is unwatched', 'unwatch'],
+        ['cannot be read', 'fail'],
+        ['is not public any more', 'hide'],
+        ['is being built already, for a change', 'change'],
+      ])('the next one %s: the others follow at once, and nothing comes twice', async (_, how) => {
+        // For the last, a match takes longer than the 250 ms between builds.
+        const slow = await onSlowLine(how === 'change' ? 150_000 : 10_000_000 / 8);
+        const ids = await Promise.all(Array.from({ length: 4 }, () => newFixture()));
+        let next = '';
+        let builds = 0;
+        let broken = how === 'fail';
+        jest.spyOn(slow.get(LiveViewService), 'build').mockImplementation(async (_org, id) => {
+          if (id === next) {
+            builds++;
+            await pause(300);
+            if (broken) throw new Error('db is away');
+            if (how === 'hide') return null;
+          }
+          return { slug: 'x'.repeat(60_000), fixture: { id } } as LiveMatch;
+        });
+        const live = await rawIn(slow);
+        const { waiting } = stateOf(slow).clients.get(connOf(slow))!;
+        live.watch(seed.slug, ids);
+        await until('the others to wait', () => waiting.size === 3);
+        const [first = ''] = ids.filter((id) => !waiting.has(id));
+        const others = [...waiting].slice(1);
+        next = [...waiting][0]!;
+        if (how === 'change') slow.get(LivePublisher).changed(seed.orgId, next);
+        await until('the build', () => builds === 1);
+        // Asks for no answer: that would wake the queue as well.
+        if (how === 'unwatch')
+          live.send(`42${JSON.stringify(['unwatch', { fixtureIds: [next] }])}`);
+        const got = () => matchesIn(live).map((m) => m.fixture.id);
+        const most = how === 'change' ? 4000 : 1500;
+        await until('the others', () => others.every((id) => got().includes(id)), most);
+        broken = false;
+        if (how === 'fail') await until('it after all', () => got().includes(next));
+        await pause(600);
+        const expected = {
+          unwatch: [first, ...others],
+          fail: [first, ...others, next],
+          hide: [first, ...others],
+          change: [first, next, ...others],
+        }[how];
+        expect(got()).toEqual(expected);
+        expect(builds).toBe(how === 'fail' ? 2 : 1);
+        await stop(slow);
+      });
+
+      it('nothing is built for a socket that left while matches waited, though its connection stays', async () => {
+        const slow = await onSlowLine(10_000_000 / 8);
+        pad(slow, 60_000);
+        const ids = await Promise.all(Array.from({ length: 12 }, () => newFixture()));
+        // Somebody else watches them too, so they are not forgotten.
+        const other = await rawIn(slow);
+        other.watch(seed.slug, ids);
+        await until('all', () => other.matches() === 12);
+        const leaving = await rawIn(slow);
+        const conn = connOf(slow);
+        const { waiting } = stateOf(slow).clients.get(conn)!;
+        leaving.watch(seed.slug, ids);
+        await until('some to wait', () => waiting.size > 5);
+        leaving.send('41');
+        await until('it to leave', () => slow.get(LiveGateway).server.of('/').sockets.size === 1);
+        // What was under way may end.
+        await pause(600);
+        const build = jest.spyOn(slow.get(LiveViewService), 'build');
+        build.mockClear();
+        await pause(1500);
+        expect(build).not.toHaveBeenCalled();
+        expect(conn.readyState).toBe('open');
+        expect(waiting.size).toBe(0);
+        await stop(slow);
+      });
+
+      it('in any order of events all end with the last version, and nothing is left behind', async () => {
+        // The same choices each time; only their timing differs.
+        let state = 20261223;
+        const random = () => {
+          state = (state + 0x6d2b79f5) | 0;
+          let t = Math.imul(state ^ (state >>> 15), 1 | state);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+        };
+        const speeds = [400_000, 2_000_000, 50_000_000];
+        let lines = 0;
+        const mixed = await onSlowLine(() => speeds[lines++ % speeds.length]!);
+        const views = mixed.get(LiveViewService);
+        const gateway = mixed.get(LiveGateway);
+        const { clients, watched } = stateOf(mixed);
+        const ids = Array.from({ length: 20 }, (_, i) => `m${i}`);
+        const some = (share: number) => ids.filter(() => random() < share);
+        const pick = <T>(from: readonly T[]) => from[Math.floor(random() * from.length)]!;
+
+        const revisions = new Map(ids.map((id) => [id, 0]));
+        const hidden = new Set<string>();
+        const building = new Set<string>();
+        const startedAt = new Map<string, number>();
+        const faults: string[] = [];
+        let failing = true;
+        let built = 0;
+        jest.spyOn(views, 'visible').mockImplementation(async (_site, asked) => [...asked]);
+        jest.spyOn(views, 'build').mockImplementation(async (_org, id) => {
+          const now = performance.now();
+          built++;
+          if (building.has(id)) faults.push(`${id} is built twice at a time`);
+          // 250 ms apart. A timer can be early by as long as the process was busy.
+          if (now - (startedAt.get(id) ?? -Infinity) < 200) faults.push(`${id} is built too soon`);
+          building.add(id);
+          startedAt.set(id, now);
+          const revision = revisions.get(id)!;
+          const shown = !hidden.has(id);
+          const fails = failing && Math.random() < 0.1;
+          await pause(Math.random() * 60);
+          building.delete(id);
+          if (fails) throw new Error('db is away');
+          const slug = 'x'.repeat(2000 + Math.random() * 60_000);
+          return shown ? ({ slug, fixture: { id, revision } } as LiveMatch) : null;
+        });
+        const change = (id: string) => {
+          revisions.set(id, revisions.get(id)! + 1);
+          mixed.get(LivePublisher).changed(seed.orgId, id);
+        };
+
+        interface Phone {
+          live: RawLive;
+          wants: Set<string>;
+          got: Map<string, number>;
+          read: number;
+        }
+        const enter = async (wants: Set<string>): Promise<Phone> => {
+          const live = await rawIn(mixed);
+          if (wants.size > 0) live.watch(seed.slug, [...wants]);
+          return { live, wants, got: new Map(), read: 0 };
+        };
+        /** Reads what is new, and says whether it has the last version of all it watches. */
+        const upToDate = (phone: Phone): boolean => {
+          const { live, wants, got } = phone;
+          for (const { fixture } of matchesIn(live, phone.read)) {
+            if (fixture.revision < (got.get(fixture.id) ?? 0)) faults.push('an older one came');
+            got.set(fixture.id, fixture.revision);
+          }
+          phone.read = live.frames.length;
+          return [...wants].every((id) => got.get(id) === revisions.get(id));
+        };
+        const sampling = setInterval(() => {
+          for (const conn of clients.keys()) {
+            if (queued(conn) > MAX_QUEUED_BYTES + 10_000) faults.push('too much is queued');
+          }
+        }, 5);
+
+        const phones: Phone[] = [];
+        for (let i = 0; i < 6; i++) phones.push(await enter(new Set(some(0.6))));
+        for (let step = 0; step < 400; step++) {
+          const at = Math.floor(random() * phones.length);
+          const { live, wants } = phones[at]!;
+          const what = random();
+          if (what < 0.05) {
+            const more = some(0.2);
+            for (const id of more) wants.add(id);
+            live.watch(seed.slug, more);
+          } else if (what < 0.1) {
+            const fewer = some(0.2);
+            for (const id of fewer) wants.delete(id);
+            live.send(`42${JSON.stringify(['unwatch', { fixtureIds: fewer }])}`);
+          } else if (what < 0.12) {
+            // Leaves, but keeps its connection. Or that breaks.
+            if (random() < 0.7) live.send('41');
+            else live.destroy();
+            phones[at] = await enter(wants);
+          } else if (what < 0.15) {
+            const id = pick(ids);
+            if (hidden.delete(id)) change(id);
+            else hidden.add(id);
+          } else {
+            change(pick(ids));
+          }
+          await pause(10);
+        }
+        failing = false;
+        for (const id of [...hidden]) {
+          hidden.delete(id);
+          change(id);
+        }
+
+        await until('the last versions', () => phones.map(upToDate).every(Boolean), 15_000);
+        clearInterval(sampling);
+        await pause(500);
+        const before = built;
+        await pause(1000);
+        expect(built).toBe(before);
+        expect([...clients.values()].filter((c) => c.waiting.size > 0)).toEqual([]);
+        expect([...watched.values()].filter((m) => m.joined.size > 0 || m.changed)).toEqual([]);
+
+        // They leave in each of the ways there are.
+        phones.forEach(({ live }, i) => {
+          if (i % 3 === 0) live.send('41');
+          else if (i % 3 === 1) live.destroy();
+          else live.send(`42${JSON.stringify(['unwatch', { fixtureIds: ids }])}`);
+        });
+        await until('the matches to be forgotten', () => watched.size === 0);
+        expect(built).toBe(before);
+        for (const live of raws) live.destroy();
+        await until('the connections to be forgotten', () => clients.size === 0);
+        expect(gateway.addresses.count('127.0.0.1') + gateway.pending.count('127.0.0.1')).toBe(0);
+        expect(faults).toEqual([]);
+        await stop(mixed);
       });
 
       it('a phone has a minute to answer a ping, which may wait behind megabytes', async () => {

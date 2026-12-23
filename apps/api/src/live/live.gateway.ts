@@ -76,16 +76,23 @@ interface Client {
   /** The one socket it may ever have, from the moment it asks for it. */
   socket: LiveSocket | null;
   watchCalls: Windows;
-  /** Matches it still needs, for which its queue had no room. They have their turn in this order. */
+  /**
+   * Matches it still needs, for which its queue had no room: always some of those it
+   * watches. While there are any, only the first may be sent. Then either something is
+   * on its way to the client, and `ready` follows, or the first is asked for (`joined`).
+   */
   waiting: Set<string>;
-  /** The first of those, while it is being built for it. */
-  fetching: string | null;
 }
 
 /** What waits to be sent: with Engine.IO, and with the websocket below it. */
 interface Queues {
   writeBuffer: readonly { data?: { length: number } }[];
-  transport: { socket?: { bufferedAmount: number } };
+  transport: { writable: boolean; socket?: { bufferedAmount: number } };
+}
+/** Nothing is on its way to the client. If something is, `ready` follows once it has gone. */
+function isIdle(conn: Connection): boolean {
+  const { writeBuffer, transport } = conn as unknown as Queues;
+  return transport.writable && writeBuffer.length === 0;
 }
 function queuedBytes(conn: Connection): number {
   const { writeBuffer, transport } = conn as unknown as Queues;
@@ -98,7 +105,7 @@ function queuedBytes(conn: Connection): number {
 /** A match somebody in this process watches. */
 interface Watched {
   orgId: string;
-  /** Sockets that watch it since the last build began, and got nothing yet. */
+  /** Sockets that asked for it since the last build began, and got nothing yet. */
   joined: Set<LiveSocket>;
   /** It changed since the last build began, so everybody gets the next one. */
   changed: boolean;
@@ -226,6 +233,8 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
       this.clients.get(socket.conn)?.waiting.delete(id);
       void socket.leave(roomOf(id));
     }
+    // The one it was to get next may be among them.
+    this.catchUp(socket.conn);
     return OK;
   }
 
@@ -242,7 +251,6 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
       socket: null,
       watchCalls,
       waiting: new Set(),
-      fetching: null,
     });
     conn.on('packet', () => this.cutIfUnread(conn));
     // Engine.IO hands over all that waits (`flush`), and more only once that is gone (`ready`).
@@ -279,6 +287,8 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
       return UNKNOWN;
     }
     client.socket = socket;
+    // It can leave and keep its connection. Before its rooms go, so that none is built for it.
+    socket.once('disconnecting', () => client.waiting.clear());
     const credential: unknown =
       socket.handshake.auth['x-device'] ?? socket.handshake.headers['x-device'];
     // A phone that cannot be checked is just an address, as in RateLimitGuard.
@@ -365,32 +375,32 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
     for (const fixtureId of this.watched.keys()) this.onChange(fixtureId);
   }
 
-  /** Builds the match once and sends it to all who watch it, or only to those who just came. */
+  /** Builds the match once and sends it to all who watch it, or only to those who asked. */
   private async send(fixtureId: string, match: Watched): Promise<void> {
     const room = roomOf(fixtureId);
     if (!this.server.of('/').adapter.rooms.has(room)) {
       this.watched.delete(fixtureId);
-      this.fetched(fixtureId, match.joined, true);
       return;
     }
-    const { joined, changed } = match;
+    const joined = [...match.joined].filter((socket) => socket.rooms.has(room));
+    const { changed } = match;
     match.joined = new Set();
     match.changed = false;
+    // The build before had it for them, or they left.
+    if (!changed && joined.length === 0) return;
     let view: LiveMatch | null;
     try {
       view = await this.views.build(match.orgId, fixtureId);
     } catch (err) {
       this.warn('a live match could not be read', err);
-      for (const socket of joined) match.joined.add(socket);
       match.changed ||= changed;
+      for (const socket of joined) match.joined.add(socket);
       // It comes with the next attempt. Meanwhile they can have others.
-      this.fetched(fixtureId, joined, true);
+      for (const { conn } of match.joined) this.pass(conn, fixtureId, true);
       throw err;
     }
-    if (view !== null && !this.closing) {
-      this.deliver(view, changed ? this.watchersOf(room) : [...joined]);
-    }
-    this.fetched(fixtureId, joined, view === null);
+    if (view === null) for (const { conn } of joined) this.pass(conn, fixtureId, false);
+    else if (!this.closing) this.deliver(view, match, changed ? this.watchersOf(room) : joined);
   }
 
   private watchersOf(room: string): LiveSocket[] {
@@ -399,23 +409,26 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
   }
 
   /** Sends the match to those whose queue has room. For the others it is noted. */
-  private deliver(view: LiveMatch, watchers: readonly LiveSocket[]): void {
+  private deliver(view: LiveMatch, match: Watched, watchers: readonly LiveSocket[]): void {
     const { id } = view.fixture;
     let size: number | undefined;
     const to: string[] = [];
     for (const socket of watchers) {
-      const client = this.clients.get(socket.conn);
+      const { conn } = socket;
+      const client = this.clients.get(conn);
       if (!client || !socket.rooms.has(roomOf(id))) continue;
-      // While others wait, it is their turn. One that waits already keeps its place.
-      if (client.waiting.size > 0 && client.fetching !== id) {
-        client.waiting.add(id);
-        continue;
-      }
-      const queued = queuedBytes(socket.conn);
-      if (queued === 0 || queued + (size ??= JSON.stringify(view).length) <= MAX_QUEUED_BYTES) {
+      const [next = id] = client.waiting;
+      if (
+        next === id &&
+        (isIdle(conn) ||
+          queuedBytes(conn) + (size ??= JSON.stringify(view).length) <= MAX_QUEUED_BYTES)
+      ) {
         client.waiting.delete(id);
+        // If it asked again meanwhile, this is its answer: a later change goes to everybody.
+        match.joined.delete(socket);
         to.push(socket.id);
       } else {
+        // At the end. One that waits already keeps its place.
         client.waiting.add(id);
       }
     }
@@ -423,29 +436,26 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
     if (to.length > 0) this.server.to(to).emit('match', view);
   }
 
-  /** Has the next match built that a client waits for, once its queue is empty. */
+  /** Has the match built that a client waits for next, once nothing is on its way to it. */
   private catchUp(conn: Connection): void {
     const client = this.clients.get(conn);
-    if (!client?.socket || client.fetching !== null || queuedBytes(conn) > 0) return;
+    if (!client?.socket || !isIdle(conn)) return;
     const [id] = client.waiting;
     const match = id === undefined ? undefined : this.watched.get(id);
-    // It watches all it waits for, so there is one.
-    if (id === undefined || !match) return;
-    client.fetching = id;
+    if (!match) return;
     // As if it had just joined: built anew, together with whoever else needs it.
     match.joined.add(client.socket);
     match.builds.request();
   }
 
-  /** A build for these sockets is over. `drop` when there is nothing to wait for. */
-  private fetched(fixtureId: string, sockets: Iterable<LiveSocket>, drop: boolean): void {
-    for (const { conn } of sockets) {
-      const client = this.clients.get(conn);
-      if (client?.fetching !== fixtureId) continue;
-      client.fetching = null;
-      if (drop) client.waiting.delete(fixtureId);
-      this.catchUp(conn);
-    }
+  /** The match cannot be had now. A client that waits for it goes on with the next. */
+  private pass(conn: Connection, fixtureId: string, later: boolean): void {
+    const waiting = this.clients.get(conn)?.waiting;
+    const [next] = waiting ?? [];
+    if (!waiting || next !== fixtureId) return;
+    waiting.delete(fixtureId);
+    if (later) waiting.add(fixtureId);
+    this.catchUp(conn);
   }
 
   /** Once a minute. Only the kind of error: its message could quote what was sent. */
