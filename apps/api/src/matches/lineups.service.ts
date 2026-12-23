@@ -1,0 +1,128 @@
+import { Inject, Injectable } from '@nestjs/common';
+import type { Prisma } from '@ss/db';
+import type { SportRegistry } from '@ss/sport-engine';
+import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
+import { FIXTURE_NOT_FOUND, invalid, lockFixture, PLAYER_NOT_FOUND } from '../competitions/common';
+import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
+import { divisionOfFixture, sportDefinitionOfDivision, TEAM_NOT_IN_FIXTURE } from './common';
+import type { SetLineupDto } from './dto';
+
+export interface LineupView {
+  fixtureId: string;
+  teamId: string;
+  entries: {
+    playerId: string;
+    starter: boolean;
+    shirtNumber: number | null;
+    position: string | null;
+    /** Never the date of birth: players may be children. */
+    player: { id: string; firstName: string; lastName: string; displayName: string | null };
+  }[];
+}
+
+const DUPLICATE = 'results.duplicatePlayer';
+
+@Injectable()
+export class LineupsService {
+  constructor(@Inject(SPORT_REGISTRY) private readonly registry: SportRegistry) {}
+
+  async get(ctx: ClubCtx, fixtureId: string, teamId: string): Promise<LineupView> {
+    if (!isId(fixtureId)) throw notFound(FIXTURE_NOT_FOUND);
+    const fixture = await ctx.db.fixture.findUnique({
+      where: { id: fixtureId },
+      select: { homeTeamId: true, awayTeamId: true },
+    });
+    if (!fixture) throw notFound(FIXTURE_NOT_FOUND);
+    this.requireSide(fixture, teamId);
+    return this.read(ctx.db, fixtureId, teamId);
+  }
+
+  private requireSide(f: { homeTeamId: string; awayTeamId: string }, teamId: string): void {
+    if (teamId !== f.homeTeamId && teamId !== f.awayTeamId) throw invalid(TEAM_NOT_IN_FIXTURE);
+  }
+
+  private async read(db: TenantTx, fixtureId: string, teamId: string): Promise<LineupView> {
+    const rows = await db.lineupEntry.findMany({
+      where: { fixtureId, teamId },
+      include: {
+        player: { select: { id: true, firstName: true, lastName: true, displayName: true } },
+      },
+      orderBy: [{ starter: 'desc' }, { shirtNumber: 'asc' }, { playerId: 'asc' }],
+    });
+    return {
+      fixtureId,
+      teamId,
+      entries: rows.map((r) => ({
+        playerId: r.playerId,
+        starter: r.starter,
+        shirtNumber: r.shirtNumber,
+        position: r.position,
+        player: r.player,
+      })),
+    };
+  }
+
+  /** Replaces one team's lineup. Runs under the fixture's row lock. */
+  async replace(
+    ctx: ClubCtx,
+    fixtureId: string,
+    teamId: string,
+    dto: SetLineupDto,
+  ): Promise<LineupView> {
+    const divisionId = await divisionOfFixture(ctx.db, fixtureId);
+    const sport = await sportDefinitionOfDivision(ctx.db, this.registry, divisionId);
+    try {
+      return await ctx.db.$transaction(async (tx) => {
+        await lockFixture(tx, fixtureId);
+        const fixture = await tx.fixture.findUnique({
+          where: { id: fixtureId },
+          select: { homeTeamId: true, awayTeamId: true },
+        });
+        if (!fixture) throw notFound(FIXTURE_NOT_FOUND);
+        this.requireSide(fixture, teamId);
+
+        const entries = dto.entries;
+        const playerIds = entries.map((e) => e.playerId);
+        if (new Set(playerIds).size !== playerIds.length) throw invalid(DUPLICATE);
+        const positions = new Set(sport.positions.map((p) => p.key));
+        for (const e of entries) {
+          if (e.position != null && !positions.has(e.position)) {
+            throw invalid('players.invalidPosition');
+          }
+        }
+        if (!playerIds.every(isId)) throw notFound(PLAYER_NOT_FOUND);
+        const found = await tx.player.count({ where: { id: { in: playerIds } } });
+        if (found !== playerIds.length) throw notFound(PLAYER_NOT_FOUND);
+
+        const otherTeamId = teamId === fixture.homeTeamId ? fixture.awayTeamId : fixture.homeTeamId;
+        const taken = await tx.lineupEntry.count({
+          where: { fixtureId, teamId: otherTeamId, playerId: { in: playerIds } },
+        });
+        if (taken > 0) throw invalid(DUPLICATE);
+
+        await tx.lineupEntry.deleteMany({ where: { fixtureId, teamId } });
+        if (entries.length > 0) {
+          await tx.lineupEntry.createMany({
+            data: entries.map((e): Prisma.LineupEntryCreateManyInput => ({
+              organisationId: ctx.orgId,
+              fixtureId,
+              teamId,
+              playerId: e.playerId,
+              starter: e.starter,
+              shirtNumber: e.shirtNumber ?? null,
+              position: e.position ?? null,
+            })),
+          });
+        }
+        await audit(tx, ctx, 'lineup.replace', 'Fixture', fixtureId, {
+          teamId,
+          count: entries.length,
+        });
+        return this.read(tx, fixtureId, teamId);
+      });
+    } catch (err) {
+      if (prismaCode(err) === 'P2003') throw notFound(PLAYER_NOT_FOUND);
+      throw err;
+    }
+  }
+}

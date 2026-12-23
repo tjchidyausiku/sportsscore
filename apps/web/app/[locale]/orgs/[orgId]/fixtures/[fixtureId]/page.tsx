@@ -1,0 +1,218 @@
+import { formatInZone, localParts } from '@ss/core';
+import Link from 'next/link';
+import { ActionButton } from '@/components/ActionButton';
+import { Breadcrumb } from '@/components/Breadcrumb';
+import { FieldsForm } from '@/components/FieldsForm';
+import { ResultForm } from '@/components/ResultForm';
+import { serverApi } from '@/lib/api';
+import { loadDivision } from '@/lib/competitions';
+import { acceptsResult, statusActions } from '@/lib/fixture-controls';
+import { orLogin, orMissing } from '@/lib/guard';
+import { localeParams } from '@/lib/i18n';
+import { teamLabels } from '@/lib/team-names';
+import { canEnterResults, canManage, loadOrg } from '@/lib/workspace';
+import { changeStatus, clearResult, rescheduleFixture, saveResult } from '../actions';
+
+export default async function FixturePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ locale: string; orgId: string; fixtureId: string }>;
+  searchParams: Promise<{ saved?: string | string[] }>;
+}) {
+  const { locale, t } = await localeParams(params);
+  const { orgId, fixtureId } = await params;
+  const org = await loadOrg(locale, orgId);
+  const { saved } = await searchParams;
+  const base = `/${locale}/orgs/${org.id}`;
+
+  const api = await serverApi();
+  const fixture = await orMissing(locale, () => api.fixtures.get(org.id, fixtureId));
+  const { division, season, competition } = await loadDivision(
+    api,
+    locale,
+    org.id,
+    fixture.divisionId,
+  );
+  const manage = canManage(org.roles);
+  const [sports, venues, entries] = await orLogin(locale, () =>
+    Promise.all([
+      api.sports.list(),
+      manage ? api.venues.list(org.id) : Promise.resolve([]),
+      api.competitions.entries(org.id, division.id),
+    ]),
+  );
+  const labels = teamLabels(entries, t);
+  const home = labels.get(fixture.home.id) ?? fixture.home.name;
+  const away = labels.get(fixture.away.id) ?? fixture.away.name;
+  // The score first, then the sport's own fields (a rugby side's tries).
+  const sideFields = ['score', ...(sports.find((s) => s.key === fixture.sport)?.sideFields ?? [])];
+
+  const versus = t('fixtures.versus', { home, away });
+  const entering = canEnterResults(org.roles) && acceptsResult(fixture.status);
+  const hasResult = fixture.homeResult !== null && fixture.awayResult !== null;
+  const kickoff = localParts(new Date(fixture.kickoffAt), org.timezone);
+  const actions = manage ? statusActions(fixture.status) : [];
+  const sides = [
+    { side: 'home', team: home, result: fixture.homeResult, key: 'fixtures.sideHome' },
+    { side: 'away', team: away, result: fixture.awayResult, key: 'fixtures.sideAway' },
+  ] as const;
+  const label = (field: string) => t(`sports.${fixture.sport}.side.${field}`);
+
+  return (
+    <section className="flex flex-col gap-6">
+      <Breadcrumb
+        label={t('common.breadcrumb')}
+        items={[
+          { label: t('competitions.title'), href: `${base}/competitions` },
+          { label: competition.name, href: `${base}/competitions/${competition.id}` },
+          { label: season.name, href: `${base}/seasons/${season.id}` },
+          { label: division.name, href: `${base}/divisions/${division.id}` },
+          { label: t('fixtures.title'), href: `${base}/divisions/${division.id}/fixtures` },
+          { label: versus },
+        ]}
+      />
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-lg font-semibold">{versus}</h2>
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+            {t(`fixtures.status.${fixture.status}`)}
+          </span>
+        </div>
+        <span className="text-sm text-slate-500">
+          {[formatInZone(new Date(fixture.kickoffAt), org.timezone), fixture.venue?.name]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+        <Link
+          className="text-sm text-emerald-800 underline"
+          href={`${base}/divisions/${division.id}/standings`}
+        >
+          {t('fixtures.viewStandings')}
+        </Link>
+      </div>
+
+      <div className="flex max-w-2xl flex-col gap-3">
+        <h3 className="font-medium">{t('fixtures.result')}</h3>
+        {entering ? (
+          <>
+            <ResultForm
+              // A saved or cleared result starts the form again from what is stored.
+              key={JSON.stringify([fixture.homeResult, fixture.awayResult])}
+              locale={locale}
+              action={saveResult.bind(null, locale, org.id, fixture.id)}
+              label={t('fixtures.result')}
+              submitLabel={t('fixtures.saveResult')}
+              saved={saved === '1'}
+              sides={sides.map(({ side, team, result, key }) => ({
+                side,
+                legend: t(key, { team }),
+                fields: sideFields.map((field) => ({
+                  name: field,
+                  label: label(field),
+                  value: result?.[field] === undefined ? '' : String(result[field]),
+                })),
+              }))}
+            />
+            {hasResult && (
+              <div>
+                <ActionButton
+                  locale={locale}
+                  action={clearResult.bind(null, locale, org.id, fixture.id)}
+                  label={t('fixtures.clearResult')}
+                />
+              </div>
+            )}
+          </>
+        ) : !acceptsResult(fixture.status) ? (
+          <p className="text-slate-600">
+            {t(manage ? 'fixtures.notPlayableHint' : 'fixtures.notPlayableReadOnly')}
+          </p>
+        ) : hasResult ? (
+          <ul className="grid gap-3 sm:grid-cols-2">
+            {sides.map(({ side, team, result }) => (
+              <li key={side} className="rounded-lg border border-slate-200 bg-white p-4">
+                <p className="text-sm font-semibold">{team}</p>
+                <dl className="mt-2 flex flex-col gap-1 text-sm">
+                  {sideFields.map((field) => (
+                    <div key={field} className="flex justify-between gap-4">
+                      <dt className="text-slate-600">{label(field)}</dt>
+                      <dd>{result?.[field]}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-slate-600">{t('fixtures.noResult')}</p>
+        )}
+      </div>
+
+      {manage && (
+        <div className="flex max-w-md flex-col gap-3">
+          <h3 className="font-medium">{t('fixtures.schedule')}</h3>
+          {saved === 'schedule' && (
+            <p role="status" className="text-sm text-emerald-800">
+              {t('common.saved')}
+            </p>
+          )}
+          <FieldsForm
+            // A saved change starts the form again from what is stored.
+            key={JSON.stringify([fixture.kickoffAt, fixture.venue?.id])}
+            locale={locale}
+            action={rescheduleFixture.bind(null, locale, org.id, fixture.id)}
+            label={t('fixtures.schedule')}
+            submitLabel={t('fixtures.saveSchedule')}
+            hint={[
+              t('fixtures.timezoneHint', { timezone: org.timezone }),
+              fixture.status === 'POSTPONED' && t('fixtures.rescheduleHint'),
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            fields={[
+              {
+                kind: 'date',
+                name: 'kickoffDate',
+                label: t('fixtures.kickoffDate'),
+                defaultValue: kickoff.date,
+              },
+              {
+                kind: 'time',
+                name: 'kickoffTime',
+                label: t('fixtures.kickoffTime'),
+                defaultValue: kickoff.time,
+              },
+              {
+                kind: 'select',
+                name: 'venueId',
+                label: t('fixtures.venue'),
+                options: [
+                  { value: '', label: t('fixtures.venueNone') },
+                  ...venues.map((v) => ({ value: v.id, label: v.name })),
+                ],
+                defaultValue: fixture.venue?.id,
+              },
+            ]}
+          />
+        </div>
+      )}
+
+      {actions.length > 0 && (
+        <div className="flex flex-col gap-3">
+          <h3 className="font-medium">{t('fixtures.statusTitle')}</h3>
+          <div className="flex flex-wrap items-start gap-3">
+            {actions.map((action) => (
+              <ActionButton
+                key={action.to}
+                locale={locale}
+                action={changeStatus.bind(null, locale, org.id, fixture.id, action.to)}
+                label={t(action.labelKey)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

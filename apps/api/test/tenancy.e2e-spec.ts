@@ -16,6 +16,20 @@ describe('Tenancy (OrgAccessGuard)', () => {
   let ownerB: RegisteredUser;
   let orgA: string;
   let orgB: string;
+  // Rows in orgA that the id-bearing routes below act on.
+  let venueA: string;
+  let venueToDeleteA: string;
+  let teamA: string;
+  let playerA: string;
+  let competitionA: string;
+  let seasonA: string;
+  let divisionA: string;
+  let generateDivisionA: string;
+  let fixtureA: string;
+  // Not playerA: the players routes archive that one, and archived players can't join squads.
+  let squadPlayerA: string;
+  let footballTeamsA: string[];
+  let eventA: string;
 
   const http = () => request(app.getHttpServer());
 
@@ -28,10 +42,14 @@ describe('Tenancy (OrgAccessGuard)', () => {
     return (res.body as { id: string }).id;
   }
 
-  /** Every org-scoped route; add new ones here as later phases add them. */
-  const routes: [string, (orgId: string, token: string) => request.Test][] = [
+  /**
+   * Every org-scoped route; add new ones here as later phases add them. Each row
+   * states the status a successful call returns, so a wrong success code fails.
+   */
+  const routes: [string, number, (orgId: string, token: string) => request.Test][] = [
     [
       'GET /v1/orgs/:orgId',
+      200,
       (orgId, token) =>
         http()
           .get(`/v1/orgs/${orgId}`)
@@ -39,13 +57,372 @@ describe('Tenancy (OrgAccessGuard)', () => {
     ],
     [
       'POST /v1/orgs/:orgId/invitations',
+      201,
       (orgId, token) =>
         http()
           .post(`/v1/orgs/${orgId}/invitations`)
           .set(...bearer(token))
           .send({ email: uniqueEmail('ten'), role: 'FAN' }),
     ],
+    [
+      'GET /v1/orgs/:orgId/venues',
+      200,
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/venues`)
+          .set(...bearer(token)),
+    ],
+    [
+      'POST /v1/orgs/:orgId/venues',
+      201,
+      (orgId, token) =>
+        http()
+          .post(`/v1/orgs/${orgId}/venues`)
+          .set(...bearer(token))
+          .send({ name: 'Ground' }),
+    ],
+    [
+      'PATCH /v1/orgs/:orgId/venues/:venueId',
+      200,
+      (orgId, token) =>
+        http()
+          .patch(`/v1/orgs/${orgId}/venues/${venueA}`)
+          .set(...bearer(token))
+          .send({ name: 'Ground 2' }),
+    ],
+    [
+      'DELETE /v1/orgs/:orgId/venues/:venueId',
+      204,
+      (orgId, token) =>
+        http()
+          .delete(`/v1/orgs/${orgId}/venues/${venueToDeleteA}`)
+          .set(...bearer(token)),
+    ],
+    [
+      'GET /v1/orgs/:orgId/teams',
+      200,
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/teams`)
+          .set(...bearer(token)),
+    ],
+    [
+      'POST /v1/orgs/:orgId/teams',
+      201,
+      (orgId, token) =>
+        http()
+          .post(`/v1/orgs/${orgId}/teams`)
+          .set(...bearer(token))
+          .send({ name: 'Tenancy FC', sport: 'football', gender: 'MEN' }),
+    ],
+    [
+      'GET /v1/orgs/:orgId/teams/:teamId',
+      200,
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/teams/${teamA}`)
+          .set(...bearer(token)),
+    ],
+    [
+      'PATCH /v1/orgs/:orgId/teams/:teamId',
+      200,
+      (orgId, token) =>
+        http()
+          .patch(`/v1/orgs/${orgId}/teams/${teamA}`)
+          .set(...bearer(token))
+          .send({ shortName: 'TFC' }),
+    ],
+    [
+      'POST /v1/orgs/:orgId/teams/:teamId/archive',
+      200,
+      (orgId, token) =>
+        http()
+          .post(`/v1/orgs/${orgId}/teams/${teamA}/archive`)
+          .set(...bearer(token)),
+    ],
+    [
+      'GET /v1/orgs/:orgId/players',
+      200,
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/players`)
+          .set(...bearer(token)),
+    ],
+    [
+      'POST /v1/orgs/:orgId/players',
+      201,
+      (orgId, token) =>
+        http()
+          .post(`/v1/orgs/${orgId}/players`)
+          .set(...bearer(token))
+          .send({ firstName: 'Ten', lastName: 'Ancy', gender: 'MALE' }),
+    ],
+    [
+      'GET /v1/orgs/:orgId/players/:playerId',
+      200,
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/players/${playerId()}`)
+          .set(...bearer(token)),
+    ],
+    [
+      'PATCH /v1/orgs/:orgId/players/:playerId',
+      200,
+      (orgId, token) =>
+        http()
+          .patch(`/v1/orgs/${orgId}/players/${playerId()}`)
+          .set(...bearer(token))
+          .send({ firstName: 'Tenant' }),
+    ],
+    [
+      'POST /v1/orgs/:orgId/players/:playerId/archive',
+      200,
+      (orgId, token) =>
+        http()
+          .post(`/v1/orgs/${orgId}/players/${playerId()}/archive`)
+          .set(...bearer(token)),
+    ],
+    ...competitionRoutes(),
   ];
+  const playerId = () => playerA;
+
+  /** Competition, season, division, squad and fixture routes (rows of orgA's data). */
+  function competitionRoutes(): typeof routes {
+    const get = (path: () => string) => (orgId: string, token: string) =>
+      http()
+        .get(`/v1/orgs/${orgId}${path()}`)
+        .set(...bearer(token));
+    const send =
+      (method: 'post' | 'put' | 'patch', path: () => string, body: () => object) =>
+      (orgId: string, token: string) => {
+        const req = http()[method](`/v1/orgs/${orgId}${path()}`);
+        return req.set(...bearer(token)).send(body());
+      };
+    return [
+      [
+        'POST /v1/orgs/:orgId/competitions',
+        201,
+        send(
+          'post',
+          () => '/competitions',
+          () => ({ name: 'Tenancy Cup', sport: 'football' }),
+        ),
+      ],
+      ['GET /v1/orgs/:orgId/competitions', 200, get(() => '/competitions')],
+      [
+        'GET /v1/orgs/:orgId/competitions/:competitionId',
+        200,
+        get(() => `/competitions/${competitionA}`),
+      ],
+      [
+        'POST /v1/orgs/:orgId/competitions/:competitionId/seasons',
+        201,
+        send(
+          'post',
+          () => `/competitions/${competitionA}/seasons`,
+          () => ({ name: uniqueSlug('season'), startsOn: '2027-03-01', endsOn: '2027-11-30' }),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/competitions/:competitionId/seasons',
+        200,
+        get(() => `/competitions/${competitionA}/seasons`),
+      ],
+      ['GET /v1/orgs/:orgId/seasons/:seasonId', 200, get(() => `/seasons/${seasonA}`)],
+      [
+        'PUT /v1/orgs/:orgId/seasons/:seasonId/table-config',
+        200,
+        send(
+          'put',
+          () => `/seasons/${seasonA}/table-config`,
+          () => ({ config: null }),
+        ),
+      ],
+      [
+        'POST /v1/orgs/:orgId/seasons/:seasonId/divisions',
+        201,
+        send(
+          'post',
+          () => `/seasons/${seasonA}/divisions`,
+          () => ({ name: uniqueSlug('div') }),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/seasons/:seasonId/divisions',
+        200,
+        get(() => `/seasons/${seasonA}/divisions`),
+      ],
+      ['GET /v1/orgs/:orgId/divisions/:divisionId', 200, get(() => `/divisions/${divisionA}`)],
+      [
+        'PUT /v1/orgs/:orgId/divisions/:divisionId/teams',
+        200,
+        send(
+          'put',
+          () => `/divisions/${divisionA}/teams`,
+          () => ({ teamIds: footballTeamsA }),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/divisions/:divisionId/teams',
+        200,
+        get(() => `/divisions/${divisionA}/teams`),
+      ],
+      [
+        'PUT /v1/orgs/:orgId/seasons/:seasonId/teams/:teamId/squad',
+        200,
+        send(
+          'put',
+          () => `/seasons/${seasonA}/teams/${footballTeamsA[0]}/squad`,
+          () => ({ members: [{ playerId: squadPlayerA, shirtNumber: 9, position: 'GK' }] }),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/seasons/:seasonId/teams/:teamId/squad',
+        200,
+        get(() => `/seasons/${seasonA}/teams/${footballTeamsA[0]}/squad`),
+      ],
+      [
+        'POST /v1/orgs/:orgId/divisions/:divisionId/fixtures/generate',
+        201,
+        send(
+          'post',
+          () => `/divisions/${generateDivisionA}/fixtures/generate`,
+          () => ({
+            doubleRound: false,
+            firstRoundDate: '2027-03-06',
+            daysBetweenRounds: 7,
+            kickoffTime: '15:00',
+            useHomeVenues: false,
+          }),
+        ),
+      ],
+      [
+        'POST /v1/orgs/:orgId/divisions/:divisionId/fixtures',
+        201,
+        send(
+          'post',
+          () => `/divisions/${divisionA}/fixtures`,
+          () => ({
+            round: 9,
+            homeTeamId: footballTeamsA[0],
+            awayTeamId: footballTeamsA[1],
+            kickoffDate: '2027-06-01',
+            kickoffTime: '15:00',
+          }),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/divisions/:divisionId/fixtures',
+        200,
+        get(() => `/divisions/${divisionA}/fixtures`),
+      ],
+      ['GET /v1/orgs/:orgId/fixtures/:fixtureId', 200, get(() => `/fixtures/${fixtureA}`)],
+      [
+        'PUT /v1/orgs/:orgId/fixtures/:fixtureId/lineups/:teamId',
+        200,
+        send(
+          'put',
+          () => `/fixtures/${fixtureA}/lineups/${footballTeamsA[0]}`,
+          () => ({ entries: [{ playerId: squadPlayerA, starter: true }] }),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/fixtures/:fixtureId/lineups/:teamId',
+        200,
+        get(() => `/fixtures/${fixtureA}/lineups/${footballTeamsA[0]}`),
+      ],
+      [
+        'POST /v1/orgs/:orgId/fixtures/:fixtureId/events',
+        201,
+        send(
+          'post',
+          () => `/fixtures/${fixtureA}/events`,
+          () => ({
+            type: 'goal',
+            teamId: footballTeamsA[0],
+            playerId: squadPlayerA,
+            clockMs: 1000,
+          }),
+        ),
+      ],
+      [
+        'POST /v1/orgs/:orgId/fixtures/:fixtureId/events/:eventId/void',
+        200,
+        send(
+          'post',
+          () => `/fixtures/${fixtureA}/events/${eventA}/void`,
+          () => ({}),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/fixtures/:fixtureId/events',
+        200,
+        get(() => `/fixtures/${fixtureA}/events`),
+      ],
+      [
+        'PUT /v1/orgs/:orgId/fixtures/:fixtureId/result',
+        200,
+        send(
+          'put',
+          () => `/fixtures/${fixtureA}/result`,
+          () => ({ home: { score: 1 }, away: { score: 0 } }),
+        ),
+      ],
+      [
+        'POST /v1/orgs/:orgId/fixtures/:fixtureId/result/from-events',
+        200,
+        send(
+          'post',
+          () => `/fixtures/${fixtureA}/result/from-events`,
+          () => ({}),
+        ),
+      ],
+      [
+        'DELETE /v1/orgs/:orgId/fixtures/:fixtureId/result',
+        200,
+        (orgId, token) =>
+          http()
+            .delete(`/v1/orgs/${orgId}/fixtures/${fixtureA}/result`)
+            .set(...bearer(token)),
+      ],
+      [
+        'GET /v1/orgs/:orgId/divisions/:divisionId/standings',
+        200,
+        get(() => `/divisions/${divisionA}/standings`),
+      ],
+      [
+        'POST /v1/orgs/:orgId/divisions/:divisionId/adjustments',
+        201,
+        send(
+          'post',
+          () => `/divisions/${divisionA}/adjustments`,
+          () => ({ teamId: footballTeamsA[0], column: 'PTS', delta: -1, reason: 'Tenancy check' }),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/divisions/:divisionId/adjustments',
+        200,
+        get(() => `/divisions/${divisionA}/adjustments`),
+      ],
+      [
+        'PATCH /v1/orgs/:orgId/fixtures/:fixtureId',
+        200,
+        send(
+          'patch',
+          () => `/fixtures/${fixtureA}`,
+          () => ({ status: 'POSTPONED' }),
+        ),
+      ],
+      [
+        'DELETE /v1/orgs/:orgId/divisions/:divisionId/fixtures',
+        200,
+        (orgId, token) =>
+          http()
+            .delete(`/v1/orgs/${orgId}/divisions/${generateDivisionA}/fixtures`)
+            .set(...bearer(token)),
+      ],
+    ];
+  }
 
   beforeAll(async () => {
     app = await createApp(loadConfig());
@@ -54,6 +431,61 @@ describe('Tenancy (OrgAccessGuard)', () => {
     ownerB = await registerUser(app);
     orgA = await newOrg(ownerA);
     orgB = await newOrg(ownerB);
+    const post = async (path: string, body: object): Promise<string> =>
+      (
+        (
+          await http()
+            .post(`/v1/orgs/${orgA}/${path}`)
+            .set(...bearer(ownerA.accessToken))
+            .send(body)
+            .expect(201)
+        ).body as { id: string }
+      ).id;
+    venueA = await post('venues', { name: 'Fixture ground' });
+    venueToDeleteA = await post('venues', { name: 'Doomed ground' });
+    teamA = await post('teams', { name: 'Fixture team', sport: 'netball', gender: 'WOMEN' });
+    playerA = await post('players', { firstName: 'Fix', lastName: 'Ture', gender: 'FEMALE' });
+    const put = async (path: string, body: object): Promise<void> => {
+      await http()
+        .put(`/v1/orgs/${orgA}/${path}`)
+        .set(...bearer(ownerA.accessToken))
+        .send(body)
+        .expect(200);
+    };
+    squadPlayerA = await post('players', { firstName: 'Squad', lastName: 'Man', gender: 'MALE' });
+    footballTeamsA = [
+      await post('teams', { name: 'Fixture FC one', sport: 'football', gender: 'MEN' }),
+      await post('teams', { name: 'Fixture FC two', sport: 'football', gender: 'MEN' }),
+    ];
+    competitionA = await post('competitions', { name: 'Fixture cup', sport: 'football' });
+    seasonA = await post(`competitions/${competitionA}/seasons`, {
+      name: 'Fixture season',
+      startsOn: '2027-03-01',
+      endsOn: '2027-11-30',
+    });
+    divisionA = await post(`seasons/${seasonA}/divisions`, { name: 'Fixture division' });
+    generateDivisionA = await post(`seasons/${seasonA}/divisions`, { name: 'Generate division' });
+    await put(`divisions/${divisionA}/teams`, { teamIds: footballTeamsA });
+    await put(`divisions/${generateDivisionA}/teams`, { teamIds: footballTeamsA });
+    const generated = await http()
+      .post(`/v1/orgs/${orgA}/divisions/${divisionA}/fixtures/generate`)
+      .set(...bearer(ownerA.accessToken))
+      .send({
+        doubleRound: false,
+        firstRoundDate: '2027-03-06',
+        daysBetweenRounds: 7,
+        kickoffTime: '15:00',
+        useHomeVenues: false,
+      })
+      .expect(201);
+    fixtureA = (generated.body as { id: string }[])[0]?.id ?? '';
+    // The void route needs an event; the events route logs more later.
+    const logged = await http()
+      .post(`/v1/orgs/${orgA}/fixtures/${fixtureA}/events`)
+      .set(...bearer(ownerA.accessToken))
+      .send({ type: 'goal', teamId: footballTeamsA[0], playerId: squadPlayerA, clockMs: 500 })
+      .expect(201);
+    eventA = (logged.body as { id: string }).id;
   });
 
   afterAll(async () => {
@@ -61,7 +493,7 @@ describe('Tenancy (OrgAccessGuard)', () => {
     await app.close();
   });
 
-  describe.each(routes)('%s', (_name, call) => {
+  describe.each(routes)('%s', (_name, successStatus, call) => {
     it("returns 404 orgs.notFound for another tenant's org", async () => {
       const res = await call(orgB, ownerA.accessToken).expect(404);
       expect(res.body).toEqual({ message: 'orgs.notFound' });
@@ -82,7 +514,7 @@ describe('Tenancy (OrgAccessGuard)', () => {
 
     it('lets the owner through', async () => {
       const res = await call(orgA, ownerA.accessToken);
-      expect([200, 201]).toContain(res.status);
+      expect(res.status).toBe(successStatus);
     });
   });
 

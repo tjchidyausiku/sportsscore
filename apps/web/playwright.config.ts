@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { API_URL, WEB_URL, SERVER_ENV, WORKER_HEALTH_URL } from './e2e/servers.cjs';
 
 /**
  * The web app is tested as a production build (`next build && next start`) on
@@ -6,15 +7,23 @@ import { defineConfig, devices } from '@playwright/test';
  * and the run reflects what ships (React dev-only debug payloads, which embed
  * server-side values in the page, are absent). WEB_ORIGIN is overridden to
  * match, since the session routes check the Origin header against it.
- */
-const WEB_URL = 'http://localhost:3100';
-const API_URL = 'http://localhost:4000';
-
-/**
+ *
  * Runs against the dev database (`sportsscore`): migrations are applied with
  * `migrate deploy` and the idempotent seed is re-run; nothing is reset. Each
  * run uses unique emails/slugs, so runs are repeatable.
- * An already-running API on :4000 is reused outside CI.
+ *
+ * The run owns its servers: API :4200, worker health :4210, web :3100 (see
+ * e2e/servers.cjs), none of them reused (`reuseExistingServer: false`), so it
+ * never attaches to whatever runs on a dev port such as :4000. API and worker
+ * share their own BullMQ prefix (`ss-e2e`), so a dev worker never takes e2e
+ * jobs. The values are set in each server's env; dotenv-cli never overrides
+ * variables that are already set, so the root .env cannot change them.
+ * Nothing is built here: Playwright starts its servers before any setup
+ * hook, so the `test:e2e` script runs e2e/run-e2e.mjs (one turbo build of the
+ * API, worker and libraries, plus the web app's `.next-e2e` build) first.
+ * Running `playwright test` directly skips that build.
+ * The standings worker runs alongside the API: results queue a standings job,
+ * and the table stays stale until the worker has recomputed it.
  */
 export default defineConfig({
   testDir: './e2e',
@@ -31,16 +40,26 @@ export default defineConfig({
   webServer: [
     {
       command:
-        'pnpm --filter @ss/db db:deploy && pnpm --filter @ss/db db:seed && pnpm --filter @ss/api build && pnpm --filter @ss/api start',
+        'pnpm --filter @ss/db db:deploy && pnpm --filter @ss/db db:seed && pnpm --filter @ss/api start',
+      env: SERVER_ENV,
       url: `${API_URL}/health`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       timeout: 180_000,
       stdout: 'ignore',
       stderr: 'pipe',
     },
     {
-      command: 'pnpm build && pnpm exec dotenv -e ../../.env -- next start -p 3100',
-      env: { WEB_ORIGIN: WEB_URL, NEXT_DIST_DIR: '.next-e2e' },
+      command: 'pnpm --filter @ss/worker start',
+      env: SERVER_ENV,
+      url: WORKER_HEALTH_URL,
+      reuseExistingServer: false,
+      timeout: 180_000,
+      stdout: 'ignore',
+      stderr: 'pipe',
+    },
+    {
+      command: 'pnpm exec dotenv -e ../../.env -- next start -p 3100',
+      env: SERVER_ENV,
       url: `${WEB_URL}/en/login`,
       reuseExistingServer: false,
       timeout: 180_000,

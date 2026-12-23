@@ -1,20 +1,45 @@
 # Tenancy rules
 
 Sports Score is one shared PostgreSQL database. Every tenant-owned row carries
-`organisationId`, and isolation is enforced in two places only: the API's
-`OrgAccessGuard` and the `tenantScoped()` Prisma extension in `packages/db`.
+`organisationId`, and isolation is enforced in three places: the API's
+`OrgAccessGuard`, the `tenantScoped()` Prisma extension in `packages/db`, and
+the composite foreign keys in the database (see below).
 Follow these rules for every new model and route.
 
 ## Tenant models
 
 - A **tenant model** is any model whose rows belong to one organisation. Today:
-  `Membership`, `Invitation`, `AuditLog`. `Organisation` itself is not one.
+  `Membership`, `Invitation`, `AuditLog`, and the competition models `Venue`,
+  `Team`, `Player`, `Competition`, `Season`, `Division`, `DivisionEntry`,
+  `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `PlayerMatchStat`,
+  `StandingsSnapshot`, `StandingAdjustment`. `Organisation` itself is not one.
 - Every model with an `organisationId` field **must** be listed in
   `TENANT_MODELS` (`packages/db/src/index.ts`). The only way out is the
   `TENANT_EXEMPT` allowlist next to it (empty today), with a comment saying why.
 - `packages/db/test/tenant.test.ts` enforces this from the Prisma schema
   (DMMF): it fails when a model has `organisationId` but is not registered, or
   when a `TENANT_MODELS` entry has no `organisationId`.
+
+## Same-tenant composite foreign keys
+
+Competition models never reference each other by `id` alone. Every
+intra-tenant reference is a composite relation
+`fields: [organisationId, xId], references: [organisationId, id]`, backed by a
+`@@unique([organisationId, id])` on the target. The database therefore rejects
+(`P2003`) any row that points at another organisation's row, even if a service
+check is missed.
+
+- Intra-tenant relations use `onDelete: NoAction` (or `Cascade` for owned
+  children such as Season -> Division -> Fixture). NO ACTION is checked at the
+  end of the statement, so deleting an Organisation or Competition still
+  cascades through the whole graph, while deleting a team that is in use fails.
+- Composite FKs cannot use `SetNull` (it would null the shared
+  `organisationId`); the API blocks deleting a used venue instead.
+- New tenant models must follow the same pattern.
+- The database guarantees **same organisation only**. It does not know the
+  domain rules, so services must still check that the teams of a fixture
+  belong to its division, that a team's sport matches the competition's sport,
+  and that lineup and event teams and players belong to the fixture.
 
 ## Org-scoped API routes
 
@@ -38,8 +63,14 @@ On tenant models it ANDs `organisationId` onto every read, count, aggregate,
 update and delete, and pins creates and upserts to the org. It **rejects**
 (throws `TenantScopeError`):
 
-- nested relation writes other than a to-one `{ connect }` (no nested
-  create/update/delete/connectOrCreate/disconnect/set);
+- any relation write whose target is a tenant model (connect, disconnect, set,
+  create, ...), on any model: composite FKs carry `organisationId`, so Prisma
+  would copy the connected row's org into the row and move it across tenants.
+  Set the scalar id (e.g. `homeVenueId`) instead; the FK then rejects a foreign
+  id with `P2003`;
+- nested relation writes other than a to-one `{ connect }` to a non-tenant
+  model such as `User` (no nested create/update/delete/connectOrCreate/
+  disconnect/set);
 - `select`/`include` of relations deeper than one level, including nested
   `_count`;
 - `where`, `having` and `orderBy` that reach into a to-many relation at any

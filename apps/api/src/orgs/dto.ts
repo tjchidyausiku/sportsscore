@@ -13,7 +13,7 @@ import { normaliseEmail } from '../auth/email';
 import { normaliseSlug } from './slug';
 
 /** No C0/C1 control characters (incl. \\r \\n \\t) anywhere. */
-const NO_CONTROL_CHARS = /^[^\p{Cc}]*$/u;
+const NO_CONTROL_CHARS = /^[^\p{Cc}\p{Cs}]*$/u;
 
 export class CreateOrgDto {
   @IsEnum(OrgType)

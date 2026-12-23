@@ -15,6 +15,23 @@ export const ROLES = [
 ] as const;
 export type Role = (typeof ROLES)[number];
 
+/** Roles that manage venues, teams, players and competitions (mirrors the API's ADMIN_ROLES). */
+export const ADMIN_ROLES = [
+  'OWNER',
+  'LEAGUE_ADMIN',
+  'CLUB_ADMIN',
+] as const satisfies readonly Role[];
+
+/** Roles that enter and clear results (mirrors the API's RESULT_ROLES). Status changes stay with ADMIN_ROLES. */
+export const RESULT_ROLES = [...ADMIN_ROLES, 'SCORER'] as const satisfies readonly Role[];
+
+/** Roles that set squads and lineups (mirrors the API's LINEUP_ROLES). */
+export const LINEUP_ROLES = [
+  ...ADMIN_ROLES,
+  'TEAM_MANAGER',
+  'SCORER',
+] as const satisfies readonly Role[];
+
 export const ORG_TYPES = ['FEDERATION', 'LEAGUE', 'CLUB'] as const;
 export type OrgType = (typeof ORG_TYPES)[number];
 
@@ -48,6 +65,8 @@ export interface Org {
   logoUrl: string | null;
   primaryColor: string | null;
   defaultLocale: string;
+  /** IANA zone of the org's country (ZW = Africa/Harare); kickoffs are entered and shown in it. */
+  timezone: string;
   createdAt: string;
 }
 
@@ -92,4 +111,378 @@ export interface CreateOrgInput {
 export interface CreateInvitationInput {
   email: string;
   role: Role;
+}
+
+// --- sports ----------------------------------------------------------------
+
+/** A result for one side: `score` plus the sport's own side fields (e.g. rugby `tries`). */
+export type SideResult = { score: number } & Record<string, number>;
+
+export interface TableColumn {
+  key: string;
+  labelKey: string;
+  kind: 'sum' | 'derived' | 'gamesBack';
+  expr?: string;
+  format: 'int' | 'dec1' | 'dec3';
+}
+
+export type SortKey = { column: string; dir: 'asc' | 'desc' } | { tieBreaker: 'h2h' | 'name' };
+
+export interface TableConfig {
+  columns: TableColumn[];
+  sort: SortKey[];
+}
+
+export interface SportView {
+  key: string;
+  /** i18n key of the sport's name, e.g. `sports.football`. */
+  nameKey: string;
+  periods: { count: number; minutes: number; overtimeMinutes?: number };
+  positions: { key: string; labelKey: string; group: string }[];
+  actions: { key: string; labelKey: string; requiresPlayer: boolean; secondary: string | null }[];
+  /** Fields of a side's result besides `score` (e.g. `tries`). */
+  sideFields: string[];
+  allowsDraw: boolean;
+  /** The sport's default table. */
+  table: TableConfig;
+}
+
+// --- venues ----------------------------------------------------------------
+
+export interface VenueView {
+  id: string;
+  name: string;
+  address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  capacity: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Latitude and longitude come together or not at all. */
+export interface CreateVenueInput {
+  name: string;
+  address?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  capacity?: number | null;
+}
+
+/** PATCH: omitted = unchanged, null = clear (optional fields only). */
+export type UpdateVenueInput = Partial<CreateVenueInput>;
+
+// --- teams -----------------------------------------------------------------
+
+export const TEAM_GENDERS = ['MEN', 'WOMEN', 'MIXED', 'OPEN'] as const;
+export type TeamGender = (typeof TEAM_GENDERS)[number];
+
+export interface TeamView {
+  id: string;
+  name: string;
+  shortName: string | null;
+  sport: string;
+  gender: TeamGender;
+  /** null when the team has no age group. */
+  ageGroup: string | null;
+  homeVenueId: string | null;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateTeamInput {
+  name: string;
+  shortName?: string | null;
+  sport: string;
+  gender: TeamGender;
+  ageGroup?: string | null;
+  homeVenueId?: string | null;
+}
+
+/** PATCH: the sport cannot change. */
+export type UpdateTeamInput = Partial<Omit<CreateTeamInput, 'sport'>>;
+
+export interface ListTeamsQuery {
+  sport?: string;
+  includeArchived?: boolean;
+}
+
+// --- players ---------------------------------------------------------------
+
+export const PLAYER_GENDERS = ['MALE', 'FEMALE', 'OTHER', 'UNDISCLOSED'] as const;
+export type PlayerGender = (typeof PLAYER_GENDERS)[number];
+
+export interface PlayerView {
+  id: string;
+  firstName: string;
+  lastName: string;
+  displayName: string | null;
+  /** YYYY-MM-DD. Always null for members without a lineup-capable role, whatever is stored. */
+  dateOfBirth: string | null;
+  gender: PlayerGender;
+  photoUrl: string | null;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A page of a keyset-paged list. `nextCursor` is opaque: pass it back as `cursor`. */
+export interface Page<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export type PlayerPage = Page<PlayerView>;
+
+export interface CreatePlayerInput {
+  firstName: string;
+  lastName: string;
+  displayName?: string | null;
+  /** YYYY-MM-DD */
+  dateOfBirth?: string | null;
+  gender: PlayerGender;
+}
+
+export type UpdatePlayerInput = Partial<CreatePlayerInput>;
+
+export interface ListPlayersQuery {
+  q?: string;
+  cursor?: string;
+  limit?: number;
+  includeArchived?: boolean;
+}
+
+// --- competitions ----------------------------------------------------------
+
+export interface CompetitionView {
+  id: string;
+  name: string;
+  sport: string;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateCompetitionInput {
+  name: string;
+  sport: string;
+}
+
+export interface SeasonView {
+  id: string;
+  competitionId: string;
+  name: string;
+  /** YYYY-MM-DD */
+  startsOn: string;
+  endsOn: string;
+  /** null when the season uses the sport's default table. */
+  tableConfig: TableConfig | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSeasonInput {
+  name: string;
+  /** YYYY-MM-DD */
+  startsOn: string;
+  endsOn: string;
+}
+
+export interface DivisionView {
+  id: string;
+  seasonId: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateDivisionInput {
+  name: string;
+}
+
+export interface SquadPlayerView {
+  id: string;
+  firstName: string;
+  lastName: string;
+  displayName: string | null;
+  gender: PlayerGender;
+  photoUrl: string | null;
+}
+
+export interface SquadMemberView {
+  playerId: string;
+  shirtNumber: number | null;
+  position: string | null;
+  player: SquadPlayerView;
+}
+
+export interface SquadView {
+  seasonId: string;
+  teamId: string;
+  members: SquadMemberView[];
+}
+
+export interface SquadMemberInput {
+  playerId: string;
+  shirtNumber?: number | null;
+  position?: string | null;
+}
+
+// --- fixtures --------------------------------------------------------------
+
+export const FIXTURE_STATUSES = [
+  'SCHEDULED',
+  'LIVE',
+  'COMPLETED',
+  'POSTPONED',
+  'CANCELLED',
+  'ABANDONED',
+] as const;
+export type FixtureStatus = (typeof FIXTURE_STATUSES)[number];
+
+export interface FixtureView {
+  id: string;
+  divisionId: string;
+  round: number;
+  home: { id: string; name: string };
+  away: { id: string; name: string };
+  venue: { id: string; name: string } | null;
+  /** UTC instant (ISO). Show it in the org's `timezone`. */
+  kickoffAt: string;
+  status: FixtureStatus;
+  homeResult: SideResult | null;
+  awayResult: SideResult | null;
+  resultSource: string | null;
+  sport: string;
+}
+
+export type FixturePage = Page<FixtureView>;
+
+export interface GenerateFixturesInput {
+  doubleRound: boolean;
+  /** YYYY-MM-DD, in the org's timezone. */
+  firstRoundDate: string;
+  daysBetweenRounds: number;
+  /** HH:mm, in the org's timezone. */
+  kickoffTime: string;
+  useHomeVenues: boolean;
+}
+
+export interface CreateFixtureInput {
+  round: number;
+  homeTeamId: string;
+  awayTeamId: string;
+  /** YYYY-MM-DD, in the org's timezone. */
+  kickoffDate: string;
+  /** HH:mm, in the org's timezone. */
+  kickoffTime: string;
+  venueId?: string | null;
+}
+
+/** PATCH: omitted = unchanged; `venueId: null` clears the venue. */
+export interface UpdateFixtureInput {
+  kickoffDate?: string;
+  kickoffTime?: string;
+  venueId?: string | null;
+  status?: FixtureStatus;
+}
+
+export interface ListFixturesQuery {
+  round?: number;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface LineupEntryInput {
+  playerId: string;
+  starter: boolean;
+  shirtNumber?: number | null;
+  position?: string | null;
+}
+
+export interface LineupView {
+  fixtureId: string;
+  teamId: string;
+  entries: {
+    playerId: string;
+    starter: boolean;
+    shirtNumber: number | null;
+    position: string | null;
+    player: { id: string; firstName: string; lastName: string; displayName: string | null };
+  }[];
+}
+
+export interface LogEventInput {
+  type: string;
+  teamId: string;
+  playerId?: string | null;
+  secondaryPlayerId?: string | null;
+  clockMs: number;
+}
+
+export interface EventView {
+  id: string;
+  fixtureId: string;
+  seq: number;
+  type: string;
+  teamId: string;
+  playerId: string | null;
+  secondaryPlayerId: string | null;
+  clockMs: number;
+  voided: boolean;
+  voidedAt: string | null;
+  createdAt: string;
+}
+
+export interface SetResultInput {
+  home: SideResult;
+  away: SideResult;
+}
+
+// --- standings -------------------------------------------------------------
+
+export interface StandingsRow {
+  position: number;
+  teamId: string;
+  teamName: string;
+  /** Keyed by the table's column keys. */
+  values: Record<string, number>;
+  /** Last 5 outcomes, newest first. */
+  form: ('W' | 'D' | 'L')[];
+  /** Current run, e.g. `W3`; empty when no matches. */
+  streak: string;
+}
+
+export interface StandingsTables {
+  overall: StandingsRow[];
+  home: StandingsRow[];
+  away: StandingsRow[];
+}
+
+export interface StandingsView {
+  /** null until the first snapshot exists. */
+  tables: StandingsTables | null;
+  computedAt: string | null;
+  version: number;
+  /** True while the snapshot is behind the division's results; refresh shortly. */
+  stale: boolean;
+}
+
+export interface AdjustmentInput {
+  teamId: string;
+  /** A `sum` column of the effective table. */
+  column: string;
+  delta: number;
+  reason: string;
+}
+
+export interface AdjustmentView {
+  id: string;
+  divisionId: string;
+  teamId: string;
+  column: string;
+  delta: number;
+  reason: string;
+  createdAt: string;
 }

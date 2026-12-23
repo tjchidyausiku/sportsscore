@@ -63,6 +63,21 @@ model Organisation {
   invitations   Invitation[]
   auditLogs     AuditLog[]
 
+  venues              Venue[]
+  teams               Team[]
+  players             Player[]
+  competitions        Competition[]
+  seasons             Season[]
+  divisions           Division[]
+  divisionEntries     DivisionEntry[]
+  squadMembers        SquadMember[]
+  fixtures            Fixture[]
+  lineupEntries       LineupEntry[]
+  matchEvents         MatchEvent[]
+  playerMatchStats    PlayerMatchStat[]
+  standingsSnapshots  StandingsSnapshot[]
+  standingAdjustments StandingAdjustment[]
+
   @@index([countryCode])
   @@index([parentId])
 }
@@ -145,4 +160,366 @@ model AuditLog {
 
   @@index([organisationId, createdAt])
   @@index([entity, entityId])
+}
+
+// ---------------------------------------------------------------------------
+// Competition data model (Phase 2). Sport-agnostic: `sport` is a free string
+// key resolved by the sport registry, and sport-specific data lives in Json.
+//
+// Same-tenant rule: every intra-tenant reference is a COMPOSITE relation
+// (organisationId, xId) -> (organisationId, id), so the database itself refuses
+// a row that points at another organisation's row. Intra-tenant relations use
+// onDelete NoAction (checked at the end of the statement): deleting a used row
+// fails, but deleting an Organisation or Competition can still cascade through
+// the whole graph. Composite FKs cannot SetNull (it would null organisationId),
+// so the API blocks deleting a used venue instead.
+// ---------------------------------------------------------------------------
+
+enum TeamGender {
+  MEN
+  WOMEN
+  MIXED
+  OPEN
+}
+
+enum PlayerGender {
+  MALE
+  FEMALE
+  OTHER
+  UNDISCLOSED
+}
+
+enum FixtureStatus {
+  SCHEDULED
+  LIVE
+  COMPLETED
+  POSTPONED
+  CANCELLED
+  ABANDONED
+}
+
+enum ResultSource {
+  MANUAL
+  EVENTS
+}
+
+model Venue {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  name           String
+  address        String?
+  latitude       Decimal?     @db.Decimal(9, 6)
+  longitude      Decimal?     @db.Decimal(9, 6)
+  capacity       Int?
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+  teams          Team[]
+  fixtures       Fixture[]
+
+  @@unique([organisationId, id])
+  @@index([organisationId])
+}
+
+model Team {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  name           String
+  shortName      String?      @db.VarChar(5)
+  sport          String
+  gender         TeamGender
+  // "" means no age group (NOT NULL so the unique constraint can collide).
+  ageGroup       String       @default("")
+  homeVenueId    String?
+  homeVenue      Venue?       @relation(fields: [organisationId, homeVenueId], references: [organisationId, id], onDelete: NoAction)
+  archivedAt     DateTime?    @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  divisionEntries     DivisionEntry[]
+  squadMembers        SquadMember[]
+  homeFixtures        Fixture[]            @relation("FixtureHomeTeam")
+  awayFixtures        Fixture[]            @relation("FixtureAwayTeam")
+  lineupEntries       LineupEntry[]
+  matchEvents         MatchEvent[]
+  playerMatchStats    PlayerMatchStat[]
+  standingAdjustments StandingAdjustment[]
+
+  @@unique([organisationId, id])
+  @@unique([organisationId, name, sport, gender, ageGroup])
+  @@index([organisationId])
+  @@index([organisationId, homeVenueId])
+}
+
+model Player {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  firstName      String
+  lastName       String
+  displayName    String?
+  dateOfBirth    DateTime?    @db.Date
+  gender         PlayerGender
+  photoUrl       String?
+  archivedAt     DateTime?    @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  squadMembers     SquadMember[]
+  lineupEntries    LineupEntry[]
+  matchEvents      MatchEvent[]      @relation("MatchEventPlayer")
+  secondaryEvents  MatchEvent[]      @relation("MatchEventSecondaryPlayer")
+  playerMatchStats PlayerMatchStat[]
+
+  @@unique([organisationId, id])
+  @@index([organisationId])
+  @@index([organisationId, lastName])
+}
+
+model Competition {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  name           String
+  sport          String
+  archivedAt     DateTime?    @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+  seasons        Season[]
+
+  @@unique([organisationId, id])
+  @@index([organisationId])
+}
+
+model Season {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  competitionId  String
+  competition    Competition  @relation(fields: [organisationId, competitionId], references: [organisationId, id], onDelete: Cascade)
+  name           String
+  startsOn       DateTime     @db.Date
+  endsOn         DateTime     @db.Date
+  tableConfig    Json?
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  divisions    Division[]
+  squadMembers SquadMember[]
+
+  @@unique([organisationId, id])
+  @@unique([competitionId, name])
+  @@index([organisationId])
+}
+
+model Division {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  seasonId       String
+  season         Season       @relation(fields: [organisationId, seasonId], references: [organisationId, id], onDelete: Cascade)
+  name           String
+  resultsVersion Int          @default(0)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  entries             DivisionEntry[]
+  fixtures            Fixture[]
+  standingsSnapshot   StandingsSnapshot?
+  standingAdjustments StandingAdjustment[]
+
+  @@unique([organisationId, id])
+  @@unique([seasonId, name])
+  @@index([organisationId])
+}
+
+model DivisionEntry {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  divisionId     String
+  division       Division     @relation(fields: [organisationId, divisionId], references: [organisationId, id], onDelete: Cascade)
+  teamId         String
+  team           Team         @relation(fields: [organisationId, teamId], references: [organisationId, id], onDelete: NoAction)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([divisionId, teamId])
+  @@index([organisationId])
+  @@index([organisationId, teamId])
+}
+
+model SquadMember {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  seasonId       String
+  season         Season       @relation(fields: [organisationId, seasonId], references: [organisationId, id], onDelete: Cascade)
+  teamId         String
+  team           Team         @relation(fields: [organisationId, teamId], references: [organisationId, id], onDelete: NoAction)
+  playerId       String
+  player         Player       @relation(fields: [organisationId, playerId], references: [organisationId, id], onDelete: NoAction)
+  shirtNumber    Int?
+  position       String?
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([seasonId, teamId, playerId])
+  @@index([organisationId])
+  @@index([organisationId, playerId])
+  @@index([organisationId, teamId])
+}
+
+model Fixture {
+  id              String        @id @default(cuid())
+  organisationId  String
+  organisation    Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  divisionId      String
+  division        Division      @relation(fields: [organisationId, divisionId], references: [organisationId, id], onDelete: Cascade)
+  round           Int
+  homeTeamId      String
+  homeTeam        Team          @relation("FixtureHomeTeam", fields: [organisationId, homeTeamId], references: [organisationId, id], onDelete: NoAction)
+  awayTeamId      String
+  awayTeam        Team          @relation("FixtureAwayTeam", fields: [organisationId, awayTeamId], references: [organisationId, id], onDelete: NoAction)
+  venueId         String?
+  venue           Venue?        @relation(fields: [organisationId, venueId], references: [organisationId, id], onDelete: NoAction)
+  kickoffAt       DateTime      @db.Timestamptz(3)
+  status          FixtureStatus @default(SCHEDULED)
+  homeResult      Json?
+  awayResult      Json?
+  resultSource    ResultSource?
+  resultEnteredAt DateTime?     @db.Timestamptz(3)
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @db.Timestamptz(3)
+
+  lineupEntries    LineupEntry[]
+  matchEvents      MatchEvent[]
+  playerMatchStats PlayerMatchStat[]
+
+  // DB check homeTeamId <> awayTeamId is added by raw SQL in the migration.
+  @@unique([organisationId, id])
+  @@index([organisationId])
+  @@index([organisationId, divisionId, round])
+  @@index([organisationId, kickoffAt])
+  @@index([organisationId, homeTeamId])
+  @@index([organisationId, awayTeamId])
+  @@index([organisationId, venueId])
+}
+
+model LineupEntry {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  fixtureId      String
+  fixture        Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
+  teamId         String
+  team           Team         @relation(fields: [organisationId, teamId], references: [organisationId, id], onDelete: NoAction)
+  playerId       String
+  player         Player       @relation(fields: [organisationId, playerId], references: [organisationId, id], onDelete: NoAction)
+  starter        Boolean
+  shirtNumber    Int?
+  position       String?
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([fixtureId, playerId])
+  @@index([organisationId])
+  @@index([organisationId, playerId])
+  @@index([organisationId, teamId])
+}
+
+model MatchEvent {
+  id                String       @id @default(cuid())
+  organisationId    String
+  organisation      Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  fixtureId         String
+  fixture           Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
+  seq               Int
+  type              String
+  teamId            String
+  team              Team         @relation(fields: [organisationId, teamId], references: [organisationId, id], onDelete: NoAction)
+  playerId          String?
+  player            Player?      @relation("MatchEventPlayer", fields: [organisationId, playerId], references: [organisationId, id], onDelete: NoAction)
+  secondaryPlayerId String?
+  secondaryPlayer   Player?      @relation("MatchEventSecondaryPlayer", fields: [organisationId, secondaryPlayerId], references: [organisationId, id], onDelete: NoAction)
+  clockMs           Int
+  data              Json         @default("{}")
+  voidedAt          DateTime?    @db.Timestamptz(3)
+  createdById       String?
+  createdAt         DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([fixtureId, seq])
+  @@index([organisationId])
+  @@index([organisationId, playerId])
+  @@index([organisationId, secondaryPlayerId])
+  @@index([organisationId, teamId])
+}
+
+model PlayerMatchStat {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  fixtureId      String
+  fixture        Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
+  playerId       String
+  player         Player       @relation(fields: [organisationId, playerId], references: [organisationId, id], onDelete: NoAction)
+  teamId         String
+  team           Team         @relation(fields: [organisationId, teamId], references: [organisationId, id], onDelete: NoAction)
+  position       String?
+  minutesPlayed  Int
+  stats          Json
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([fixtureId, playerId])
+  @@index([organisationId])
+  @@index([organisationId, playerId])
+  @@index([organisationId, teamId])
+}
+
+model StandingsSnapshot {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  divisionId     String
+  division       Division     @relation(fields: [organisationId, divisionId], references: [organisationId, id], onDelete: Cascade)
+  sourceVersion  Int
+  tables         Json
+  computedAt     DateTime     @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  // One snapshot per division; the (organisationId, divisionId) pair also
+  // makes the composite relation one-to-one.
+  @@unique([divisionId])
+  @@unique([organisationId, divisionId])
+  @@index([organisationId])
+}
+
+model StandingAdjustment {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  divisionId     String
+  division       Division     @relation(fields: [organisationId, divisionId], references: [organisationId, id], onDelete: Cascade)
+  teamId         String
+  team           Team         @relation(fields: [organisationId, teamId], references: [organisationId, id], onDelete: NoAction)
+  column         String
+  delta          Int
+  reason         String
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@index([organisationId])
+  @@index([organisationId, divisionId])
+  @@index([organisationId, teamId])
 }

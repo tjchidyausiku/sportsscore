@@ -37,7 +37,12 @@ export default async function DashboardPage({ params }: { params: Promise<{ loca
             {orgs.map((org) => (
               <li key={org.id} className="flex items-center justify-between gap-4 px-4 py-3">
                 <div className="flex flex-col">
-                  <span className="font-medium">{org.name}</span>
+                  <Link
+                    className="font-medium text-emerald-800 underline"
+                    href={`/${locale}/orgs/${org.id}`}
+                  >
+                    {org.name}
+                  </Link>
                   <span className="text-sm text-slate-500">{org.slug}</span>
                 </div>
                 <div className="flex items-center gap-2">

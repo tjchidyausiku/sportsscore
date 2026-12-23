@@ -1,10 +1,12 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "concurrency": "30",
   "globalDependencies": [".env"],
   "globalEnv": [
     "DATABASE_URL",
     "DATABASE_URL_TEST",
     "REDIS_URL",
+    "QUEUE_PREFIX",
     "JWT_ACCESS_SECRET",
     "JWT_REFRESH_SECRET",
     "SMTP_URL",
@@ -12,7 +14,8 @@
     "WEB_ORIGIN",
     "API_URL",
     "CI",
-    "PORT"
+    "PORT",
+    "WORKER_HEALTH_PORT"
   ],
   "tasks": {
     "build": {
@@ -32,6 +35,10 @@
     },
     "test": {
       "dependsOn": ["^build"],
+      "cache": false
+    },
+    "@ss/worker#test": {
+      "dependsOn": ["^build", "@ss/db#test"],
       "cache": false
     },
     "test:e2e": {
