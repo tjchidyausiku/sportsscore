@@ -23,10 +23,16 @@ async function league(
   api: ApiClient,
   orgId: string,
   sport: string,
-  names: string[],
+  names: (string | { name: string; ageGroup: string })[],
 ): Promise<League> {
   const teams = await Promise.all(
-    names.map((name) => api.teams.create(orgId, { name, sport, gender: 'MEN' })),
+    names.map((name) =>
+      api.teams.create(orgId, {
+        ...(typeof name === 'string' ? { name } : name),
+        sport,
+        gender: 'MEN',
+      }),
+    ),
   );
   const competition = await api.competitions.create(orgId, { name: 'Premier League', sport });
   const season = await api.competitions.createSeason(orgId, competition.id, {
@@ -348,7 +354,7 @@ test('an admin adds an adjustment from the standings page', async ({ page }) => 
     'Goals against',
     'Points',
   ]);
-  await adjust.getByLabel('Team').selectOption({ label: 'Bravo FC' });
+  await adjust.getByLabel('Team').selectOption({ label: 'Bravo FC (Men)' });
   await adjust.getByLabel('Column').selectOption('PTS');
   await adjust.getByLabel('Change').fill('3');
   await adjust.getByLabel('Reason').fill('Walkover awarded');
@@ -515,6 +521,66 @@ test('an admin deletes a wrong fixture list after confirming, and can generate a
   await expect(page.getByText('No fixtures yet.')).toBeVisible();
   await expect(confirm).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Delete fixtures' })).toHaveCount(0);
+});
+
+test('teams that share a name are told apart wherever both can appear', async ({ page }) => {
+  const { owner, org } = await leagueWithOwner('names');
+  const { season, division, teams, fixtures } = await league(owner.api, org.id, 'football', [
+    'Dynamos',
+    { name: 'Dynamos', ageGroup: 'U19' },
+    'Zebra FC',
+  ]);
+  const senior = 'Dynamos (Men)';
+  const junior = 'Dynamos (Men · U19)';
+  const juniorId = teams.find((t) => t.ageGroup === 'U19')!.id;
+  const base = `/en/orgs/${org.id}`;
+  await login(page, owner.email);
+
+  // The checklist and the adjustment dropdown show the detail for every team.
+  await page.goto(`${base}/divisions/${division.id}`);
+  await expect(form(page, 'Division teams').getByRole('listitem')).toHaveText([
+    /^Dynamos\s*Men( · U19)?$/,
+    /^Dynamos\s*Men( · U19)?$/,
+    /^Zebra FC\s*Men$/,
+  ]);
+  await expect(form(page, 'Division teams').getByLabel('Dynamos Men · U19')).toBeChecked();
+
+  // Fixtures, squads and the table add it only to the shared name.
+  await page.goto(`${base}/divisions/${division.id}/fixtures`);
+  const names = await page.getByRole('link', { name: / v / }).allTextContents();
+  expect(names.flatMap((n) => n.split(' v ')).sort()).toEqual(
+    [senior, senior, junior, junior, 'Zebra FC', 'Zebra FC'].sort(),
+  );
+  const derby = fixtures.find((f) => f.home.name === f.away.name)!;
+  await page.goto(`${base}/fixtures/${derby.id}`);
+  const result = form(page, 'Result');
+  await expect(result.getByRole('group', { name: senior })).toHaveCount(1);
+  await expect(result.getByRole('group', { name: junior })).toHaveCount(1);
+  await result.getByRole('group', { name: senior }).getByLabel('Score').fill('0');
+  await result.getByRole('group', { name: junior }).getByLabel('Score').fill('2');
+  await result.getByRole('button', { name: 'Save result' }).click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+
+  await page.goto(`${base}/seasons/${season.id}`);
+  await expect(page.getByRole('list', { name: 'Squads' }).getByRole('link')).toHaveCount(3);
+  await page.getByRole('list', { name: 'Squads' }).getByRole('link', { name: junior }).click();
+  await expect(page).toHaveURL(`${base}/seasons/${season.id}/teams/${juniorId}`);
+  await expect(page.getByText('Men · U19', { exact: true })).toBeVisible();
+
+  await page.goto(`${base}/divisions/${division.id}/standings`);
+  await expect
+    .poll(column(page, 'Points'), { timeout: 30_000 })
+    .toEqual([`${junior}:3`, 'Zebra FC:0', `${senior}:0`]);
+  const adjust = form(page, 'Add adjustment');
+  await adjust.getByLabel('Team').selectOption({ label: junior });
+  await adjust.getByLabel('Column').selectOption('PTS');
+  await adjust.getByLabel('Change').fill('-1');
+  await adjust.getByLabel('Reason').fill('Late team sheet');
+  await adjust.getByRole('button', { name: 'Add adjustment' }).click();
+  await expect(page.getByRole('list', { name: 'Adjustments' })).toContainText(`${junior}: -1`);
+  expect(await owner.api.standings.adjustments(org.id, division.id)).toMatchObject([
+    { teamId: juniorId, delta: -1 },
+  ]);
 });
 
 test('unknown or foreign fixtures, divisions and seasons are not found', async ({ page }) => {

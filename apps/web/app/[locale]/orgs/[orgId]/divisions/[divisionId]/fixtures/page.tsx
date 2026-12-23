@@ -6,6 +6,8 @@ import { Breadcrumb } from '@/components/Breadcrumb';
 import { serverApi } from '@/lib/api';
 import { allFixtures, loadDivision } from '@/lib/competitions';
 import { localeParams } from '@/lib/i18n';
+import { orLogin } from '@/lib/guard';
+import { teamLabels } from '@/lib/team-names';
 import { canManage, loadOrg } from '@/lib/workspace';
 import { deleteFixtures } from '../../actions';
 
@@ -34,7 +36,12 @@ export default async function FixturesPage({
 
   const api = await serverApi();
   const { division, season, competition } = await loadDivision(api, locale, org.id, divisionId);
-  const all = await allFixtures(api, locale, org.id, division.id);
+  // A team with fixtures can't leave the division, so its entries name every side.
+  const [all, entries] = await Promise.all([
+    allFixtures(api, locale, org.id, division.id),
+    orLogin(locale, () => api.competitions.entries(org.id, division.id)),
+  ]);
+  const teamName = teamLabels(entries, t);
   const rounds = byRound(all);
   const canDelete = canManage(org.roles) && all.length > 0;
   const confirming = canDelete && (await searchParams).delete === '1';
@@ -107,7 +114,10 @@ export default async function FixturesPage({
                         className="font-medium text-emerald-800 underline"
                         href={`${base}/fixtures/${fixture.id}`}
                       >
-                        {t('fixtures.versus', { home: fixture.home.name, away: fixture.away.name })}
+                        {t('fixtures.versus', {
+                          home: teamName.get(fixture.home.id) ?? fixture.home.name,
+                          away: teamName.get(fixture.away.id) ?? fixture.away.name,
+                        })}
                       </Link>
                       <span className="text-sm text-slate-500">
                         {[

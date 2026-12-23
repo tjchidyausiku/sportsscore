@@ -5,6 +5,7 @@ import { serverApi } from '@/lib/api';
 import { loadSeason } from '@/lib/competitions';
 import { orLogin } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
+import { teamLabels } from '@/lib/team-names';
 import { canManage, loadOrg } from '@/lib/workspace';
 import { createDivision } from '../actions';
 
@@ -28,6 +29,7 @@ export default async function SeasonPage({
   const teams = [...new Map(entered.flat().map((team) => [team.id, team])).values()].sort(
     (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
   );
+  const teamName = teamLabels(teams, t);
 
   return (
     <section className="flex flex-col gap-6">
@@ -109,7 +111,7 @@ export default async function SeasonPage({
                   className="font-medium text-emerald-800 underline"
                   href={`${base}/seasons/${season.id}/teams/${team.id}`}
                 >
-                  {team.name}
+                  {teamName.get(team.id)}
                 </Link>
               </li>
             ))}

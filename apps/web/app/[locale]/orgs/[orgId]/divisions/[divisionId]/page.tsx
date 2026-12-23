@@ -6,6 +6,7 @@ import { serverApi } from '@/lib/api';
 import { loadDivision } from '@/lib/competitions';
 import { orLogin } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
+import { teamDetail } from '@/lib/team-names';
 import { canManage, loadOrg } from '@/lib/workspace';
 import { generateFixtures, saveEntries } from '../actions';
 
@@ -40,6 +41,7 @@ export default async function DivisionPage({
     .map((team) => ({
       id: team.id,
       name: team.name,
+      detail: teamDetail(team, t),
       entered: entered.has(team.id),
       archived: team.archivedAt !== null,
     }))
@@ -83,7 +85,9 @@ export default async function DivisionPage({
         ) : (
           <ul className="grid gap-2 text-sm sm:grid-cols-2">
             {entries.map((team) => (
-              <li key={team.id}>{team.name}</li>
+              <li key={team.id}>
+                {team.name} <span className="text-slate-500">{teamDetail(team, t)}</span>
+              </li>
             ))}
           </ul>
         )}

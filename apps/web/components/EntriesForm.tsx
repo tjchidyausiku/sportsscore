@@ -12,7 +12,7 @@ interface Props {
    * Every team that can be ticked: the sport's active teams plus any entered team
    * that is archived. The form posts the ticked ones as the division's whole list.
    */
-  teams: { id: string; name: string; entered: boolean; archived: boolean }[];
+  teams: { id: string; name: string; detail: string; entered: boolean; archived: boolean }[];
   saved: boolean;
 }
 
@@ -46,7 +46,7 @@ export function EntriesForm({ locale, action, label, teams, saved }: Props) {
                   // After a failed save: the ticks as posted, not the stored entries.
                   defaultChecked={state.teamIds?.includes(team.id) ?? team.entered}
                 />
-                {team.name}
+                {team.name} <span className="text-slate-500">{team.detail}</span>
                 {team.archived && (
                   <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
                     {t('common.archived')}

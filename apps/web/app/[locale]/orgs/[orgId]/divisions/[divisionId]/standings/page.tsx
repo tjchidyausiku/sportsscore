@@ -7,6 +7,7 @@ import { loadDivision } from '@/lib/competitions';
 import { orLogin } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
 import { effectiveConfig, formatValue } from '@/lib/table';
+import { fullTeamName, teamLabels } from '@/lib/team-names';
 import { canManage, loadOrg } from '@/lib/workspace';
 import { addAdjustment } from '../../actions';
 
@@ -50,7 +51,7 @@ export default async function StandingsPage({
   const sport = sports.find((s) => s.key === competition.sport);
   const columns = sport ? effectiveConfig(season, sport).columns : [];
   const rows = standings.tables?.[tab] ?? [];
-  const teamName = new Map(entries.map((team) => [team.id, team.name]));
+  const teamName = teamLabels(entries, t);
   const columnLabel = new Map(columns.map((c) => [c.key, t(c.labelKey)]));
   const sumColumns = columns.filter((c) => c.kind === 'sum');
 
@@ -128,7 +129,7 @@ export default async function StandingsPage({
                 <tr key={row.teamId}>
                   <td className="px-3 py-2">{row.position}</td>
                   <th scope="row" className="px-3 py-2 font-medium">
-                    {row.teamName}
+                    {teamName.get(row.teamId) ?? row.teamName}
                   </th>
                   {columns.map((column) => (
                     <td key={column.key} className="px-3 py-2">
@@ -197,7 +198,10 @@ export default async function StandingsPage({
                   kind: 'select',
                   name: 'teamId',
                   label: t('standings.team'),
-                  options: entries.map((team) => ({ value: team.id, label: team.name })),
+                  options: entries.map((team) => ({
+                    value: team.id,
+                    label: fullTeamName(team, t),
+                  })),
                 },
                 {
                   kind: 'select',

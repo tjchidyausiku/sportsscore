@@ -9,6 +9,7 @@ import { loadDivision } from '@/lib/competitions';
 import { acceptsResult, statusActions } from '@/lib/fixture-controls';
 import { orLogin, orMissing } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
+import { teamLabels } from '@/lib/team-names';
 import { canEnterResults, canManage, loadOrg } from '@/lib/workspace';
 import { changeStatus, clearResult, rescheduleFixture, saveResult } from '../actions';
 
@@ -34,20 +35,27 @@ export default async function FixturePage({
     fixture.divisionId,
   );
   const manage = canManage(org.roles);
-  const [sports, venues] = await orLogin(locale, () =>
-    Promise.all([api.sports.list(), manage ? api.venues.list(org.id) : Promise.resolve([])]),
+  const [sports, venues, entries] = await orLogin(locale, () =>
+    Promise.all([
+      api.sports.list(),
+      manage ? api.venues.list(org.id) : Promise.resolve([]),
+      api.competitions.entries(org.id, division.id),
+    ]),
   );
+  const labels = teamLabels(entries, t);
+  const home = labels.get(fixture.home.id) ?? fixture.home.name;
+  const away = labels.get(fixture.away.id) ?? fixture.away.name;
   // The score first, then the sport's own fields (a rugby side's tries).
   const sideFields = ['score', ...(sports.find((s) => s.key === fixture.sport)?.sideFields ?? [])];
 
-  const versus = t('fixtures.versus', { home: fixture.home.name, away: fixture.away.name });
+  const versus = t('fixtures.versus', { home, away });
   const entering = canEnterResults(org.roles) && acceptsResult(fixture.status);
   const hasResult = fixture.homeResult !== null && fixture.awayResult !== null;
   const kickoff = localParts(new Date(fixture.kickoffAt), org.timezone);
   const actions = manage ? statusActions(fixture.status) : [];
   const sides = [
-    { side: 'home', team: fixture.home.name, result: fixture.homeResult, key: 'fixtures.sideHome' },
-    { side: 'away', team: fixture.away.name, result: fixture.awayResult, key: 'fixtures.sideAway' },
+    { side: 'home', team: home, result: fixture.homeResult, key: 'fixtures.sideHome' },
+    { side: 'away', team: away, result: fixture.awayResult, key: 'fixtures.sideAway' },
   ] as const;
   const label = (field: string) => t(`sports.${fixture.sport}.side.${field}`);
 

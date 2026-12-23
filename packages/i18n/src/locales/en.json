@@ -258,6 +258,7 @@
   "teams.sport": "Sport",
   "teams.sportLocked": "The sport can't be changed once the team exists.",
   "teams.gender": "Gender",
+  "teams.nameWithDetail": "{name} ({detail})",
   "teams.gender.MEN": "Men",
   "teams.gender.WOMEN": "Women",
   "teams.gender.MIXED": "Mixed",

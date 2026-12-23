@@ -5,6 +5,7 @@ import { serverApi } from '@/lib/api';
 import { loadSeason } from '@/lib/competitions';
 import { orLogin, orMissing } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
+import { teamDetail } from '@/lib/team-names';
 import { canEditSquads, loadOrg } from '@/lib/workspace';
 import { saveSquad } from '../../../actions';
 
@@ -58,7 +59,10 @@ export default async function SquadPage({
           { label: team.name },
         ]}
       />
-      <h2 className="text-lg font-semibold">{t('squads.title', { team: team.name })}</h2>
+      <div className="flex flex-col gap-1">
+        <h2 className="text-lg font-semibold">{t('squads.title', { team: team.name })}</h2>
+        <span className="text-sm text-slate-500">{teamDetail(team, t)}</span>
+      </div>
 
       {canEdit ? (
         <>
