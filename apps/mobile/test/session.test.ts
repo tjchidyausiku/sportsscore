@@ -513,6 +513,33 @@ describe('a second user of the phone', () => {
     expect(secrets()).not.toContain('refresh-old');
   });
 
+  it.each([
+    [
+      'the server signs the second one out',
+      async (app: Booted) => {
+        network.on('GET /orgs', { status: 401 });
+        network.on('POST /auth/refresh', { status: 401 });
+        await app.session.api.orgs.list().catch(() => {});
+        return app;
+      },
+    ],
+    [
+      'the phone loses the tokens of the second one',
+      async () => {
+        secure.items.clear();
+        return boot();
+      },
+    ],
+  ])('keeps the notice about the first when %s with nothing unsent', async (_, lose) => {
+    const app = await signedIn();
+    await score(app, 2);
+    await asFarai(app);
+    const after = await lose(app);
+    const notice = { unsent: 2, userId: ME.id };
+    expect(after.session.state()).toMatchObject({ user: null, expired: notice });
+    expect((await boot()).session.state().expired).toEqual(notice);
+  });
+
   it('is not mixed up with the first when tokens are being renewed', async () => {
     const app = await signedIn();
     jest.advanceTimersByTime(20 * MINUTE);
@@ -528,6 +555,86 @@ describe('a second user of the phone', () => {
     await jest.advanceTimersByTimeAsync(0);
     expect(secrets()).toContain('refresh-1');
     expect(secrets()).not.toContain('refresh-old');
+  });
+});
+
+describe('one at a time', () => {
+  const settle = () => jest.advanceTimersByTimeAsync(0);
+  /** Holds what is read from or written to SecureStore until it is called. */
+  const hold = (what: 'busy' | 'busyReads') => {
+    let release = (): void => {};
+    secure[what] = new Promise((r) => (release = r));
+    return release;
+  };
+
+  it('a late failure to read the tokens does not undo a sign-in', async () => {
+    await signedIn();
+    secure.failReads = true;
+    const app = await boot();
+    const release = hold('busyReads');
+    const again = app.session.restore();
+    const signingIn = app.session.signIn('rudo@example.com', 'x');
+    await settle();
+    release();
+    await Promise.all([again, signingIn]);
+    expect(app.session.state()).toMatchObject({ user: ME, unreadable: false });
+    expect(await app.session.accessToken()).not.toBeNull();
+  });
+
+  it('trying again during a sign-in does not disturb it', async () => {
+    serve();
+    const app = await boot();
+    network.on('POST /auth/login', () => ({ status: 200, body: pair('refresh-new') }));
+    const release = hold('busy');
+    const signingIn = app.session.signIn('rudo@example.com', 'x');
+    await settle();
+    const again = app.session.restore();
+    await settle();
+    release();
+    await Promise.all([again, signingIn]);
+    expect(user(app)).toEqual(ME);
+    expect(secrets()).toContain('refresh-new');
+    expect(user(await boot())).toEqual(ME);
+  });
+
+  it('signing out during a sign-in wins, at once and for good', async () => {
+    const app = await signedIn();
+    const seen: unknown[] = [];
+    const release = hold('busy');
+    const signingIn = app.session.signIn('rudo@example.com', 'x');
+    await settle();
+    const leaving = app.session.end();
+    expect(user(app)).toBeNull();
+    app.session.subscribe(() => seen.push(user(app)));
+    release();
+    await Promise.all([signingIn, leaving]);
+    expect(seen.filter(Boolean)).toEqual([]);
+    expect(await app.session.accessToken()).toBeNull();
+    expect(secrets()).toBe('');
+    expect(user(await boot())).toBeNull();
+    // The old session and the new one.
+    expect(network.sent('POST /auth/logout')).toHaveLength(2);
+  });
+
+  it('the end of the old session does not undo a sign-in', async () => {
+    const app = await signedIn();
+    network.on('GET /orgs', { status: 401 });
+    let refuse = (): void => {};
+    network.on('POST /auth/refresh', () => new Promise((r) => (refuse = () => r({ status: 401 }))));
+    void app.session.api.orgs.list().catch(() => {});
+    await settle();
+    serve();
+    const release = hold('busy');
+    const signingIn = app.session.signIn('rudo@example.com', 'x');
+    await settle();
+    // The refusal is about the tokens from before.
+    refuse();
+    await settle();
+    release();
+    await signingIn;
+    await settle();
+    expect(user(app)).toEqual(ME);
+    expect(secrets()).not.toBe('');
   });
 });
 

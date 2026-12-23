@@ -297,6 +297,49 @@ describe('the score tab, when things go wrong', () => {
     expect(saved().lists.o1?.at).toBe(NOW.getTime() + 5000);
   });
 
+  it.each([
+    ['before', [0, 1]],
+    ['after', [1, 0]],
+  ])('keeps a good answer that comes %s a later question fails', async (_, order) => {
+    await phoneOf();
+    const answers: ((answer: { status: number; body?: unknown }) => void)[] = [];
+    network.on(LISTS, () => new Promise((r) => answers.push(r)));
+    await open('/score');
+    await waitFor(() => expect(answers).toHaveLength(1));
+    jest.setSystemTime(NOW.getTime() + 5000);
+    await pull();
+    await waitFor(() => expect(answers).toHaveLength(2));
+    for (const which of order) {
+      const answer = which === 0 ? { status: 200, body: [TODAY, LATER] } : { status: 503 };
+      await act(async () => answers[which]?.(answer));
+      await act(() => jest.advanceTimersByTimeAsync(100));
+    }
+    expect(screen.getByText('Ngezi')).toBeOnTheScreen();
+    expect(screen.getByText(/^The list could not be updated/)).toBeOnTheScreen();
+    expect(saved().lists.o1?.at).toBe(NOW.getTime());
+    const packs = await (await boot()).store.packs(ME.id);
+    expect(packs.map((p) => p.fixture.id)).toEqual([TODAY.id]);
+  });
+
+  it('takes no late answer of an organisation that the user has left meanwhile', async () => {
+    await phoneOf();
+    let answer = (): void => {};
+    network.on(
+      LISTS,
+      () => new Promise((r) => (answer = () => r({ status: 200, body: FIXTURES }))),
+    );
+    await open('/score');
+    await waitFor(() => expect(network.sent(LISTS)).toHaveLength(1));
+    network.on('GET /orgs', { status: 200, body: [] });
+    await pull();
+    await act(() => jest.advanceTimersByTimeAsync(100));
+    await act(async () => answer());
+    await act(() => jest.advanceTimersByTimeAsync(100));
+    expect(screen.queryByText('Ngezi')).toBeNull();
+    expect(saved().lists).toEqual({});
+    expect(await (await boot()).store.packs(ME.id)).toEqual([]);
+  });
+
   it('goes on without the saved list when that cannot be read', async () => {
     await phoneOf();
     await open('/score');

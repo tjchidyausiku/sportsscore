@@ -74,6 +74,8 @@ export const secure = {
   failReads: false,
   /** Writes wait for this. */
   busy: Promise.resolve(),
+  /** Reads wait for this. */
+  busyReads: Promise.resolve(),
 };
 
 /** The languages chosen on the phone, first choice first. */
@@ -144,6 +146,7 @@ export function resetFakes(): void {
   secure.failWrites = false;
   secure.failReads = false;
   secure.busy = Promise.resolve();
+  secure.busyReads = Promise.resolve();
   phone.languages = ['en'];
   network.routes.clear();
   network.requests.length = 0;

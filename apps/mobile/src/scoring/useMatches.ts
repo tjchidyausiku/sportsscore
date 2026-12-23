@@ -64,21 +64,29 @@ export function useMatches(): MatchList {
   const [updating, setUpdating] = useState(true);
   const [countBroken, setCountBroken] = useState(false);
   const [listBroken, setListBroken] = useState(false);
-  /** Of the running and the past ones only the latest may write anything. */
+  /** Only the latest says whether the list failed or is being updated. */
   const updates = useRef(0);
   const counts = useRef(0);
   /** The lists as last received or read; null before the first time. */
   const known = useRef<Lists | null>(null);
+  /**
+   * The organisations of the latest update, each with the update whose answer is in `known`.
+   * An answer counts unless a newer one is there already: the newer question may still fail.
+   */
+  const accepted = useRef(new Map<string, number>());
+  /** Whose list is on screen; null when it is gone. */
+  const current = useRef<string | null>(null);
   /** Which organisations were last asked for, and when. */
   const asked = useRef({ orgs: '', at: 0 });
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    current.current = userId;
+    return () => {
+      current.current = null;
       updates.current += 1;
       counts.current += 1;
-    },
-    [userId],
-  );
+    };
+  }, [userId]);
 
   const count = useCallback(async () => {
     if (userId === null) return;
@@ -128,12 +136,16 @@ export function useMatches(): MatchList {
       if (!latest()) return;
       known.current = saved?.userId === userId ? saved.lists : {};
     }
-    const next: Lists = {};
+    const own: Lists = {};
+    const turns = new Map<string, number>();
     for (const { id } of mine) {
       const list = known.current[id];
-      if (list) next[id] = list;
+      if (list) own[id] = list;
+      turns.set(id, accepted.current.get(id) ?? 0);
     }
-    setLists({ ...next });
+    known.current = own;
+    accepted.current = turns;
+    setLists(own);
 
     let complete = true;
     const near: ListedMatch[] = [];
@@ -142,27 +154,32 @@ export function useMatches(): MatchList {
         try {
           const fixtures = await api.scoring.fixtures(org.id, listRange(org, now));
           if (!Array.isArray(fixtures)) throw noAnswer();
-          next[org.id] = { at: now, fixtures };
+          const newest = accepted.current.get(org.id);
+          if (current.current !== userId || newest === undefined || newest > turn) return;
+          accepted.current.set(org.id, turn);
+          known.current = { ...known.current, [org.id]: { at: now, fixtures } };
+          setLists(known.current);
           for (const fixture of fixtures) if (isNear(fixture, now)) near.push({ org, fixture });
         } catch {
           complete = false;
         }
       }),
     );
-    if (!latest()) return;
-    known.current = next;
-    setLists(next);
-    setFailed(!complete);
-    // Then coming back to the list tries again at once.
-    if (!complete) asked.current.at = 0;
-    setUpdating(false);
+    if (current.current !== userId) return;
+    if (latest()) {
+      setFailed(!complete);
+      // Then coming back to the list tries again at once.
+      if (!complete) asked.current.at = 0;
+      setUpdating(false);
+    }
     try {
-      await kv.set('matches', { userId, lists: next } satisfies Saved);
+      await kv.set('matches', { userId, lists: known.current } satisfies Saved);
     } catch {
       broken = true;
     }
     await eachLimited(near, 3, async ({ org, fixture }) => {
-      if (!latest()) return;
+      // A newer answer brings its own.
+      if (current.current !== userId || accepted.current.get(org.id) !== turn) return;
       try {
         await scoring.savePack(org.id, fixture.id);
       } catch (err) {
@@ -170,7 +187,7 @@ export function useMatches(): MatchList {
         if (!(err instanceof ApiError)) broken = true;
       }
     });
-    if (latest()) setListBroken(broken);
+    if (current.current === userId && (broken || latest())) setListBroken(broken);
   }, [api, kv, mine, scoring, userId]);
 
   const lookAgain = useCallback(() => {

@@ -11,6 +11,7 @@ jest.mock('expo-secure-store', () => {
   return {
     AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
     getItemAsync: async (key: string) => {
+      await secure.busyReads;
       if (secure.failReads) throw new Error('The keychain is not available');
       return secure.items.get(key) ?? null;
     },
