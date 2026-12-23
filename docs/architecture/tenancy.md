@@ -61,19 +61,63 @@ check is missed.
 ## Public routes
 
 `/v1/public/...` needs no login. It is read-only, and is the only place where
-tenant data leaves without a membership.
+tenant data leaves without a membership. [public-api.md](../public-api.md)
+describes it for outside developers; `apps/api/test/public-docs.e2e-spec.ts`
+fails when its routes and the router's differ.
+
+**The way in**
 
 - Every `/public/sites/:slug/...` controller uses
-  `@UseGuards(RateLimitGuard, PublicSiteGuard)` and
-  `@UseInterceptors(PublicCacheInterceptor)`. Handlers reach tenant data only
-  through `@Site()`'s `db`.
+  `@UseGuards(RateLimitGuard, PublicSiteGuard)`, in that order, so that guessing
+  at slugs is limited too, and `@UseInterceptors(PublicCacheInterceptor)`.
+  Handlers reach tenant data only through `@Site()`'s `db`.
+- `GET /public/media/:key` is the one route with no site: rate limited only, and
+  it serves uploaded logos and crests by their unguessable key.
 - An unknown, reserved, malformed or unpublished slug always gets the same
-  **404 `sites.notFound`**.
-- Responses are built field by field in `apps/api/src/public/views.ts`. Never
-  spread a row or reuse an admin view.
-- Add every new public route to `PUBLIC_ROUTES` in
-  `apps/api/test/public-sweep.e2e-spec.ts`, which searches the raw responses for
-  private values and fails while a route is missing.
+  **404 `sites.notFound`**. A row that is hidden, foreign or missing gives its
+  area's `notFound` key, the same for all three.
+
+**What may be read**
+
+- Nothing of an archived competition: every query for its seasons, divisions,
+  fixtures and tables filters on `archivedAt`, also the queries behind a filter
+  (`teamId`, `divisionId`). A team is listed only while it is not archived and is
+  entered in a competition that is not.
+- Only published news (`publishedAt` set).
+- Responses are built field by field in `apps/api/src/public/views.ts`, with the
+  `PUBLIC_*_SELECT` lists next to them. Never spread a row or reuse an admin view.
+  Never public: dates of birth, player gender, `photoUrl`, user data, adjustment
+  reasons, audit data, voided events, and `createdAt`/`updatedAt` (except as the
+  change stamps of calendar events).
+
+**Naming a player** is decided only by `isPubliclyNamed` in
+`apps/api/src/public/visibility.ts`, and every response loads its players with
+`loadPublicPlayers`. A player is not named:
+
+- while the organisation does not show players (`showPlayers`);
+- when hidden from public pages (`hiddenFromPublic`);
+- when under 18, by the date in the organisation's time zone;
+- without a date of birth, when they were ever in an age-group team's squad,
+  lineup or match events (voided ones too), in any season.
+
+Anyone not named is `null`, or left out of a list: not even their id leaves.
+
+**Caching and other sites**
+
+- Everything under `/v1/public` starts as `no-store`; only a successful answer is
+  marked cacheable (`PUBLIC_CACHE_SECONDS`; images for a year). So unpublishing
+  or archiving takes effect within that time.
+- CORS allows any origin, `GET` only, without credentials.
+- The public pages and widgets of the web app call only this API, never the
+  session API, and keep its answers no longer than `PUBLIC_CACHE_SECONDS`
+  (`apps/web/lib/public-api.ts`).
+
+**Adding a route**
+
+- Add it to `PUBLIC_ROUTES` in `apps/api/test/public-sweep.e2e-spec.ts`, which
+  searches the raw responses for private values and fails while a route is
+  missing; store any new private value there.
+- Describe it in `docs/public-api.md`.
 
 ## What `tenantScoped()` does and does not do
 

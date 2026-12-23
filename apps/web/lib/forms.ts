@@ -54,6 +54,14 @@ export function changedCheckbox(values: Record<string, string>, name: string): b
   return checked === (values[`${name}Was`] === 'on') ? undefined : checked;
 }
 
+/**
+ * The same for any other input: what was submitted, or undefined when it is as
+ * the form was filled (`<name>Was`).
+ */
+export function changedValue(values: Record<string, string>, name: string): string | undefined {
+  return values[name] === values[`${name}Was`] ? undefined : values[name];
+}
+
 export function oneOf<T extends string>(value: string | undefined, list: readonly T[]): T | null {
   return (list as readonly string[]).includes(value ?? '') ? (value as T) : null;
 }

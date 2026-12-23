@@ -1,3 +1,4 @@
+import { localParts } from '@ss/core';
 import type { INestApplication } from '@nestjs/common';
 import { PrismaClient, type FixtureStatus, type Role } from '@ss/db';
 import request from 'supertest';
@@ -1893,6 +1894,59 @@ describe('Competitions, seasons, divisions, squads and fixtures', () => {
       const res = await patch(f.id, {}).expect(200);
       expect(res.body).toEqual(f);
       expect(await auditRows('fixture.update', f.id)).toHaveLength(0);
+    });
+
+    it('an unchanged save writes no audit row', async () => {
+      const f = await oneFixture();
+      const venue = await mkVenue();
+      await patch(f.id, { venueId: venue.id }).expect(200);
+      const before = await db.fixture.findUniqueOrThrow({ where: { id: f.id } });
+      const shown = localParts(before.kickoffAt, 'Africa/Harare');
+      for (const body of [
+        { venueId: venue.id },
+        { kickoffDate: shown.date },
+        { kickoffDate: shown.date, kickoffTime: shown.time, venueId: venue.id },
+      ]) {
+        await patch(f.id, body).expect(200);
+      }
+      const after = await db.fixture.findUniqueOrThrow({ where: { id: f.id } });
+      expect([after.kickoffAt, after.venueId]).toEqual([before.kickoffAt, before.venueId]);
+      // Only the patch that set the venue.
+      expect(await auditRows('fixture.update', f.id)).toHaveLength(1);
+    });
+
+    // The date and time as shown do not say which instant it was: it stays.
+    it('keeps the instant in the second of two equal local hours, and its seconds', async () => {
+      const code = 'ZZ';
+      await db.country.create({
+        data: {
+          code,
+          name: 'Clocks go back',
+          currencies: ['USD'],
+          defaultCurrency: 'USD',
+          locales: ['en'],
+          timezone: 'America/New_York',
+          phonePrefix: '+1',
+        },
+      });
+      const f = await oneFixture();
+      try {
+        await db.organisation.update({ where: { id: orgId }, data: { countryCode: code } });
+        // 01:30 happens twice on this night: this is the second one, plus seconds.
+        const stored = new Date('2027-11-07T06:30:25.000Z');
+        await db.fixture.update({ where: { id: f.id }, data: { kickoffAt: stored } });
+        await patch(f.id, { kickoffDate: '2027-11-07', kickoffTime: '01:30' }).expect(200);
+        expect((await db.fixture.findUniqueOrThrow({ where: { id: f.id } })).kickoffAt).toEqual(
+          stored,
+        );
+        expect(await auditRows('fixture.update', f.id)).toHaveLength(0);
+        // Another time is a change.
+        await patch(f.id, { kickoffTime: '03:00' }).expect(200);
+        expect(await auditRows('fixture.update', f.id)).toHaveLength(1);
+      } finally {
+        await db.organisation.update({ where: { id: orgId }, data: { countryCode: 'ZW' } });
+        await db.country.delete({ where: { code } });
+      }
     });
 
     it('only admins patch (403), every member reads', async () => {

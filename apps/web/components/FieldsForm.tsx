@@ -35,10 +35,18 @@ interface Props {
   fields: Field[];
   /** Shown under the fields, e.g. which time zone times are entered in. */
   hint?: string;
+  /**
+   * For a form that edits: also post what each input was filled with, as `<name>Was`,
+   * so the action can tell what was changed. After a refused save it stays what it was.
+   */
+  postFilled?: boolean;
+  /** The page's word that the last save worked; an error since then hides it. */
+  saved?: boolean;
 }
 
-/** A create form made of simple fields. A failed save shows the error and keeps what was typed. */
-export function FieldsForm({ locale, action, label, submitLabel, fields, hint }: Props) {
+/** A form made of simple fields. A failed save shows the error and keeps what was typed. */
+export function FieldsForm(props: Props) {
+  const { locale, action, label, submitLabel, fields, hint, postFilled, saved } = props;
   const t = createTranslator(locale);
   const [state, formAction, pending] = useActionState(action, {});
   const typed = state.values;
@@ -50,6 +58,23 @@ export function FieldsForm({ locale, action, label, submitLabel, fields, hint }:
           {t(state.error)}
         </p>
       )}
+      {saved && !state.error && (
+        <p role="status" className="text-sm text-emerald-800">
+          {t('common.saved')}
+        </p>
+      )}
+      {postFilled &&
+        fields.map(
+          (field) =>
+            field.kind !== 'checkbox' && (
+              <input
+                key={field.name}
+                type="hidden"
+                name={`${field.name}Was`}
+                defaultValue={typed ? typed[`${field.name}Was`] : (field.defaultValue ?? '')}
+              />
+            ),
+        )}
       {fields.map((field) => {
         if (field.kind === 'checkbox') {
           return (

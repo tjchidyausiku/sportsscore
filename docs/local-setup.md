@@ -83,9 +83,11 @@ Raise it if new packages ever reach that number.
 Each organisation's website is at `{slug}.<SITE_DOMAIN>`, with the scheme of
 `WEB_ORIGIN`. `SITE_DOMAIN` is read by the web app and defaults to
 `localhost:3000`. An admin publishes it under **Website** in the workspace.
-Browsers open `http://{slug}.localhost:3000` by themselves; other programs may
-need `http://127.0.0.1:3000` with a `Host` header. The web app also remembers
-API answers for `PUBLIC_CACHE_SECONDS` (below), so a change can take that long to show.
+Locally, open `http://{slug}.localhost:3000`. Chrome resolves such names by
+itself. Safari may not: add the line `127.0.0.1 {slug}.localhost` to `/etc/hosts`
+(one line for each slug). Other programs may need `http://127.0.0.1:3000` with a
+`Host` header. The web app also remembers API answers for `PUBLIC_CACHE_SECONDS`
+(below), so a change can take that long to show.
 
 ### Uploaded images
 
@@ -99,7 +101,8 @@ server only: production with more than one needs a shared (S3) store first.
 ### The public API
 
 `GET /v1/public/...` needs no login: it serves published organisations only
-(`/v1/public/sites/<slug>`) and uploaded images. Its settings, all optional:
+(`/v1/public/sites/<slug>`) and uploaded images. It is described for outside
+developers in [public-api.md](public-api.md). Its settings, all optional:
 
 | Variable               | Default | Meaning                                                                                                                                                                                                         |
 | ---------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -107,6 +110,13 @@ server only: production with more than one needs a shared (S3) store first.
 | `PUBLIC_RATE_LIMIT`    | 120     | Requests a minute per client (an IPv4 address or an IPv6 /64), counted in Redis; more get 429. Without Redis nothing is limited                                                                                 |
 | `INTERNAL_API_TOKEN`   | unset   | Secret of at least 32 characters given to both the API and the web server, which asks on behalf of every visitor and so must not be limited. Unset: nobody is exempt. Never put it in a `NEXT_PUBLIC_` variable |
 | `TRUST_PROXY`          | 0       | Number of proxies in front of the API. Clients are told apart by address: too low, and all visitors count as the proxy; too high, and a client can forge its address                                            |
+
+**An `.env` from before these existed** still starts, but has no
+`INTERNAL_API_TOKEN`: the web server is then limited like any client, so all
+local visitors share one limit and see errors when it runs out. Copy the line
+from `.env.example`. Production needs the token too, with its own random value
+(for example `openssl rand -hex 32`), never the one in `.env.example`; and
+`TRUST_PROXY` there must be the real number of proxies in front of the API.
 
 ### The standings worker
 

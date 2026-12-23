@@ -393,24 +393,27 @@ export class FixturesService {
       }
       const current = await tx.fixture.findUnique({
         where: { id },
-        select: { status: true, kickoffAt: true, divisionId: true },
+        select: { status: true, kickoffAt: true, divisionId: true, venueId: true },
       });
       if (!current) throw notFound(FIXTURE_NOT_FOUND);
+      // Only what differs from the row: an unchanged save changes and audits nothing.
       const data: Prisma.FixtureUncheckedUpdateManyInput = {};
       let kickoffChanged = false;
 
       if (timeZone !== null) {
         // A missing part stays as it is shown in the org's zone.
         const shown = localParts(current.kickoffAt, timeZone);
-        const next = kickoff(
-          dto.kickoffDate ?? shown.date,
-          dto.kickoffTime ?? shown.time,
-          timeZone,
-        );
-        data.kickoffAt = next;
-        kickoffChanged = next.getTime() !== current.kickoffAt.getTime();
+        const date = dto.kickoffDate ?? shown.date;
+        const time = dto.kickoffTime ?? shown.time;
+        // As shown, it is the stored instant, which the date and time alone may not
+        // give back: it may have seconds, or be the second of a repeated local hour.
+        if (date !== shown.date || time !== shown.time) {
+          const next = kickoff(date, time, timeZone);
+          kickoffChanged = next.getTime() !== current.kickoffAt.getTime();
+          if (kickoffChanged) data.kickoffAt = next;
+        }
       }
-      if (dto.venueId !== undefined) {
+      if (dto.venueId !== undefined && dto.venueId !== current.venueId) {
         if (dto.venueId !== null) await requireVenue(tx, dto.venueId);
         data.venueId = dto.venueId;
       }
