@@ -127,7 +127,7 @@ function mapForeignKey(err: unknown): unknown {
  * Because it is a position and not a row reference, moving or deleting that row
  * between pages cannot make the next page skip or repeat anything.
  */
-function encodeCursor(row: { kickoffAt: Date; id: string }): string {
+export function encodeCursor(row: { kickoffAt: Date; id: string }): string {
   return Buffer.from(JSON.stringify({ k: row.kickoffAt.toISOString(), i: row.id })).toString(
     'base64url',
   );
@@ -136,7 +136,7 @@ function encodeCursor(row: { kickoffAt: Date; id: string }): string {
 /** Four-digit years only: extended years (+275760-..., -000001-...) are not storable. */
 const CURSOR_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-function decodeCursor(cursor: string): { kickoffAt: Date; id: string } {
+export function decodeCursor(cursor: string): { kickoffAt: Date; id: string } {
   const bad = new BadRequestException({ message: 'fixtures.invalidCursor' });
   if (!/^[A-Za-z0-9_-]{1,200}$/.test(cursor)) throw bad;
   let parsed: unknown;
@@ -393,24 +393,28 @@ export class FixturesService {
       }
       const current = await tx.fixture.findUnique({
         where: { id },
-        select: { status: true, kickoffAt: true, divisionId: true },
+        select: { status: true, kickoffAt: true, divisionId: true, venueId: true },
       });
       if (!current) throw notFound(FIXTURE_NOT_FOUND);
+      // Only what differs from the row. A save that changes nothing audits nothing and
+      // bumps no table; the lock above still moves the fixture's updatedAt.
       const data: Prisma.FixtureUncheckedUpdateManyInput = {};
       let kickoffChanged = false;
 
       if (timeZone !== null) {
         // A missing part stays as it is shown in the org's zone.
         const shown = localParts(current.kickoffAt, timeZone);
-        const next = kickoff(
-          dto.kickoffDate ?? shown.date,
-          dto.kickoffTime ?? shown.time,
-          timeZone,
-        );
-        data.kickoffAt = next;
-        kickoffChanged = next.getTime() !== current.kickoffAt.getTime();
+        const date = dto.kickoffDate ?? shown.date;
+        const time = dto.kickoffTime ?? shown.time;
+        // As shown, it is the stored instant, which the date and time alone may not
+        // give back: it may have seconds, or be the second of a repeated local hour.
+        if (date !== shown.date || time !== shown.time) {
+          const next = kickoff(date, time, timeZone);
+          kickoffChanged = next.getTime() !== current.kickoffAt.getTime();
+          if (kickoffChanged) data.kickoffAt = next;
+        }
       }
-      if (dto.venueId !== undefined) {
+      if (dto.venueId !== undefined && dto.venueId !== current.venueId) {
         if (dto.venueId !== null) await requireVenue(tx, dto.venueId);
         data.venueId = dto.venueId;
       }

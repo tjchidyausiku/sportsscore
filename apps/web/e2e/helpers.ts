@@ -1,6 +1,7 @@
+import http, { type IncomingHttpHeaders } from 'node:http';
 import { expect, type Page } from '@playwright/test';
 import { createApiClient, type ApiClient, type Org, type Role } from '@ss/sdk';
-import { API_URL } from './servers.cjs';
+import { API_URL, WEB_URL } from './servers.cjs';
 
 export const PASSWORD = 'correct-horse-battery';
 /** Unique per run, so repeated runs against the same dev DB never collide. */
@@ -86,4 +87,51 @@ export async function inviteAndReadLink(
   const path = new URL(link!).pathname;
   expect(path).toMatch(/^\/invite\/[A-Za-z0-9_-]{43}$/);
   return path;
+}
+
+/** SITE_DOMAIN is the e2e web server's own host (see servers.cjs). */
+export const siteHost = (slug: string) => `${slug}.${new URL(WEB_URL).host}`;
+export const siteAddress = (slug: string, path = '/') => `http://${siteHost(slug)}${path}`;
+
+export interface RawResponse {
+  status: number;
+  headers: IncomingHttpHeaders;
+  body: string;
+}
+
+/**
+ * One request to the web server with the given `Host`: Node does not resolve
+ * `*.localhost` everywhere, as browsers do. The path is sent exactly as written
+ * and redirects are not followed.
+ */
+export function rawRequest(
+  host: string,
+  path: string,
+  { method = 'GET', headers = {}, body = '', port = new URL(WEB_URL).port } = {} as {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    port?: string;
+  },
+): Promise<RawResponse> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port, path, method, headers: { ...headers, host }, agent: false },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('error', reject);
+        res.on('end', () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString('utf8'),
+          }),
+        );
+      },
+    );
+    req.on('error', reject);
+    if (body) req.setHeader('content-length', Buffer.byteLength(body));
+    req.end(body);
+  });
 }

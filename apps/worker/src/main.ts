@@ -1,8 +1,13 @@
 import { PrismaClient } from '@ss/db';
+import { STANDINGS_QUEUE, type StandingsJob } from '@ss/jobs';
 import { SPORTS } from '@ss/sports';
+import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import { loadWorkerConfig } from './config';
+import { within } from './deadline';
 import { createHealthServer, redisReachable } from './health';
+import { startSweep, sweepStaleStandings } from './sweep';
+import { createSweepEnqueue } from './sweep-queue';
 import { createStandingsWorker } from './worker';
 
 const CLOSE_DEADLINE_MS = 5000;
@@ -14,6 +19,7 @@ async function bootstrap(): Promise<void> {
   // maxRetriesPerRequest: null is BullMQ's requirement for a worker connection.
   const connection = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
   connection.on('error', (err: Error) => console.error(`redis error: ${err.name}`));
+  const connected = new Promise<void>((resolve) => connection.once('ready', () => resolve()));
 
   const worker = createStandingsWorker({
     connection,
@@ -31,6 +37,27 @@ async function bootstrap(): Promise<void> {
     `standings worker running (prefix ${config.QUEUE_PREFIX}); health on :${config.WORKER_HEALTH_PORT}`,
   );
 
+  const log = (line: string): void => console.log(line);
+  const queue = new Queue<StandingsJob>(STANDINGS_QUEUE, {
+    connection,
+    prefix: config.QUEUE_PREFIX,
+  });
+  queue.on('error', (err) => console.error(`standings queue error: ${err.name}`));
+  const enqueue = createSweepEnqueue(queue, log);
+  const sweeper = startSweep(
+    async () => {
+      // The first sweep runs as soon as Redis is there; during a later outage it is skipped.
+      await connected;
+      if (!(await redisReachable(connection))) {
+        log('standings sweep skipped: Redis is not reachable');
+        return 0;
+      }
+      return sweepStaleStandings(prisma, enqueue);
+    },
+    config.STANDINGS_SWEEP_SECONDS * 1000,
+    log,
+  );
+
   let stopping = false;
   const shutdown = async (signal: string): Promise<void> => {
     if (stopping) return;
@@ -42,8 +69,11 @@ async function bootstrap(): Promise<void> {
     }, CLOSE_DEADLINE_MS * 4);
     force.unref();
     try {
+      // A sweep waiting on an unreachable Redis must not hold up the shutdown.
+      await within(sweeper.stop(), CLOSE_DEADLINE_MS).catch(() => undefined);
       // close() stops taking jobs and waits for the running ones to finish.
       await worker.close();
+      await within(queue.close(), CLOSE_DEADLINE_MS).catch(() => undefined);
       if (connection.status === 'ready') await connection.quit().catch(() => undefined);
       connection.disconnect();
       await prisma.$disconnect();

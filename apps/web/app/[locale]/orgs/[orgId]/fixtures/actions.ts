@@ -1,12 +1,13 @@
 'use server';
 
-import { localParts } from '@ss/core';
 import { FIXTURE_STATUSES, type SideResult } from '@ss/sdk';
+import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { serverApi } from '@/lib/api';
 import {
   attempt,
-  blankToNull,
+  changedOrNull,
+  changedValue,
   invalid,
   langOf,
   oneOf,
@@ -78,9 +79,11 @@ export async function changeStatus(
 }
 
 /**
- * Moves a match to another date, time or venue. The date and time go to the API as
- * typed: it reads them in the org's time zone. A postponed match that gets a new kickoff
- * goes back to scheduled in the same request; a new venue alone leaves it postponed.
+ * Moves a match to another date, time or venue. Only what was changed from how the form
+ * was filled is sent, so that an old page leaves another admin's changes alone. The date
+ * and time go to the API as typed: it reads them in the org's time zone, and keeps a part
+ * that is not sent. A postponed match that gets a new kickoff goes back to scheduled in
+ * the same request; a new venue alone leaves it postponed.
  */
 export async function rescheduleFixture(
   locale: string,
@@ -93,20 +96,18 @@ export async function rescheduleFixture(
   const values = readForm(form);
   const failed = await attempt(lang, values, async () => {
     const api = await serverApi({ canSetCookies: true });
-    const [org, fixture] = await Promise.all([
-      api.orgs.get(orgId),
-      api.fixtures.get(orgId, fixtureId),
-    ]);
-    const stored = localParts(new Date(fixture.kickoffAt), org.timezone);
-    const moved = values.kickoffDate !== stored.date || values.kickoffTime !== stored.time;
+    const kickoffDate = changedValue(values, 'kickoffDate');
+    const kickoffTime = changedValue(values, 'kickoffTime');
+    const moved = kickoffDate !== undefined || kickoffTime !== undefined;
+    const postponed = moved && (await api.fixtures.get(orgId, fixtureId)).status === 'POSTPONED';
     return api.fixtures.update(orgId, fixtureId, {
-      venueId: blankToNull(values.venueId),
-      ...(moved
-        ? { kickoffDate: values.kickoffDate ?? '', kickoffTime: values.kickoffTime ?? '' }
-        : {}),
-      ...(moved && fixture.status === 'POSTPONED' ? { status: 'SCHEDULED' as const } : {}),
+      kickoffDate,
+      kickoffTime,
+      venueId: changedOrNull(values, 'venueId'),
+      ...(postponed ? { status: 'SCHEDULED' as const } : {}),
     });
   });
   if (failed) return failed;
-  redirect(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}?saved=schedule`);
+  revalidatePath(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}`);
+  return { saved: true };
 }

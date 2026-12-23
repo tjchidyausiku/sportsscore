@@ -1,3 +1,4 @@
+import { normaliseSlug } from '@ss/core';
 import { OrgType, Role } from '@ss/db';
 import { Transform } from 'class-transformer';
 import {
@@ -9,8 +10,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
-import { normaliseEmail } from '../auth/email';
-import { normaliseSlug } from './slug';
+import { normaliseEmail, PlainEmail } from '../auth/email';
 
 /** No C0/C1 control characters (incl. \\r \\n \\t) anywhere. */
 const NO_CONTROL_CHARS = /^[^\p{Cc}\p{Cs}]*$/u;
@@ -57,6 +57,7 @@ export class CreateInvitationDto {
   )
   @IsEmail()
   @MaxLength(254)
+  @PlainEmail()
   email!: string;
 
   @IsEnum(Role)

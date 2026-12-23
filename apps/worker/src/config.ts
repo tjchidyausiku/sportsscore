@@ -11,6 +11,8 @@ const schema = z.object({
     .regex(/^[A-Za-z0-9_-]+$/)
     .default('ss'),
   WORKER_HEALTH_PORT: z.coerce.number().int().min(1).max(65535).default(4100),
+  /** How often missing or outdated tables are queued again. */
+  STANDINGS_SWEEP_SECONDS: z.coerce.number().int().min(1).max(86400).default(300),
 });
 
 export type WorkerConfig = z.infer<typeof schema>;

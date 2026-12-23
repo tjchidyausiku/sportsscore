@@ -77,6 +77,8 @@ model Organisation {
   playerMatchStats    PlayerMatchStat[]
   standingsSnapshots  StandingsSnapshot[]
   standingAdjustments StandingAdjustment[]
+  siteSettings        SiteSettings?
+  newsPosts           NewsPost[]
 
   @@index([countryCode])
   @@index([parentId])
@@ -232,6 +234,7 @@ model Team {
   // "" means no age group (NOT NULL so the unique constraint can collide).
   ageGroup       String       @default("")
   homeVenueId    String?
+  logoUrl        String?
   homeVenue      Venue?       @relation(fields: [organisationId, homeVenueId], references: [organisationId, id], onDelete: NoAction)
   archivedAt     DateTime?    @db.Timestamptz(3)
   createdAt      DateTime     @default(now()) @db.Timestamptz(3)
@@ -253,18 +256,23 @@ model Team {
 }
 
 model Player {
-  id             String       @id @default(cuid())
-  organisationId String
-  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  firstName      String
-  lastName       String
-  displayName    String?
-  dateOfBirth    DateTime?    @db.Date
-  gender         PlayerGender
-  photoUrl       String?
-  archivedAt     DateTime?    @db.Timestamptz(3)
-  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
-  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+  id                String       @id @default(cuid())
+  organisationId    String
+  organisation      Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  firstName         String
+  lastName          String
+  displayName       String?
+  dateOfBirth       DateTime?    @db.Date
+  gender            PlayerGender
+  photoUrl          String?
+  // Never name this player on public pages, whatever the organisation allows.
+  hiddenFromPublic  Boolean      @default(false)
+  // Private and never cleared: was ever linked to an age-group team (squad, lineup
+  // or match event). Without a date of birth such a player is not named publicly.
+  wasInAgeGroupTeam Boolean      @default(false)
+  archivedAt        DateTime?    @db.Timestamptz(3)
+  createdAt         DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
 
   squadMembers     SquadMember[]
   lineupEntries    LineupEntry[]
@@ -522,4 +530,48 @@ model StandingAdjustment {
   @@index([organisationId])
   @@index([organisationId, divisionId])
   @@index([organisationId, teamId])
+}
+
+// ---------------------------------------------------------------------------
+// Public sites (Phase 3).
+// ---------------------------------------------------------------------------
+
+/// One row per organisation, created on first save. Its primary colour and logo
+/// stay on Organisation.
+model SiteSettings {
+  id             String       @id @default(cuid())
+  organisationId String       @unique
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  /// null while the site is not published.
+  publishedAt    DateTime?    @db.Timestamptz(3)
+  showPlayers    Boolean      @default(false)
+  tagline        String?
+  about          String?
+  contactEmail   String?
+  contactPhone   String?
+  facebookUrl    String?
+  instagramUrl   String?
+  xUrl           String?
+  youtubeUrl     String?
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+}
+
+model NewsPost {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  slug           String
+  title          String
+  body           String
+  /// null while the post is a draft.
+  publishedAt    DateTime?    @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([organisationId, slug])
+  @@index([organisationId, publishedAt])
 }

@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import Redis from 'ioredis';
-import { STANDINGS_QUEUE, standingsJobId, type StandingsJob } from '@ss/jobs';
+import { STANDINGS_QUEUE, standingsJobId, standingsJobOptions, type StandingsJob } from '@ss/jobs';
 import { CONFIG, type AppConfig } from '../config';
 import { boundedBackoff } from '../redis.service';
 
@@ -64,13 +64,7 @@ export class StandingsQueueService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       const remaining = Math.max(ENQUEUE_DEADLINE_MS - (Date.now() - started), 1);
-      const add = this.queue.add('compute', job, {
-        jobId: standingsJobId(job),
-        removeOnComplete: true,
-        removeOnFail: true,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 1000 },
-      });
+      const add = this.queue.add('compute', job, standingsJobOptions(job));
       // If the deadline wins, the add may still settle later: it must not become unhandled.
       add.catch(() => undefined);
       if ((await Promise.race([add, sleep(remaining)])) === 'timeout') {

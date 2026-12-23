@@ -1,8 +1,12 @@
 import type { INestApplication } from '@nestjs/common';
 import { PrismaClient, type Role } from '@ss/db';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
+import { solid } from '../src/media/test-images';
 import { bearer, registerUser, uniqueEmail, uniqueSlug, type RegisteredUser } from './helpers';
 
 /**
@@ -30,6 +34,11 @@ describe('Tenancy (OrgAccessGuard)', () => {
   let squadPlayerA: string;
   let footballTeamsA: string[];
   let eventA: string;
+  let postA: string;
+  let postToDeleteA: string;
+  // Uploads go to a directory of their own, removed afterwards.
+  let mediaDir: string;
+  let png: Buffer;
 
   const http = () => request(app.getHttpServer());
 
@@ -63,6 +72,101 @@ describe('Tenancy (OrgAccessGuard)', () => {
           .post(`/v1/orgs/${orgId}/invitations`)
           .set(...bearer(token))
           .send({ email: uniqueEmail('ten'), role: 'FAN' }),
+    ],
+    [
+      'GET /v1/orgs/:orgId/site',
+      200,
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/site`)
+          .set(...bearer(token)),
+    ],
+    [
+      'PATCH /v1/orgs/:orgId/site',
+      200,
+      (orgId, token) =>
+        http()
+          .patch(`/v1/orgs/${orgId}/site`)
+          .set(...bearer(token))
+          .send({ tagline: 'Tenancy' }),
+    ],
+    [
+      'GET /v1/orgs/:orgId/news',
+      200,
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/news`)
+          .set(...bearer(token)),
+    ],
+    [
+      'POST /v1/orgs/:orgId/news',
+      201,
+      (orgId, token) =>
+        http()
+          .post(`/v1/orgs/${orgId}/news`)
+          .set(...bearer(token))
+          .send({ title: 'Tenancy', body: 'Tenancy' }),
+    ],
+    [
+      'GET /v1/orgs/:orgId/news/:postId',
+      200,
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/news/${postA}`)
+          .set(...bearer(token)),
+    ],
+    [
+      'PATCH /v1/orgs/:orgId/news/:postId',
+      200,
+      (orgId, token) =>
+        http()
+          .patch(`/v1/orgs/${orgId}/news/${postA}`)
+          .set(...bearer(token))
+          .send({ published: true }),
+    ],
+    [
+      'DELETE /v1/orgs/:orgId/news/:postId',
+      204,
+      (orgId, token) =>
+        http()
+          .delete(`/v1/orgs/${orgId}/news/${postToDeleteA}`)
+          .set(...bearer(token)),
+    ],
+    [
+      'PUT /v1/orgs/:orgId/site/logo',
+      200,
+      (orgId, token) =>
+        http()
+          .put(`/v1/orgs/${orgId}/site/logo`)
+          .set(...bearer(token))
+          .set('Content-Type', 'image/png')
+          .send(png),
+    ],
+    [
+      'DELETE /v1/orgs/:orgId/site/logo',
+      200,
+      (orgId, token) =>
+        http()
+          .delete(`/v1/orgs/${orgId}/site/logo`)
+          .set(...bearer(token)),
+    ],
+    [
+      'PUT /v1/orgs/:orgId/teams/:teamId/logo',
+      200,
+      (orgId, token) =>
+        http()
+          .put(`/v1/orgs/${orgId}/teams/${teamA}/logo`)
+          .set(...bearer(token))
+          .set('Content-Type', 'image/png')
+          .send(png),
+    ],
+    [
+      'DELETE /v1/orgs/:orgId/teams/:teamId/logo',
+      200,
+      (orgId, token) =>
+        http()
+          .delete(`/v1/orgs/${orgId}/teams/${teamA}/logo`)
+          .set(...bearer(token)),
     ],
     [
       'GET /v1/orgs/:orgId/venues',
@@ -425,7 +529,9 @@ describe('Tenancy (OrgAccessGuard)', () => {
   }
 
   beforeAll(async () => {
-    app = await createApp(loadConfig());
+    mediaDir = await mkdtemp(join(tmpdir(), 'ss-media-tenancy-'));
+    png = await solid(8, 8).png().toBuffer();
+    app = await createApp(loadConfig({ ...process.env, MEDIA_DIR: mediaDir }));
     db = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
     ownerA = await registerUser(app);
     ownerB = await registerUser(app);
@@ -445,6 +551,8 @@ describe('Tenancy (OrgAccessGuard)', () => {
     venueToDeleteA = await post('venues', { name: 'Doomed ground' });
     teamA = await post('teams', { name: 'Fixture team', sport: 'netball', gender: 'WOMEN' });
     playerA = await post('players', { firstName: 'Fix', lastName: 'Ture', gender: 'FEMALE' });
+    postA = await post('news', { title: 'Fixture news', body: 'Body' });
+    postToDeleteA = await post('news', { title: 'Doomed news', body: 'Body' });
     const put = async (path: string, body: object): Promise<void> => {
       await http()
         .put(`/v1/orgs/${orgA}/${path}`)
@@ -491,6 +599,7 @@ describe('Tenancy (OrgAccessGuard)', () => {
   afterAll(async () => {
     await db.$disconnect();
     await app.close();
+    await rm(mediaDir, { recursive: true, force: true });
   });
 
   describe.each(routes)('%s', (_name, successStatus, call) => {

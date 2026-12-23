@@ -6,6 +6,7 @@ import {
   login,
   registerViaApi as makeUser,
 } from './helpers';
+import { WEB_URL } from './servers.cjs';
 
 const leagueWithOwner = (tag: string) => makeLeague('lg', tag);
 
@@ -476,6 +477,118 @@ test('an admin reschedules a postponed match; a scorer is not told to reinstate 
   await expect(page.getByText('It can take a result once an admin')).toBeVisible();
   await expect(page.getByText(/reinstate/i)).toHaveCount(0);
   await expect(form(page, 'Date and venue')).toHaveCount(0);
+});
+
+test("changing only the venue does not undo another admin's new date", async ({
+  page,
+  browser,
+}) => {
+  const { owner, org } = await leagueWithOwner('stale');
+  const [first, second] = await Promise.all(
+    ['Barbourfields', 'Rufaro'].map((name) => owner.api.venues.create(org.id, { name })),
+  );
+  const { fixtures } = await league(owner.api, org.id, 'football', ['Alpha FC', 'Bravo FC']);
+  const fixture = fixtures[0]!;
+  const url = `/en/orgs/${org.id}/fixtures/${fixture.id}`;
+  const stored = () => owner.api.fixtures.get(org.id, fixture.id);
+  const move = (kickoffDate: string, kickoffTime: string) =>
+    owner.api.fixtures.update(org.id, fixture.id, { kickoffDate, kickoffTime });
+  await login(page, owner.email);
+  await page.goto(url);
+  const reschedule = form(page, 'Date and venue');
+  const save = reschedule.getByRole('button', { name: 'Save date and venue' });
+
+  // Another admin moves the match while this page is open.
+  await move('2027-04-10', '16:00');
+  await reschedule.getByLabel('Venue').selectOption(first!.id);
+  // A refused save still knows what the form was filled with.
+  await reschedule.getByLabel('Date').fill('');
+  await save.click();
+  await expect(reschedule.getByRole('alert')).toBeVisible();
+  await reschedule.getByLabel('Date').fill('2027-03-06');
+  await save.click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  expect(await stored()).toMatchObject({
+    kickoffAt: '2027-04-10T14:00:00.000Z',
+    venue: { id: first!.id },
+  });
+  await expect(reschedule.getByLabel('Date')).toHaveValue('2027-04-10');
+
+  // And the other way round: a new time leaves the venue and date someone else chose.
+  await owner.api.fixtures.update(org.id, fixture.id, { venueId: second!.id });
+  await move('2027-04-17', '16:00');
+  await reschedule.getByLabel('Kickoff time').fill('17:30');
+  await save.click();
+  await expect(reschedule.getByLabel('Date')).toHaveValue('2027-04-17');
+  expect(await stored()).toMatchObject({
+    kickoffAt: '2027-04-17T15:30:00.000Z',
+    venue: { id: second!.id },
+  });
+
+  // The same without JavaScript, through a refused save as well.
+  const context = await browser.newContext({
+    baseURL: WEB_URL,
+    javaScriptEnabled: false,
+    storageState: await page.context().storageState(),
+  });
+  try {
+    const plain = await context.newPage();
+    await plain.goto(url);
+    const plainForm = form(plain, 'Date and venue');
+    const plainSave = plainForm.getByRole('button', { name: 'Save date and venue' });
+    await plainForm.getByLabel('Venue').selectOption(first!.id);
+    await plainForm.getByLabel('Kickoff time').fill('');
+    await plainSave.click();
+    await expect(plainForm.getByRole('alert')).toBeVisible();
+    await expect(plainForm.getByLabel('Venue')).toHaveValue(first!.id);
+    await plainForm.getByLabel('Kickoff time').fill('17:30');
+    await plainSave.click();
+    await expect(plain.getByRole('status')).toHaveText('Saved');
+    expect(await stored()).toMatchObject({
+      kickoffAt: '2027-04-17T15:30:00.000Z',
+      venue: { id: first!.id },
+    });
+
+    // The match moves again before a refused save: the error still shows.
+    await move('2027-05-08', '16:00');
+    await plainForm.getByLabel('Venue').selectOption(second!.id);
+    await plainForm.getByLabel('Date').fill('');
+    await plainSave.click();
+    await expect(plainForm.getByRole('alert')).toBeVisible();
+    await expect(plainForm.getByLabel('Venue')).toHaveValue(second!.id);
+    await plainForm.getByLabel('Date').fill('2027-04-17');
+    await plainSave.click();
+    await expect(plain.getByRole('status')).toHaveText('Saved');
+    expect(await stored()).toMatchObject({
+      kickoffAt: '2027-05-08T14:00:00.000Z',
+      venue: { id: second!.id },
+    });
+    await expect(plainForm.getByLabel('Date')).toHaveValue('2027-05-08');
+  } finally {
+    await context.close();
+  }
+});
+
+test('an error after a successful save hides "Saved"', async ({ page }) => {
+  const { owner, org } = await leagueWithOwner('saved');
+  const { fixtures } = await league(owner.api, org.id, 'football', ['Alpha FC', 'Bravo FC']);
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}/fixtures/${fixtures[0]!.id}`);
+  const reschedule = form(page, 'Date and venue');
+  const save = reschedule.getByRole('button', { name: 'Save date and venue' });
+  // Saving what is there already is fine.
+  await save.click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+
+  await reschedule.getByLabel('Date').fill('');
+  await save.click();
+  await expect(reschedule.getByRole('alert')).toBeVisible();
+  await expect(page.getByRole('status')).toHaveCount(0);
+
+  await reschedule.getByLabel('Date').fill('2027-03-06');
+  await save.click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect(reschedule.getByRole('alert')).toHaveCount(0);
 });
 
 test('an admin deletes a wrong fixture list after confirming, and can generate again', async ({

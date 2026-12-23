@@ -359,6 +359,16 @@ describe('Organisations & invitations', () => {
   });
 
   describe('invitations', () => {
+    it('invites no quoted email', async () => {
+      const owner = await registerUser(app);
+      const org = await createOrg(owner, { name: 'Quoted League' });
+      await http()
+        .post(`/v1/orgs/${org.id}/invitations`)
+        .set(...bearer(owner.accessToken))
+        .send({ email: '"b@evil.example "@example.com', role: 'SCORER' })
+        .expect(400);
+    });
+
     it('invites by email, accepts, and the member appears in /v1/me', async () => {
       const owner = await registerUser(app);
       const org = await createOrg(owner, { name: 'Highlanders League' });

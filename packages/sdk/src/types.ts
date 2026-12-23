@@ -186,6 +186,7 @@ export interface TeamView {
   /** null when the team has no age group. */
   ageGroup: string | null;
   homeVenueId: string | null;
+  logoUrl: string | null;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -222,6 +223,8 @@ export interface PlayerView {
   dateOfBirth: string | null;
   gender: PlayerGender;
   photoUrl: string | null;
+  /** Never named on public pages, whatever the organisation allows. */
+  hiddenFromPublic: boolean;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -244,7 +247,7 @@ export interface CreatePlayerInput {
   gender: PlayerGender;
 }
 
-export type UpdatePlayerInput = Partial<CreatePlayerInput>;
+export type UpdatePlayerInput = Partial<CreatePlayerInput> & { hiddenFromPublic?: boolean };
 
 export interface ListPlayersQuery {
   q?: string;
@@ -486,3 +489,53 @@ export interface AdjustmentView {
   reason: string;
   createdAt: string;
 }
+
+// --- public site -----------------------------------------------------------
+
+/** What uploading or removing a logo or crest returns. */
+export interface LogoResult {
+  logoUrl: string | null;
+}
+
+export interface SiteSettingsView {
+  published: boolean;
+  showPlayers: boolean;
+  /** `#rrggbb`, lower case. */
+  primaryColor: string | null;
+  logoUrl: string | null;
+  tagline: string | null;
+  /** May contain `\n` line breaks. */
+  about: string | null;
+  contactEmail: string | null;
+  contactPhone: string | null;
+  facebookUrl: string | null;
+  instagramUrl: string | null;
+  xUrl: string | null;
+  youtubeUrl: string | null;
+}
+
+/** PATCH: omitted = unchanged, null or blank = clear. The logo is set by upload. */
+export type UpdateSiteSettingsInput = Partial<Omit<SiteSettingsView, 'logoUrl'>>;
+
+export interface NewsPostView {
+  id: string;
+  /** Made from the first title, and never changes. */
+  slug: string;
+  title: string;
+  /** Plain text with `\n` line breaks. */
+  body: string;
+  /** null while the post is a draft. */
+  publishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateNewsPostInput {
+  /** 1 to 160 characters, one line. */
+  title: string;
+  /** 1 to 20000 characters. */
+  body: string;
+}
+
+/** PATCH: omitted = unchanged. */
+export type UpdateNewsPostInput = Partial<CreateNewsPostInput> & { published?: boolean };

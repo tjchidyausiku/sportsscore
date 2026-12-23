@@ -17,6 +17,16 @@ describe('worker config', () => {
     });
   });
 
+  it('sweeps every 300 seconds unless STANDINGS_SWEEP_SECONDS says otherwise', () => {
+    expect(loadWorkerConfig(ok).STANDINGS_SWEEP_SECONDS).toBe(300);
+    expect(loadWorkerConfig({ ...ok, STANDINGS_SWEEP_SECONDS: '60' }).STANDINGS_SWEEP_SECONDS).toBe(
+      60,
+    );
+    expect(() => loadWorkerConfig({ ...ok, STANDINGS_SWEEP_SECONDS: '0' })).toThrow(
+      /STANDINGS_SWEEP_SECONDS/,
+    );
+  });
+
   it('fails fast, naming each missing variable', () => {
     expect(() => loadWorkerConfig({})).toThrow(/DATABASE_URL/);
     expect(() => loadWorkerConfig({})).toThrow(/REDIS_URL/);

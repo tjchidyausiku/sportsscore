@@ -6,3 +6,5 @@ dist/
 coverage/
 .superpowers/
 .DS_Store
+# Uploaded images in development (MEDIA_DIR).
+.data/

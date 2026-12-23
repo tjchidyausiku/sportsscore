@@ -9,6 +9,7 @@ import {
   type SportRegistry,
   type TableConfig,
 } from '@ss/sport-engine';
+import { markIfAgeGroup } from '../club/age-group';
 import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
 import { toTeamView, type TeamView } from '../club/teams.service';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
@@ -486,6 +487,7 @@ export class CompetitionsService {
           await tx.squadMember.update({ where: { id: row.id }, data: { shirtNumber, position } });
         }
       }
+      await markIfAgeGroup(tx, teamId, playerIds);
       if (created.length > 0) await tx.squadMember.createMany({ data: created });
       await audit(tx, ctx, 'squad.replace', 'Squad', teamId, { seasonId, count: members.length });
       return this.readSquad(tx, seasonId, teamId);

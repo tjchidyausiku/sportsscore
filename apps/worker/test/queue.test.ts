@@ -7,19 +7,11 @@ import { Queue, type Worker } from 'bullmq';
 import Redis from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createStandingsWorker } from '../src/worker';
+import { deleteOwnKeys } from './redis-keys';
 import { addGoldenFootball, dropOrgs, seedDivision } from './seed';
 
 // A prefix only this suite uses; only its own keys are ever deleted.
 const PREFIX = `ss-worker-test-${randomUUID().slice(0, 8)}`;
-
-async function deleteOwnKeys(redis: Redis): Promise<void> {
-  let cursor = '0';
-  do {
-    const [next, keys] = await redis.scan(cursor, 'MATCH', `${PREFIX}:*`, 'COUNT', 200);
-    cursor = next;
-    if (keys.length > 0) await redis.del(...keys);
-  } while (cursor !== '0');
-}
 
 describe('standings worker through a real BullMQ queue', () => {
   const base = new PrismaClient();
@@ -50,7 +42,7 @@ describe('standings worker through a real BullMQ queue', () => {
     await worker.close();
     workerConnection.disconnect();
     await queue.close();
-    await deleteOwnKeys(redis);
+    await deleteOwnKeys(redis, PREFIX);
     redis.disconnect();
     await dropOrgs(base, orgs);
     await base.$disconnect();

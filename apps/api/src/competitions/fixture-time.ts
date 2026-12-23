@@ -1,4 +1,4 @@
-import { localDateTimeToUtc } from '@ss/core';
+import { localDateTimeToUtc, localParts } from '@ss/core';
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -46,4 +46,9 @@ export function roundKickoff(
   timeZone: string,
 ): Date {
   return localDateTimeToUtc(addDays(firstRoundDate, (round - 1) * daysBetween), time, timeZone);
+}
+
+/** The UTC instant at which the day that contains `now` began in `timeZone`. */
+export function startOfDay(now: Date, timeZone: string): Date {
+  return localDateTimeToUtc(localParts(now, timeZone).date, '00:00', timeZone);
 }

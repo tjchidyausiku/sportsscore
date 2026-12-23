@@ -6,6 +6,9 @@ import { serverApi } from '@/lib/api';
 import {
   attempt,
   blankToNull,
+  changedCheckbox,
+  changedOrNull,
+  changedValue,
   invalid,
   langOf,
   oneOf,
@@ -36,6 +39,7 @@ export async function createPlayer(
   redirect(`/${lang}/orgs/${orgId}/players`);
 }
 
+/** Sends only what was changed, so that an old page leaves another admin's changes alone. */
 export async function updatePlayer(
   locale: string,
   orgId: string,
@@ -45,15 +49,17 @@ export async function updatePlayer(
 ): Promise<FormState> {
   const lang = langOf(locale);
   const values = readForm(form);
-  const gender = oneOf(values.gender, PLAYER_GENDERS);
-  if (!gender) return invalid(values);
+  const newGender = changedValue(values, 'gender');
+  const gender = newGender === undefined ? undefined : oneOf(newGender, PLAYER_GENDERS);
+  if (gender === null) return invalid(values);
   const failed = await attempt(lang, values, async () =>
     (await serverApi({ canSetCookies: true })).players.update(orgId, playerId, {
-      firstName: values.firstName ?? '',
-      lastName: values.lastName ?? '',
-      displayName: blankToNull(values.displayName),
-      dateOfBirth: blankToNull(values.dateOfBirth),
+      firstName: changedValue(values, 'firstName'),
+      lastName: changedValue(values, 'lastName'),
+      displayName: changedOrNull(values, 'displayName'),
+      dateOfBirth: changedOrNull(values, 'dateOfBirth'),
       gender,
+      hiddenFromPublic: changedCheckbox(values, 'hiddenFromPublic'),
     }),
   );
   if (failed) return failed;

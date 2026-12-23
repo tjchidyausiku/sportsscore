@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Prisma } from '@ss/db';
 import type { SportRegistry } from '@ss/sport-engine';
+import { markIfAgeGroup } from '../club/age-group';
 import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, invalid, lockFixture, PLAYER_NOT_FOUND } from '../competitions/common';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
@@ -100,6 +101,7 @@ export class LineupsService {
         });
         if (taken > 0) throw invalid(DUPLICATE);
 
+        await markIfAgeGroup(tx, teamId, playerIds);
         await tx.lineupEntry.deleteMany({ where: { fixtureId, teamId } });
         if (entries.length > 0) {
           await tx.lineupEntry.createMany({

@@ -12,3 +12,20 @@ export type StandingsJob = { organisationId: string; divisionId: string; version
 export function standingsJobId(j: StandingsJob): string {
   return `standings-${j.divisionId}-${j.version}`;
 }
+
+/** The options every standings job is added with, whoever adds it. */
+export function standingsJobOptions(job: StandingsJob): {
+  jobId: string;
+  removeOnComplete: true;
+  removeOnFail: true;
+  attempts: 3;
+  backoff: { type: 'exponential'; delay: 1000 };
+} {
+  return {
+    jobId: standingsJobId(job),
+    removeOnComplete: true,
+    removeOnFail: true,
+    attempts: 3,
+    backoff: { type: 'exponential', delay: 1000 },
+  };
+}

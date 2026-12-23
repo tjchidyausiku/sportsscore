@@ -10,6 +10,10 @@ export interface FormState {
   values?: Record<string, string>;
   /** Set with `equations.invalid`: which column's equation fails, and where. */
   problem?: EquationProblem;
+  /** Set by an action that stays on its page, once it has saved. */
+  saved?: boolean;
+  /** The inputs the API refused, so each can show its own message. */
+  invalidFields?: string[];
 }
 
 /** The division teams form's state: a failed save hands back the ticked team ids. */
@@ -39,6 +43,34 @@ export function blankToNull(value: string | undefined): string | null {
 export function numberOrNull(value: string | undefined): number | null {
   if (!value) return null;
   return Number(value);
+}
+
+/**
+ * The new state of a checkbox, or undefined when it is as the page drew it (the
+ * form's `<name>Was` field), so that saving an old page leaves the setting alone.
+ */
+export function changedCheckbox(values: Record<string, string>, name: string): boolean | undefined {
+  const checked = name in values;
+  return checked === (values[`${name}Was`] === 'on') ? undefined : checked;
+}
+
+/**
+ * The same for any other input: what was submitted, or undefined when it is as
+ * the form was filled (`<name>Was`).
+ */
+export function changedValue(values: Record<string, string>, name: string): string | undefined {
+  // A browser may send a text area's line breaks differently from a hidden input's.
+  const lines = (value: string | undefined) => value?.replace(/\r\n?/g, '\n');
+  return lines(values[name]) === lines(values[`${name}Was`]) ? undefined : values[name];
+}
+
+/** `changedValue` for an optional field: null when it was cleared. */
+export function changedOrNull(
+  values: Record<string, string>,
+  name: string,
+): string | null | undefined {
+  const value = changedValue(values, name);
+  return value === undefined ? undefined : blankToNull(value);
 }
 
 export function oneOf<T extends string>(value: string | undefined, list: readonly T[]): T | null {
@@ -75,6 +107,31 @@ export async function attempt(
 ): Promise<FormState | null> {
   const outcome = await attemptWith(locale, values, call);
   return 'failed' in outcome ? outcome.failed : null;
+}
+
+/**
+ * Like `attempt`, and a refused validation also names the inputs at fault: each
+ * of the API's messages starts with the property it is about.
+ */
+export async function attemptFields(
+  locale: Locale,
+  values: Record<string, string>,
+  fields: readonly string[],
+  call: () => Promise<unknown>,
+): Promise<FormState | null> {
+  let details: unknown;
+  const failed = await attempt(locale, values, () =>
+    call().catch((err: unknown) => {
+      if (err instanceof ApiError) details = err.details;
+      throw err;
+    }),
+  );
+  if (!failed || !Array.isArray(details)) return failed;
+  const messages: unknown[] = details;
+  const invalidFields = fields.filter((field) =>
+    messages.some((message) => typeof message === 'string' && message.startsWith(`${field} `)),
+  );
+  return { ...failed, invalidFields };
 }
 
 export const invalid = (values: Record<string, string>): FormState => ({

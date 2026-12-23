@@ -33,10 +33,11 @@ export interface RegisteredUser {
 export async function registerUser(
   app: INestApplication,
   email: string = uniqueEmail(),
+  displayName = 'Test User',
 ): Promise<RegisteredUser> {
   const res = await request(app.getHttpServer())
     .post('/v1/auth/register')
-    .send({ email, password: PASSWORD, displayName: 'Test User' })
+    .send({ email, password: PASSWORD, displayName })
     .expect(201);
   return res.body as RegisteredUser;
 }
@@ -113,4 +114,40 @@ export async function createAppWithSports(
   configureApp(app, config);
   await app.init();
   return app;
+}
+
+// --- Router ---------------------------------------------------------------
+
+export interface AppRoute {
+  /** Upper case, e.g. `GET`; `_ALL` for a handler of every method. */
+  method: string;
+  /** As registered, e.g. `/v1/public/sites/:slug`. */
+  path: string;
+}
+
+/**
+ * Every route the app really serves, read from Express's router. Throws rather
+ * than return a list that could be incomplete, so a check over it cannot pass
+ * by looking at nothing.
+ */
+export function listRoutes(app: INestApplication): AppRoute[] {
+  const express = app.getHttpAdapter().getInstance() as {
+    _router?: {
+      stack: { name: string; route?: { path: unknown; methods: Record<string, boolean> } }[];
+    };
+  };
+  const stack = express._router?.stack ?? [];
+  if (stack.some((layer) => layer.name === 'router')) {
+    throw new Error('listRoutes: nested routers are not supported');
+  }
+  const routes = stack.flatMap(({ route }) => {
+    if (!route) return [];
+    const paths: unknown[] = Array.isArray(route.path) ? route.path : [route.path];
+    return paths.flatMap((path) => {
+      if (typeof path !== 'string') throw new Error('listRoutes: a route path is not a string');
+      return Object.keys(route.methods).map((method) => ({ method: method.toUpperCase(), path }));
+    });
+  });
+  if (routes.length === 0) throw new Error('listRoutes: found no routes');
+  return routes;
 }

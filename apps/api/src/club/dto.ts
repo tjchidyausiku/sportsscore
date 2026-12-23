@@ -15,7 +15,7 @@ import {
 } from 'class-validator';
 import { NO_CONTROL_CHARS, QueryBool, QueryInt, Trim, TrimOrNull } from './common';
 
-const NO_CONTROL = { message: 'must not contain control characters' };
+const NO_CONTROL = { message: '$property must not contain control characters' };
 
 // --- venues ----------------------------------------------------------------
 
@@ -241,6 +241,10 @@ export class UpdatePlayerDto {
   @ValidateIf((o: UpdatePlayerDto) => o.gender !== undefined)
   @IsEnum(PlayerGender)
   gender?: PlayerGender;
+
+  @ValidateIf((o: UpdatePlayerDto) => o.hiddenFromPublic !== undefined)
+  @IsBoolean()
+  hiddenFromPublic?: boolean;
 }
 
 export class ListPlayersQuery {

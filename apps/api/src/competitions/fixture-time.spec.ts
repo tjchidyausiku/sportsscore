@@ -1,4 +1,4 @@
-import { addDays, isRealDate, roundKickoff } from './fixture-time';
+import { addDays, isRealDate, roundKickoff, startOfDay } from './fixture-time';
 
 describe('addDays (calendar days)', () => {
   it('adds across month, year and leap-day boundaries', () => {
@@ -47,5 +47,23 @@ describe('roundKickoff', () => {
     expect(roundKickoff('2027-03-20', 7, 3, '15:00', tz).toISOString()).toBe(
       '2027-04-03T14:00:00.000Z',
     );
+  });
+});
+
+describe('startOfDay', () => {
+  it.each([
+    // 23:30 UTC is already the next day in Harare (UTC+2, no DST).
+    ['Africa/Harare', '2026-07-01T21:59:59.999Z', '2026-06-30T22:00:00.000Z'],
+    ['Africa/Harare', '2026-07-01T22:00:00.000Z', '2026-07-01T22:00:00.000Z'],
+    // London puts its clocks forward at 01:00 on 29 March: midnight is still GMT,
+    // while the next day starts in BST.
+    ['Europe/London', '2026-03-29T15:00:00.000Z', '2026-03-29T00:00:00.000Z'],
+    ['Europe/London', '2026-03-30T15:00:00.000Z', '2026-03-29T23:00:00.000Z'],
+    // And back at 02:00 on 25 October: the day started in BST.
+    ['Europe/London', '2026-10-25T15:00:00.000Z', '2026-10-24T23:00:00.000Z'],
+    // Cairo goes from 00:00 to 01:00 on 24 April: the day starts at 01:00.
+    ['Africa/Cairo', '2026-04-24T12:00:00.000Z', '2026-04-23T22:00:00.000Z'],
+  ])('%s at %s -> %s', (zone, now, expected) => {
+    expect(startOfDay(new Date(now), zone).toISOString()).toBe(expected);
   });
 });

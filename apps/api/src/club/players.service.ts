@@ -13,6 +13,7 @@ export interface PlayerView {
   dateOfBirth: string | null;
   gender: string;
   photoUrl: string | null;
+  hiddenFromPublic: boolean;
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -42,6 +43,7 @@ function toView(p: PlayerRow, withDob: boolean): PlayerView {
     dateOfBirth: withDob && p.dateOfBirth ? p.dateOfBirth.toISOString().slice(0, 10) : null,
     gender: p.gender,
     photoUrl: p.photoUrl,
+    hiddenFromPublic: p.hiddenFromPublic,
     archivedAt: p.archivedAt,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
@@ -154,6 +156,7 @@ export class PlayersService {
     if (dto.lastName !== undefined) data.lastName = dto.lastName;
     if (dto.displayName !== undefined) data.displayName = dto.displayName;
     if (dto.gender !== undefined) data.gender = dto.gender;
+    if (dto.hiddenFromPublic !== undefined) data.hiddenFromPublic = dto.hiddenFromPublic;
     if (dto.dateOfBirth !== undefined) {
       data.dateOfBirth = dto.dateOfBirth === null ? null : parseDateOfBirth(dto.dateOfBirth);
     }

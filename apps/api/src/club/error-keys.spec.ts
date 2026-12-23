@@ -3,10 +3,11 @@ import { join } from 'node:path';
 import en from '../../../../packages/i18n/src/locales/en.json';
 
 const KEY = /^[a-z]+(\.[A-Za-z]+)+$/;
-const SOURCES = ['club', 'sports', 'competitions', 'matches'].flatMap((dir) =>
-  readdirSync(join(__dirname, '..', dir))
-    .filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && f !== 'dto.ts')
-    .map((f) => readFileSync(join(__dirname, '..', dir, f), 'utf8')),
+const SOURCES = ['club', 'sports', 'competitions', 'matches', 'sites', 'media', 'public'].flatMap(
+  (dir) =>
+    readdirSync(join(__dirname, '..', dir))
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && f !== 'dto.ts')
+      .map((f) => readFileSync(join(__dirname, '..', dir, f), 'utf8')),
 );
 
 describe('club, sports and competitions error keys', () => {
@@ -52,6 +53,8 @@ describe('club, sports and competitions error keys', () => {
       'fixtures.sameTeam',
       'fixtures.invalidDate',
       'fixtures.invalidCursor',
+      'fixtures.invalidView',
+      'fixtures.invalidLimit',
       'fixtures.useResultEndpoint',
       'fixtures.invalidStatus',
       'fixtures.statusChanged',
@@ -66,6 +69,16 @@ describe('club, sports and competitions error keys', () => {
       'results.duplicatePlayer',
       'standings.invalidColumn',
       'standings.teamNotInDivision',
+      'media.invalidImage',
+      'media.tooLarge',
+      'media.unsupportedType',
+      'media.notFound',
+      'sites.notFound',
+      'rate.limited',
+      'news.notFound',
+      'news.duplicate',
+      'news.invalidCursor',
+      'news.invalidLimit',
     ]) {
       expect(keys).toContain(k);
     }

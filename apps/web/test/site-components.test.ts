@@ -1,0 +1,206 @@
+import { createTranslator } from '@ss/i18n';
+import type { PublicStandings, PublicTimelineEvent } from '@ss/sdk';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { FixtureList } from '../components/site/FixtureList';
+import { Lineups } from '../components/site/Lineups';
+import { StandingsTable } from '../components/site/StandingsTable';
+import { Timeline } from '../components/site/Timeline';
+import { fixture, team } from './site-fixtures';
+
+const t = createTranslator('en');
+/** The text of a component, tags taken as spaces. */
+const text = (html: string) =>
+  html
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&#x27;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+
+describe('Timeline', () => {
+  const event = (change: Partial<PublicTimelineEvent>): PublicTimelineEvent => ({
+    type: 'goal',
+    labelKey: 'sports.football.action.goal',
+    side: 'home',
+    minute: 12,
+    player: null,
+    secondaryPlayer: null,
+    ...change,
+  });
+  const show = (change: Partial<PublicTimelineEvent>) =>
+    text(
+      renderToStaticMarkup(
+        createElement(Timeline, { events: [event(change)], home: 'Home FC', away: 'Away FC', t }),
+      ),
+    );
+  const [a, b] = [
+    { id: 'a', name: 'Ann' },
+    { id: 'b', name: 'Bea' },
+  ];
+
+  it('shows an event with its team, and players only when they are named', () => {
+    expect(show({ player: a, secondaryPlayer: b })).toBe("12' Goal · Ann, assist: Bea Home FC");
+    expect(show({ secondaryPlayer: b })).toBe("12' Goal · assist: Bea Home FC");
+    expect(show({ side: 'away' })).toBe("12' Goal Away FC");
+  });
+
+  it('says who comes on for whom', () => {
+    const sub = { type: 'substitution', labelKey: 'sports.football.action.substitution' };
+    expect(show({ ...sub, player: a, secondaryPlayer: b })).toContain(
+      'Substitution · on: Bea, off: Ann',
+    );
+    expect(show({ ...sub, player: a })).toContain('Substitution · off: Ann Home');
+    expect(show(sub)).toBe("12' Substitution Home FC");
+  });
+
+  it('has a neutral word for an event that the sport no longer has', () => {
+    expect(show({ labelKey: null, player: a, secondaryPlayer: b })).toBe(
+      "12' Event · Ann, Bea Home FC",
+    );
+  });
+});
+
+describe('Lineups', () => {
+  it('calls a player without a name "Player", and says when one side has no lineup', () => {
+    const html = renderToStaticMarkup(
+      createElement(Lineups, {
+        lineups: {
+          home: [
+            { player: null, starter: true, shirtNumber: 1, position: 'GK' },
+            { player: { id: 'a', name: 'Ann' }, starter: false, shirtNumber: null, position: null },
+          ],
+          away: [],
+        },
+        home: 'Home FC',
+        away: 'Away FC',
+        sport: 'football',
+        t,
+      }),
+    );
+    expect(text(html)).toBe(
+      'Home FC Number 1 Player Goalkeeper Substitutes Ann Away FC No lineup has been entered.',
+    );
+  });
+});
+
+describe('FixtureList', () => {
+  const show = (change: Parameters<typeof fixture>[0]) =>
+    text(
+      renderToStaticMarkup(
+        createElement(FixtureList, {
+          fixtures: [fixture(change)],
+          timezone: 'Africa/Harare',
+          locale: 'en',
+          t,
+        }),
+      ),
+    );
+
+  it.each([
+    ['LIVE', 'Live'],
+    ['POSTPONED', 'Postponed'],
+    ['CANCELLED', 'Cancelled'],
+    ['ABANDONED', 'Abandoned'],
+  ] as const)('labels %s', (status, label) => {
+    expect(show({ status })).toMatch(new RegExp(`^Thu 24 Dec 2026 · 00:30 ${label} `));
+  });
+
+  it('says a result is awaited only after kickoff, and nothing about a finished match', () => {
+    expect(show({ kickoffAt: '2020-01-01T10:00:00Z' })).toContain('Awaiting result');
+    expect(show({ kickoffAt: '2999-01-01T10:00:00Z' })).not.toMatch(/Awaiting|Scheduled/);
+    const [homeResult, awayResult] = [{ score: 2 }, { score: 0 }];
+    const done = show({ status: 'COMPLETED', homeResult, awayResult });
+    expect(done).toMatch(/Dynamos 2 .*Highlanders 0/);
+    expect(done).not.toMatch(/Awaiting|Completed/);
+  });
+
+  it.each(['CANCELLED', 'ABANDONED', 'POSTPONED'] as const)(
+    'awaits no result of a match that is %s, even after kickoff',
+    (status) => {
+      expect(show({ status, kickoffAt: '2020-01-01T10:00:00Z' })).not.toContain('Awaiting');
+    },
+  );
+
+  it('links to the match, naming its teams for screen readers', () => {
+    expect(show({})).toMatch(/Match details Dynamos v Highlanders$/);
+  });
+});
+
+describe('StandingsTable', () => {
+  const row = (teamId: string, teamName: string) => ({
+    position: 1,
+    teamId,
+    teamName,
+    values: { P: 1, F: 2, PTS: 3 },
+    form: [],
+    streak: '',
+  });
+  const column = (key: string) => ({
+    key,
+    labelKey: `sports.football.column.${key}`,
+    format: 'int' as const,
+  });
+  const standings = (change: Partial<PublicStandings> = {}): PublicStandings => {
+    const rows = [row('h', 'Dynamos'), row('a', 'Highlanders')];
+    return {
+      division: {
+        id: 'd',
+        name: 'One',
+        seasonName: '2026',
+        competitionName: 'Cup',
+        sport: 'football',
+      },
+      columns: ['P', 'F', 'PTS'].map(column),
+      tables: { overall: rows, home: rows, away: rows },
+      computedAt: null,
+      teams: [team('h', 'Dynamos'), team('a', 'Highlanders')],
+      adjustments: [],
+      ...change,
+    };
+  };
+  const html = (
+    change: Partial<PublicStandings>,
+    props: Partial<Parameters<typeof StandingsTable>[0]> = {},
+  ) =>
+    renderToStaticMarkup(
+      createElement(StandingsTable, { standings: standings(change), view: 'overall', t, ...props }),
+    );
+  const change = (column: string, ...deltas: number[]) => ({
+    adjustments: deltas.map((delta) => ({ teamId: 'h', column, delta })),
+  });
+
+  it.each([
+    ['PTS', [-3], '3 points deducted'],
+    ['PTS', [3], '3 points added'],
+    ['PTS', [-1], '1 point deducted'],
+    ['PTS', [-3, -3, 1], '5 points deducted'],
+    ['F', [-2], '−2 Goals for'],
+    ['F', [2], '+2 Goals for'],
+  ] as const)('%s %j: %s', (column, deltas, words) => {
+    expect(text(html(change(column, ...deltas)))).toContain(`Dynamos ${words} 1 2 3`);
+  });
+
+  it('does not mention changes that cancel out, nor any in the home and away tables', () => {
+    expect(text(html(change('PTS', 2, -2)))).not.toMatch(/added|deducted/);
+    expect(text(html(change('PTS', -3), { view: 'home' }))).not.toContain('deducted');
+  });
+
+  it('says so when there is no table yet', () => {
+    expect(text(html({ tables: null }))).toBe('The table has not been calculated yet.');
+  });
+
+  it('links only the teams that have a page', () => {
+    expect(html({}, { linked: new Set(['h']) }).match(/href="[^"]*"/g)).toEqual([
+      'href="/teams/h"',
+    ]);
+  });
+
+  it('has a caption, scopes and full column names', () => {
+    const markup = html({});
+    expect(markup).toContain('<caption class="sr-only">Cup, 2026, One: Overall</caption>');
+    expect(markup).toMatch(/<th scope="col"[^>]*><span aria-hidden="true">F<\/span>/);
+    expect(markup).toContain('<span class="sr-only">Goals for</span>');
+    expect(markup.match(/scope="row"/g)).toHaveLength(2);
+  });
+});

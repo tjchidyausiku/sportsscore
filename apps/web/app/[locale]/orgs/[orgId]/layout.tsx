@@ -25,6 +25,7 @@ export default async function OrgWorkspaceLayout({
       // Seasons, divisions and fixtures are reached through a competition.
       also: [`${base}/seasons`, `${base}/divisions`, `${base}/fixtures`],
     },
+    { key: 'website', href: `${base}/site` },
   ].map((item) => ({ ...item, label: t(`workspace.nav.${item.key}`) }));
 
   return (

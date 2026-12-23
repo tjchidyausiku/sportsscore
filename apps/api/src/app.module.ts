@@ -5,10 +5,13 @@ import { ClubModule } from './club/club.module';
 import { CompetitionsModule } from './competitions/competitions.module';
 import { CONFIG, type AppConfig } from './config';
 import { MatchesModule } from './matches/matches.module';
+import { MediaModule } from './media/media.module';
 import { HealthController } from './health/health.controller';
 import { OrgsModule } from './orgs/orgs.module';
+import { PublicModule } from './public/public.module';
 import { PrismaService } from './prisma.service';
 import { REDIS_OPTIONS, RedisService } from './redis.service';
+import { SitesModule } from './sites/sites.module';
 import { SportsModule } from './sports/sports.module';
 
 @Module({})
@@ -25,6 +28,9 @@ export class AppModule {
         ClubModule,
         CompetitionsModule,
         MatchesModule,
+        SitesModule,
+        MediaModule,
+        PublicModule,
       ],
       controllers: [HealthController],
       providers: [

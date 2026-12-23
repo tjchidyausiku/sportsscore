@@ -78,6 +78,52 @@ up. Each of these is a persistent turbo task, and turbo refuses to start when
 there are as many of them as its `concurrency` in `turbo.json` (30; 14 are used).
 Raise it if new packages ever reach that number.
 
+### Public websites
+
+Each organisation's website is at `{slug}.<SITE_DOMAIN>`, with the scheme of
+`WEB_ORIGIN`. `SITE_DOMAIN` is read by the web app and defaults to
+`localhost:3000`. An admin publishes it under **Website** in the workspace.
+Locally, open `http://{slug}.localhost:3000`. Chrome resolves such names by
+itself. Safari may not: add the line `127.0.0.1 {slug}.localhost` to `/etc/hosts`
+(one line for each slug). Other programs may need `http://127.0.0.1:3000` with a
+`Host` header. The web app also remembers API answers for `PUBLIC_CACHE_SECONDS`
+(below), so a change can take that long to show.
+
+### Uploaded images
+
+Organisation logos and team crests are stored on the API server's disk, in
+`MEDIA_DIR` (default `.data/media` under the repo root; a relative path is taken
+from the repo root, wherever the API is started). The directory is git-ignored
+and created on the first upload. Each file is served at `/media/<key>` by the web
+app and `/v1/public/media/<key>` by the API. A disk directory serves one API
+server only: production with more than one needs a shared (S3) store first.
+
+### The public API
+
+`GET /v1/public/...` needs no login: it serves published organisations only
+(`/v1/public/sites/<slug>`) and uploaded images. It is described for outside
+developers in [public-api.md](public-api.md). Its settings, all optional:
+
+| Variable               | Default | Meaning                                                                                                                                                                                                         |
+| ---------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_CACHE_SECONDS` | 30      | How long an answer may be cached, so also how long an unpublished site can linger                                                                                                                               |
+| `PUBLIC_RATE_LIMIT`    | 120     | Requests a minute per client (an IPv4 address or an IPv6 /64), counted in Redis; more get 429. Without Redis nothing is limited                                                                                 |
+| `INTERNAL_API_TOKEN`   | unset   | Secret of at least 32 characters given to both the API and the web server, which asks on behalf of every visitor and so must not be limited. Unset: nobody is exempt. Never put it in a `NEXT_PUBLIC_` variable |
+| `TRUST_PROXY`          | 0       | Number of proxies in front of the API. Clients are told apart by address: too low, and all visitors count as the proxy; too high, and a client can forge its address                                            |
+
+**An `.env` from before these existed** still starts, but has no
+`INTERNAL_API_TOKEN`: the web server is then limited like any client, so all
+local visitors share one limit and see errors when it runs out. Copy the line
+from `.env.example`.
+
+**In production** (whenever `WEB_ORIGIN` is not an address of this machine):
+
+- `SITE_DOMAIN` must be set. The web app refuses to start without it.
+- `INTERNAL_API_TOKEN` needs its own random value (for example
+  `openssl rand -hex 32`), the same for the API and the web app. With the one in
+  `.env.example` neither starts; without any, each logs a warning.
+- `TRUST_PROXY` must be the real number of proxies in front of the API.
+
 ### The standings worker
 
 Entering a result, clearing one or adding a standings adjustment does not
@@ -92,12 +138,18 @@ Run it on its own with:
 pnpm --filter @ss/worker build && pnpm --filter @ss/worker start   # or: pnpm --filter @ss/worker dev
 ```
 
-It reads `DATABASE_URL`, `REDIS_URL`, `QUEUE_PREFIX` (must equal the API's) and
-`WORKER_HEALTH_PORT` from the root `.env`, and exits at once with a clear
-message if `DATABASE_URL` or `REDIS_URL` is missing. `GET /health` on the
-health port answers 200 while Redis is reachable and 503 when it is not.
+It reads `DATABASE_URL`, `REDIS_URL`, `QUEUE_PREFIX` (must equal the API's),
+`WORKER_HEALTH_PORT` and `STANDINGS_SWEEP_SECONDS` from the root `.env`, and
+exits at once with a clear message if `DATABASE_URL` or `REDIS_URL` is missing.
+`GET /health` on the health port answers 200 while Redis is reachable and 503 when it is not.
 `SIGTERM`/`Ctrl-C` stops it taking jobs, lets running ones finish, then closes
 Redis, the database and the health server.
+
+**The sweep.** A job can be lost (Redis was down when the result was saved, or
+the job ran out of retries). So when it starts, and then every
+`STANDINGS_SWEEP_SECONDS` (default 300), the worker queues every division whose
+table is missing or behind its results. A version that is already queued is not
+queued twice.
 
 **What "stale" means when the worker is not running.** `GET .../standings`
 returns `stale: true` whenever the stored snapshot is older than the division's
@@ -132,8 +184,9 @@ The web e2e run builds the web app into `.next-e2e` and serves it on :3100,
 starts its **own** API (:4200) and standings worker (health :4210), and never
 reuses a server already running, so it cannot attach to a program on a dev
 port such as :4000. The API and worker share a separate BullMQ prefix
-(`ss-e2e`), so a dev worker never takes e2e jobs. Ports and prefix live in
-`apps/web/e2e/servers.cjs`. Everything is built once, before any server
+(`ss-e2e`), so a dev worker never takes e2e jobs. Its uploads go to
+`.data/e2e-media`, apart from the dev ones. Ports, prefix and the other e2e
+settings live in `apps/web/e2e/servers.cjs`. Everything is built once, before any server
 starts, by the `test:e2e` script (`e2e/run-e2e.mjs`: one turbo build of the API,
 worker and libraries, then the web app's `.next-e2e` build), so a clean checkout
 works and CI uses the same script. Extra arguments reach Playwright, e.g.
@@ -151,4 +204,4 @@ suites never use the database at the same time.
 ## Docker (optional)
 
 `docker-compose.yml` starts Postgres (host port 5433), Redis, Mailpit and
-MinIO. MinIO (S3) isn't needed until file uploads arrive.
+MinIO. MinIO (S3) is not used: uploads go to `MEDIA_DIR` (see above).
