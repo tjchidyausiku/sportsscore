@@ -1,8 +1,8 @@
 import { Logger, type INestApplication } from '@nestjs/common';
 import { PrismaClient } from '@ss/db';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
-import { request as httpRequest } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { Agent, request as httpRequest, type Server } from 'node:http';
+import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -232,13 +232,18 @@ describe('Logo and crest uploads', () => {
 
   describe('a body that is too large', () => {
     let url: string;
+    // Connections of its own, kept open: others are hung up on once answered.
+    let agent: Agent;
     beforeEach(async () => {
       url = siteLogo(await newOrg());
+      agent = new Agent({ keepAlive: true });
     });
+    afterEach(() => agent.destroy());
 
     /** Without `size` the body is sent in chunks and its size not announced. */
     const open = (size?: number) =>
       httpRequest({
+        agent,
         port: (app.getHttpServer().address() as AddressInfo).port,
         path: url,
         method: 'PUT',
@@ -273,20 +278,32 @@ describe('Logo and crest uploads', () => {
       },
     );
 
-    // Whether the answer still reaches such a sender is up to the network.
+    // Whether the answer still reaches such a sender is up to the network, and so is how
+    // much it can write before it notices: what counts is how much the API took.
     it.each([200 * MB, undefined])('is not taken without end, announced as %s', async (size) => {
+      const connected = new Promise<Socket>((done) =>
+        (app.getHttpServer() as Server).once('connection', done),
+      );
       const call = open(size);
       call.on('error', () => undefined);
       call.on('response', (res) => res.on('error', () => undefined).resume());
-      const closed = new Promise((done) => call.once('close', done));
-      let sent = 0;
-      while (!call.destroyed && sent < 200) {
+      let gone = false;
+      const closed = new Promise<void>((done) =>
+        call.once('close', () => {
+          gone = true;
+          done();
+        }),
+      );
+      for (let sent = 0; !gone && sent < 200; sent++) {
         const written = new Promise((done) => call.write(Buffer.alloc(MB), done));
         await Promise.race([written, closed]);
-        sent++;
+        // Failed writes call back at once: let the close event through between them.
+        await new Promise((done) => setImmediate(done));
       }
-      expect(sent).toBeLessThan(50);
+      const socket = await connected;
+      expect(socket.bytesRead).toBeLessThan(4 * MB);
       await closed;
+      expect(socket.destroyed).toBe(true);
     });
   });
 

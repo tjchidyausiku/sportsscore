@@ -209,7 +209,9 @@ test('each widget shows its data inside an iframe on another site', async ({ pag
 });
 
 test('the iframe grows to fit', async ({ page }) => {
-  const { org } = await published('grow');
+  const { owner, org, l } = await published('grow');
+  // Wraps in a narrow widget whatever the font, and not in a wide one.
+  await owner.api.teams.update(org.id, l.teams[1]!.id, { name: LONG + l.teams[1]!.name });
   const snippet = (title: string, widget: (typeof WIDGETS)[number]) =>
     embedSnippet({ siteUrl: siteUrl(org), widget, title });
   // Script first, iframes first, and the script more than once.
@@ -223,6 +225,7 @@ test('the iframe grows to fit', async ({ page }) => {
   };
   for (const title of ['a', 'b']) await expect.poll(() => fits(title), title).toBe(true);
   expect(await heightOf(page, 'a')).toBeGreaterThan(400);
+  await expect(frame(page, 'a').locator('body')).toContainText(LONG);
   // An iframe that is not from a snippet is left alone.
   expect(await heightOf(page, 'other')).toBe(123);
   // It settles, and follows a change of width.
