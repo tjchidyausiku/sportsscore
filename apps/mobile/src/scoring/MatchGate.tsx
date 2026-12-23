@@ -70,8 +70,8 @@ function viewOf(
   mayScore: boolean,
   online: boolean,
 ): MatchView | null {
-  const { pack, def, match, mine } = state;
-  if (!pack || !def || !match) return null;
+  const { pack, def, match, own, mine } = state;
+  if (!pack || !def || !match || !own) return null;
   const waiting = mine.length;
   let trouble: SyncView['trouble'] = null;
   if (waiting > 0) {
@@ -81,7 +81,7 @@ function viewOf(
   }
   return {
     match,
-    official: state.official,
+    own,
     pack,
     def,
     closure: closureOf(match, mayScore),

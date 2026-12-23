@@ -1124,7 +1124,9 @@ describe('two users of one phone', () => {
     await other();
     await screen.unmount();
     await open('');
-    expect(screen.getByText(/^1 action by someone else/)).toBeOnTheScreen();
+    expect(
+      screen.getByText(/^Something that someone else recorded on this phone/),
+    ).toBeOnTheScreen();
     expect(screen.getByText('Up to date')).toBeOnTheScreen();
     await press('Score this match');
     expect(score('Dynamos 1, CAPS 0')).toBeOnTheScreen();

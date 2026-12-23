@@ -20,7 +20,7 @@ import {
   type SportDefinition,
 } from '@ss/sport-engine';
 import { elapsedAt } from './clock';
-import type { ClockState, LocalEvent, LocalMatch, StoredPack } from './types';
+import type { ClockState, LocalEvent, LocalMatch, Problem, StoredPack } from './types';
 
 type Side = 'home' | 'away';
 type Op<Kind extends ScoringOp['kind']> = Extract<ScoringOp, { kind: Kind }>;
@@ -68,7 +68,12 @@ interface Match {
   lineups: Record<Side, LineupEntryInput[]>;
   events: MatchEvent[];
   signOffs: ScoringState['signOffs'];
+  /** Corrections that have no effect because someone else had removed the event, by `opId`. */
+  removed: ReadonlySet<string>;
 }
+
+/** The server's reason for refusing a correction of what someone else removed. */
+const EVENT_REMOVED = 'scoring.eventRemoved';
 
 /** What stays the same for a whole projection. */
 interface Context {
@@ -208,7 +213,11 @@ function logEvent(ctx: Context, m: Match, op: Op<'event'>): Match {
   // It reached the server, but the answer was lost: showing it again would count it twice.
   if (m.events.some((e) => e.opId === op.opId)) return m;
   const replaced = op.replaces && findEvent(m, op.replaces);
-  if (replaced && (!replaced.voided || replaced.gone)) return m;
+  // Nor may a correction of such a correction.
+  const isRemoved = replaced
+    ? !replaced.voided || replaced.gone
+    : m.removed.has(op.replaces?.eventOpId ?? '');
+  if (isRemoved) return { ...m, removed: new Set(m.removed).add(op.opId) };
   const side = sideOf(ctx, op.teamId);
   const action = def.actions.find((a) => a.key === op.type);
   if (!isPlayable(m.status) || side === null || !action) return m;
@@ -335,12 +344,14 @@ function toLocalEvent(def: SportDefinition, e: MatchEvent): LocalEvent {
  * no effect here either.
  *
  * Pass every pending operation of the match, whoever logged it (`store.pending(fixtureId)`):
- * a goal must not disappear because someone else signed in on the phone.
+ * a goal must not disappear because someone else signed in on the phone. Pass what the server
+ * refused too (`store.problems(fixtureId)`): some of the pending ones may depend on it.
  */
 export function project(
   def: SportDefinition,
   pack: StoredPack,
   pending: readonly ScoringOp[],
+  refused: readonly Pick<Problem, 'op' | 'error'>[] = [],
 ): LocalMatch {
   const { fixture, state, serverAheadMs } = pack;
   const ctx: Context = {
@@ -375,6 +386,7 @@ export function project(
       sent: true,
     })),
     signOffs: state.signOffs,
+    removed: new Set(refused.flatMap((p) => (p.error === EVENT_REMOVED ? [p.op.opId] : []))),
   };
   const m = pending.reduce((match, op) => apply(ctx, match, op), start);
 

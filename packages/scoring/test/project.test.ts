@@ -289,6 +289,40 @@ describe('project: events', () => {
     }
   });
 
+  it.each([2, 3])('nor do %d corrections of it in a row', (times) => {
+    const event = (voided: boolean) => eventOf(1, { voided, clientId: 'mine' });
+    const chain: ScoringOp[] = [];
+    let replaces: { eventOpId: string } = { eventOpId: 'mine' };
+    for (let i = 0; i < times; i++) {
+      const again = op(goal(2 + i, { replaces }));
+      chain.push(op({ kind: 'void', ...replaces }), again);
+      replaces = { eventOpId: again.opId };
+    }
+    // Another phone's correction of it stays.
+    const pack = stored('match', { events: [event(true), eventOf(2, { clientId: 'theirs' })] });
+    const timeline = (pending: ScoringOp[], refused: ScoringOp[] = []) =>
+      project(
+        football,
+        pack,
+        pending,
+        refused.map((o) => ({ op: o, error: 'scoring.eventRemoved' })),
+      ).timeline.map((e) => e.opId);
+    expect(timeline(chain)).toEqual(['theirs']);
+    // In two batches: the server has refused what the first one had.
+    for (let cut = 2; cut < chain.length; cut++) {
+      const answered = chain.slice(0, cut).filter((o) => o.kind === 'event');
+      expect(timeline(chain.slice(cut), answered)).toEqual(['theirs']);
+    }
+    // One that was refused for its own fault says nothing about the next.
+    const wrong = chain.slice(0, 2).map((o) => ({ op: o, error: 'players.notFound' }));
+    expect(project(football, pack, chain.slice(2), wrong).timeline).toHaveLength(2);
+    // Nobody else had removed it.
+    const there = stored('match', { events: [event(false)] });
+    expect(project(football, there, chain).timeline.map((e) => e.opId)).toEqual([
+      replaces.eventOpId,
+    ]);
+  });
+
   it('knows who is on the field', () => {
     const m = project(football, stored(), [
       op(goal(60, { type: 'substitution', secondaryPlayerId: 'h3' })),

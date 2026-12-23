@@ -24,11 +24,8 @@ export interface OpenMatchState {
   /** Null for a sport that this version of the app does not have. */
   def: SportDefinition | null;
   match: LocalMatch | null;
-  /**
-   * The score of the official result once everything of the signed-in user has arrived; null
-   * while there is none. What others have unsent on this phone is not in it.
-   */
-  official: LocalMatch['official'];
+  /** The same without what others have unsent on this phone: what the server will have. */
+  own: LocalMatch | null;
   /** The unsent operations of the signed-in user. */
   mine: readonly ScoringOp[];
   /** How many operations of other users of this phone are unsent. */
@@ -55,7 +52,7 @@ const NOTHING: OpenMatchState = {
   pack: null,
   def: null,
   match: null,
-  official: null,
+  own: null,
   mine: [],
   others: 0,
   problems: [],
@@ -149,14 +146,16 @@ function createOpenMatch(deps: {
   let news: Partial<OpenMatchState> = {};
   /** Everybody's unsent operations, as last read. */
   let pending: readonly ScoringOp[] = [];
+  /** What the server refused of everybody's, as last read. */
+  let refused: readonly Problem[] = [];
 
   function show(pack: StoredPack, change: Partial<OpenMatchState>): void {
     const def = SPORTS.get(pack.fixture.sport) ?? null;
-    const match = def && project(def, pack, pending);
+    const match = def && project(def, pack, pending, refused);
     const next = { ...state, ...change };
     const others = pending.filter((op) => !next.mine.some((own) => own.opId === op.opId)).length;
-    const own = others === 0 ? match : def && project(def, pack, next.mine);
-    set({ ...change, pack, def, match, official: own?.official ?? null, others });
+    const own = others === 0 ? match : def && project(def, pack, next.mine, refused);
+    set({ ...change, pack, def, match, own, others });
     schedule();
   }
 
@@ -178,7 +177,8 @@ function createOpenMatch(deps: {
       const all = await store.pending(fixtureId);
       const mine = await store.pending(fixtureId, userId);
       const pack = await store.pack(fixtureId);
-      const problems = (await store.problems(fixtureId)).filter((p) => p.userId === userId);
+      const allProblems = await store.problems(fixtureId);
+      const problems = allProblems.filter((p) => p.userId === userId);
       // A later read knows more.
       if (turn !== reads) return latest;
       const change = news;
@@ -188,6 +188,7 @@ function createOpenMatch(deps: {
         return true;
       }
       pending = all;
+      refused = allProblems;
       show(pack, { mine, problems, broken: false, ...change });
       return true;
     } catch {
@@ -270,18 +271,20 @@ function createOpenMatch(deps: {
 
   /** The operations, with a new finish when they change a match that has its result. */
   function complete(ops: NewOp[]): NewOp[] {
-    const { pack, def, match } = state;
-    if (!pack || !def || !match) return ops;
+    const { pack, def, match, own } = state;
+    if (!pack || !def || !match || !own) return ops;
     const finishes = ops.some((op) => op.kind === 'finish');
     const changes = ops.some(({ kind }) => ['event', 'void', 'lineup'].includes(kind));
     if (!finishes && !(changes && isFinished(match))) return ops;
     if (!mayScore(orgId)) throw new CannotFinish('orgs.forbidden');
     const at = Date.now();
     const drafts = ops.map((op, i) => ({ at, ...op, opId: `draft${i}` }) as ScoringOp);
-    const { problem } = project(def, pack, [...pending, ...drafts]);
+    // Once there is a result, only what the server will have counts for the next one.
+    const [now, before] = isFinished(match) ? [own, state.mine] : [match, pending];
+    const { problem } = project(def, pack, [...before, ...drafts], refused);
     if (problem === null) return finishes ? ops : [...ops, { kind: 'finish' }];
     // With two mistakes the first correction cannot be enough. Its finish follows with the last.
-    if (!finishes && match.problem !== null) return ops;
+    if (!finishes && now.problem !== null) return ops;
     throw new CannotFinish(problem);
   }
 

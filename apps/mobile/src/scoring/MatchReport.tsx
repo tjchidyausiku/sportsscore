@@ -4,6 +4,7 @@ import { Children, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { useI18n, writeDate } from '@/i18n';
 import { Banner, ListRow, Text } from '@/ui';
+import { OthersNotice } from './MatchNotices';
 import { reportPlayers, scoreByPeriod, statsOf, type ReportPlayer, type Standing } from './report';
 import { SIDES } from './rules';
 import { TeamRows } from './TeamRows';
@@ -41,6 +42,7 @@ export function MatchReport({ view, words, standing }: MatchReportProps) {
   return (
     <>
       <StandingBanner standing={standing} words={words} />
+      <OthersNotice view={view} />
       <TeamRows view={view} words={words} score />
       {differs && <Text>{t('mobile.report.logged', { score: words.scoreOf(logged) })}</Text>}
       <Section title={t('mobile.report.periods')} none={t('mobile.timeline.none')}>
@@ -115,16 +117,12 @@ function StandingBanner({ standing, words }: { standing: Standing; words: Words 
       return <Banner tone="warning" text={t(text, { count })} />;
     }
     case 'others': {
-      const { count, score } = standing;
-      const one = count === 1;
-      const text =
-        score === null
-          ? t(one ? 'mobile.report.othersFinish.one' : 'mobile.report.othersFinish.many', { count })
-          : t(one ? 'mobile.report.others.one' : 'mobile.report.others.many', {
-              count,
-              score: words.scoreOf(score),
-            });
-      return <Banner tone="warning" text={text} />;
+      const { score } = standing;
+      return score === null ? (
+        <Banner tone="warning" text={t('mobile.report.othersFinish')} />
+      ) : (
+        <Banner tone="info" text={t('mobile.report.others', { score: words.scoreOf(score) })} />
+      );
     }
     case 'outdated': {
       const score = words.scoreOf(standing.score);

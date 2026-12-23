@@ -1,3 +1,4 @@
+import type { NewOp } from '@ss/scoring';
 import type { ScoringOp } from '@ss/sdk';
 import { render } from '@testing-library/react-native';
 import { act, fireEvent, screen, within } from 'expo-router/testing-library';
@@ -91,6 +92,21 @@ function finished(signed = true): Server {
   server.applied.length = 0;
   return server;
 }
+const GOAL = {
+  kind: 'event' as const,
+  type: 'goal',
+  teamId: FOOTBALL.home.id,
+  playerId: 'h9',
+  period: 2,
+  clockMs: 81 * MINUTE,
+};
+/** Another user of this phone logged something that is not sent. Leaves the app. */
+async function someoneElse(...ops: NewOp[]): Promise<void> {
+  const { store } = await boot();
+  await store.addAll('u2', FOOTBALL.id, ops);
+  await screen.unmount();
+}
+const UNSENT = /^Something that someone else recorded on this phone hasn't been sent yet/;
 const kinds = (ops: ScoringOp[]) => ops.map((op) => op.kind);
 const text = (what: string | RegExp) => screen.getByText(what);
 /** All text on screen, hidden or not, below an element. */
@@ -146,24 +162,14 @@ describe('finishing', () => {
   it('says so when someone else has unsent actions on this phone', async () => {
     played();
     await start();
-    const { store } = await boot();
-    await store.add('u2', FOOTBALL.id, {
-      kind: 'event',
-      type: 'goal',
-      teamId: FOOTBALL.home.id,
-      playerId: 'h9',
-      period: 2,
-      clockMs: 81 * MINUTE,
-    });
-    await screen.unmount();
+    await someoneElse(GOAL);
     await open();
     await press('Finish match');
-    expect(text(/someone else logged on this phone/)).toBeOnTheScreen();
+    expect(text(/The official result will not have it/)).toBeOnTheScreen();
     await press('Yes, finish');
     // It is official, but without that goal.
-    expect(
-      text(/^The official result is Dynamos 2, CAPS 1. 1 action that someone else logged/),
-    ).toBeOnTheScreen();
+    expect(text('The official result is Dynamos 2, CAPS 1.')).toBeOnTheScreen();
+    expect(screen.getAllByText(UNSENT)).toHaveLength(1);
     expect(screen.queryByText(/^Not official yet/)).toBeNull();
     // What is on screen cannot be signed, and the picture says what it is.
     expect(screen.queryByRole('button', { name: 'Sign off' })).toBeNull();
@@ -175,16 +181,7 @@ describe('finishing', () => {
   it('nobody signs a score that the official result will not have', async () => {
     played();
     await start();
-    const { store } = await boot();
-    await store.add('u2', FOOTBALL.id, {
-      kind: 'event',
-      type: 'goal',
-      teamId: FOOTBALL.home.id,
-      playerId: 'h9',
-      period: 2,
-      clockMs: 81 * MINUTE,
-    });
-    await screen.unmount();
+    await someoneElse(GOAL);
     await open();
     network.down = true;
     await press('Finish match');
@@ -440,6 +437,122 @@ describe('the report', () => {
     expect(text('This is the official result.')).toBeOnTheScreen();
   });
 
+  it('what someone else has unsent does not hide that actions arrived later', async () => {
+    const server = finished();
+    log(server, 'goal', 'a4', 2, 85);
+    server.applied.length = 0;
+    await start('/report');
+    await someoneElse(GOAL);
+    await open('/report');
+    expect(
+      text('The official result is Dynamos 2, CAPS 1. Actions arrived later.'),
+    ).toBeOnTheScreen();
+    expect(screen.getAllByText(UNSENT)).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Sign off' })).toBeNull();
+    await press('Finish again');
+    // The score that becomes official is without their goal.
+    expect(text('Dynamos 2, CAPS 2')).toBeOnTheScreen();
+    expect(text(/isn't in this score/)).toBeOnTheScreen();
+    await press('Yes, finish');
+    expect(kinds(server.applied)).toEqual(['finish']);
+    expect(text('The official result is Dynamos 2, CAPS 2.')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Finish again' })).toBeNull();
+  });
+
+  it('nor that the match cannot be finished as it is, or that a finish was refused', async () => {
+    const server = finished(false);
+    log(server, 'goal', 'a4', 2, 85);
+    // Only a finish finds out that this one is wrong.
+    server.refuse = (op) => (op.kind === 'finish' ? 'results.playerNotInLineup' : null);
+    await start('/report');
+    await press('Finish again');
+    await press('Yes, finish');
+    await someoneElse(GOAL);
+    await open('/report');
+    expect(alerts().join()).toMatch(/^Not official: the server did not accept/);
+    expect(screen.getAllByText(UNSENT)).toHaveLength(1);
+    expect(button('Finish again')).toBeOnTheScreen();
+    await screen.unmount();
+
+    const level = basketball(ended(4, 10));
+    log(level, 'twoPointer', 'h4', 1, 2);
+    level.apply({ kind: 'finish', opId: 'f', at: 0 });
+    log(level, 'twoPointer', 'a6', 2, 12);
+    await start('/report', BASKETBALL);
+    const { store } = await boot();
+    await screen.unmount();
+    // With it there would be a winner, but the server does not have it.
+    await store.add('u2', BASKETBALL.id, {
+      kind: 'event',
+      type: 'twoPointer',
+      teamId: BASKETBALL.home.id,
+      playerId: 'h4',
+      period: 2,
+      clockMs: 13 * MINUTE,
+    });
+    await open('/report', BASKETBALL);
+    expect(alerts().join()).toMatch(/^The actions were changed after the end/);
+    expect(screen.getAllByText(UNSENT)).toHaveLength(1);
+    await press('Finish again');
+    expect(text(/^This sport needs a winner.*Correct the actions/)).toBeOnTheScreen();
+  });
+
+  it('what someone else has unsent does not bring back an old refusal', async () => {
+    const server = played();
+    server.refuse = (op) => (op.kind === 'finish' ? 'results.playerNotInLineup' : null);
+    await start();
+    await press('Finish match');
+    await press('Yes, finish');
+    server.apply({ kind: 'finish', opId: 'web', at: 0 });
+    await someoneElse(GOAL);
+    await open('/report');
+    expect(text('The official result is Dynamos 2, CAPS 1.')).toBeOnTheScreen();
+    expect(screen.queryByText(/^Not official/)).toBeNull();
+  });
+
+  it('nor does it stop a new finish that the server would accept', async () => {
+    const server = basketball(ended(4, 10));
+    log(server, 'twoPointer', 'h4', 1, 2);
+    server.apply({ kind: 'finish', opId: 'f', at: 0 });
+    log(server, 'freeThrow', 'h4', 2, 12);
+    server.applied.length = 0;
+    await start('/report', BASKETBALL);
+    const { store } = await boot();
+    await screen.unmount();
+    // With it the scores would be level.
+    await store.add('u2', BASKETBALL.id, {
+      kind: 'event',
+      type: 'threePointer',
+      teamId: BASKETBALL.away.id,
+      playerId: 'a6',
+      period: 2,
+      clockMs: 13 * MINUTE,
+    });
+    await open('/report', BASKETBALL);
+    await press('Finish again');
+    await press('Yes, finish');
+    expect(kinds(server.applied)).toEqual(['finish']);
+    expect(server.state.officialScore).toEqual({ home: 3, away: 0 });
+  });
+
+  it("someone else's unsent sign-off leaves the result official", async () => {
+    finished(false);
+    await start('/report');
+    await someoneElse({
+      kind: 'signOff',
+      role: 'REFEREE',
+      name: 'Tariro',
+      homeScore: 2,
+      awayScore: 1,
+    });
+    await open('/report');
+    expect(text('The official result is Dynamos 2, CAPS 1.')).toBeOnTheScreen();
+    expect(screen.getAllByText(UNSENT)).toHaveLength(1);
+    expect(screen.queryByText(/\d actions?/)).toBeNull();
+    await share();
+    expect(shown).not.toMatch(/Not official/);
+  });
+
   it('someone who only sets lineups cannot finish again', async () => {
     serve({ orgs: [org('o1', 'Harare League', ['TEAM_MANAGER'])], fixtures: [FOOTBALL] });
     const server = finished(false);
@@ -654,6 +767,45 @@ describe('after full time', () => {
     expect(screen.getByLabelText('Dynamos 1, CAPS 1')).toBeOnTheScreen();
     await press(/^Needs attention/);
     expect(text(/^Someone else had already removed this action/)).toBeOnTheScreen();
+  });
+
+  it('nor do two corrections of it in a row, also when they are answered in two parts', async () => {
+    const server = finished(false);
+    await start();
+    network.down = true;
+    for (const [from, to] of [
+      [9, /^1 Zuva/],
+      [1, /^9 Banda/],
+    ] as const) {
+      await press(new RegExp(`^Edit: Goal, ${from} `));
+      await press(new RegExp(`^Player: ${from} `));
+      await press(to);
+      await press('Save changes');
+    }
+    const ops = await pending();
+    expect(kinds(ops)).toEqual(['void', 'event', 'finish', 'void', 'event', 'finish']);
+    for (const event of server.state.events) if (event.playerId === 'h9') event.voided = true;
+    server.state.revision += 1;
+    // The first three are answered, the others are not.
+    const { store } = await boot();
+    const [removal, again] = ops;
+    if (!removal || !again) throw new Error('nothing saved');
+    await act(async () => {
+      const at = { sentAt: Date.now(), receivedAt: Date.now() };
+      server.refuse = (o) => (o.opId === again.opId ? 'scoring.eventRemoved' : null);
+      await store.settle(
+        FOOTBALL.id,
+        [
+          { opId: removal.opId, outcome: 'applied' },
+          { opId: again.opId, outcome: 'rejected', error: 'scoring.eventRemoved' },
+        ],
+        server.answer().state,
+        at,
+      );
+    });
+    await screen.unmount();
+    await open();
+    expect(screen.getByLabelText('Dynamos 1, CAPS 1')).toBeOnTheScreen();
   });
 
   it('asks nothing when nobody signed, and still finishes again', async () => {

@@ -991,6 +991,61 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       ]);
     });
 
+    describe.each([
+      ['an admin removed it', 0],
+      ['another phone corrected it', 1],
+    ])('corrected several times without a connection, after %s', (_, homeScore) => {
+      it.each([
+        [2, 4],
+        [2, 3],
+        [2, 2],
+        [2, 1],
+        [3, 6],
+        [3, 4],
+        [3, 3],
+        [3, 2],
+      ])('%d corrections, the first %d operations in a batch of their own', async (times, cut) => {
+        const { m, first, eventId } = await started();
+        if (homeScore === 0) await voidOnWeb(m, eventId);
+        else {
+          const other = { deviceId: 'phone-b', takeOver: true };
+          await sync(m, correction(m, { eventId }), other, owner);
+        }
+        const ops: Op[] = [];
+        let last = first;
+        for (let i = 0; i < times; i++) {
+          const [removal, again] = correction(m, { eventOpId: last.opId });
+          if (!removal || !again) throw new Error('no correction');
+          ops.push(removal, again);
+          last = again;
+        }
+        const taken = { takeOver: true };
+        const answers = outcomes(await sync(m, ops.slice(0, cut), taken));
+        if (cut < ops.length) answers.push(...outcomes(await sync(m, ops.slice(cut), taken)));
+        const missing = ['rejected results.eventNotFound', REMOVED];
+        expect(answers).toEqual(['applied', REMOVED, ...missing, ...(times > 2 ? missing : [])]);
+        const { state } = await sync(m, [op('finish')], taken);
+        expect(state).toMatchObject({ homeScore, officialScore: { home: homeScore, away: 0 } });
+      });
+    });
+
+    it('is applied when only the correction before it was wrong', async () => {
+      const { m, first } = await started();
+      const [removal, wrong] = correction(
+        m,
+        { eventOpId: first.opId },
+        { playerId: otherPlayerId },
+      );
+      const body = await sync(m, [removal, wrong, ...correction(m, { eventOpId: wrong?.opId })]);
+      expect(outcomes(body)).toEqual([
+        'applied',
+        'rejected players.notFound',
+        'rejected results.eventNotFound',
+        'applied',
+      ]);
+      expect(body.state.homeScore).toBe(1);
+    });
+
     it('is refused when it is not removed at all', async () => {
       const { m, first } = await started();
       const body = await sync(m, [goal(m, { replaces: { eventOpId: first.opId } })]);

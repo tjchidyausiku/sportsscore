@@ -265,7 +265,7 @@ Rules:
 - `clock` sets a SCHEDULED fixture LIVE. `anchorAt` is the server's time minus how long ago the phone says it was (`sentAt - at`, never negative).
 - `finish` stops the clock and makes the result from events. It is rejected with `scoring.resultEntered` when an admin typed a result by hand. A repeated `finish` recalculates.
 - `signOff` before the match is COMPLETED is rejected with `scoring.notFinished`; the same role signing again replaces the name. It carries the score that was signed, and is rejected with `scoring.otherScore` when that is not the score of the official result.
-- An event with `replaces` is a correction: the void of the replaced event comes just before it. It is rejected with `scoring.eventRemoved` when that event was voided by anyone else, or was already corrected.
+- An event with `replaces` is a correction: the void of the replaced event comes just before it. It is rejected with `scoring.eventRemoved` when that event was voided by anyone else, or was already corrected, and so is a correction of a correction that was rejected for that.
 - Actions that arrive after a finish change the live score, not the result: `officialScore` stays until the match is finished again.
 
 - [ ] **Step 1: Failing tests.**

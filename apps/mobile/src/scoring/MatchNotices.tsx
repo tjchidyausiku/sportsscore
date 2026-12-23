@@ -20,9 +20,11 @@ const TROUBLE: Record<Exclude<SyncView['trouble'], null>, string> = {
 
 /**
  * What the scorer should know about the match and this phone, most urgent first. `closed`:
- * also why the match takes less than everything.
+ * also why the match takes less than everything. `others`: also that someone else has something
+ * unsent.
  */
-export function MatchNotices({ view, closed = true }: { view: MatchView; closed?: boolean }) {
+export function MatchNotices(props: { view: MatchView; closed?: boolean; others?: boolean }) {
+  const { view, closed = true, others = true } = props;
   const { t, locale } = useI18n();
   const { sync, closure, broken, old, pack, reload } = view;
   const again = { label: t('mobile.tryAgain'), onPress: reload };
@@ -44,16 +46,15 @@ export function MatchNotices({ view, closed = true }: { view: MatchView; closed?
           action={again}
         />
       )}
-      {sync.others > 0 && (
-        <Banner
-          tone="info"
-          text={t(sync.others === 1 ? 'mobile.sync.others.one' : 'mobile.sync.others.many', {
-            count: sync.others,
-          })}
-        />
-      )}
+      {others && <OthersNotice view={view} />}
     </>
   );
+}
+
+/** That another user of this phone has something unsent: an action, or a sign-off. */
+export function OthersNotice({ view }: { view: MatchView }) {
+  const { t } = useI18n();
+  return view.sync.others > 0 && <Banner tone="info" text={t('mobile.sync.others')} />;
 }
 
 function TakenOver({ sync, name }: { sync: SyncView; name: string }) {

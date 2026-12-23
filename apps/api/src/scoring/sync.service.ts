@@ -365,8 +365,10 @@ export class SyncService {
 
   /**
    * A correction is a void and the event again. When someone else had voided that event, the
-   * void changed nothing, and the event must stay away. One that the server never had was
-   * refused when it was logged, so nobody removed it: its correction may be right.
+   * void changed nothing, and the event must stay away. So must every later correction in a
+   * row that a phone made before it heard of that: each names the one before it, which was
+   * refused for this reason. One that was refused for another reason was only wrong itself, and
+   * its correction may be right.
    */
   private async assertReplaceable(
     tx: TenantTx,
@@ -377,9 +379,13 @@ export class SyncService {
       where: { fixtureId, ...(eventId === undefined ? { clientId: eventOpId } : { id: eventId }) },
       select: { data: true },
     });
-    if (event && !mayReplace(event, deviceId)) {
-      throw new ConflictException({ message: EVENT_REMOVED });
-    }
+    const removed = event
+      ? !mayReplace(event, deviceId)
+      : eventOpId !== undefined &&
+        (await tx.scoringOp.count({
+          where: { fixtureId, opId: eventOpId, errorKey: EVENT_REMOVED },
+        })) > 0;
+    if (removed) throw new ConflictException({ message: EVENT_REMOVED });
   }
 
   private async signOff(

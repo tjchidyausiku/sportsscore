@@ -182,6 +182,8 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     state.events.find((e) => (ref.eventId ? e.id === ref.eventId : e.clientId === ref.eventOpId));
   /** The events that were voided by the phone itself, and not twice. */
   const ours = new Set<string>();
+  /** The operations that were refused because someone else had removed the event. */
+  const removed = new Set<string>();
   const server = {
     pack: start,
     state,
@@ -261,7 +263,10 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     }
     if (op.kind === 'event' && op.replaces) {
       const replaced = eventOf(op.replaces);
-      if (replaced && !ours.has(replaced.id)) return 'scoring.eventRemoved';
+      if (replaced ? !ours.has(replaced.id) : removed.has(op.replaces.eventOpId ?? '')) {
+        removed.add(op.opId);
+        return 'scoring.eventRemoved';
+      }
     }
     return null;
   };

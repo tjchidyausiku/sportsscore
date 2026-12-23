@@ -30,7 +30,7 @@ function Report({ fixtureId }: { fixtureId: string }) {
   return (
     <Screen>
       <SyncBadge view={view} words={words} />
-      <MatchNotices view={view} closed={false} />
+      <MatchNotices view={view} closed={false} others={false} />
       <MatchReport view={view} words={words} standing={standing} />
       {needsFinish(standing, view) && (
         <FinishMatch view={view} words={words} main again={closure === 'finished'} extra={null} />

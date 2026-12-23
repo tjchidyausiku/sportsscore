@@ -42,7 +42,10 @@ export function FinishMatch(props: FinishMatchProps) {
 
 function Finishing(props: FinishMatchProps & { onClose: () => void }) {
   const { view, words, again = false, extra, onClose } = props;
-  const { match, pack, def, act, sync, mine } = view;
+  const { pack, def, act, sync, mine } = view;
+  // What others have unsent is not in a result, so the next one is made without it.
+  const match = again ? view.own : view.match;
+  const score = again ? words.scoreOf(match.score) : words.score;
   const { t } = useI18n();
   const router = useRouter();
   const once = useOnce();
@@ -76,7 +79,7 @@ function Finishing(props: FinishMatchProps & { onClose: () => void }) {
           : 'mobile.finish.level';
     return (
       <Sheet title={t('mobile.finish.levelTitle')} onClose={onClose}>
-        <Text kind="strong">{words.score}</Text>
+        <Text kind="strong">{score}</Text>
         <Text>{t(level)}</Text>
         {extra?.error && <Banner tone="error" text={extra.error} />}
         {extra && (
@@ -131,7 +134,7 @@ function Finishing(props: FinishMatchProps & { onClose: () => void }) {
   const signed = match.signOffs.map(({ role }) => words.role(role)).join(', ');
   return (
     <Sheet title={t(again ? 'mobile.finish.againTitle' : 'mobile.finish.title')} onClose={onClose}>
-      <Text kind="heading">{words.score}</Text>
+      <Text kind="heading">{score}</Text>
       {!again && <Text>{words.clock(clock)}</Text>}
       {again && <Text>{t('mobile.finish.againText')}</Text>}
       {signed !== '' && <Banner tone="warning" text={t('mobile.finish.clears', { who: signed })} />}
@@ -144,7 +147,12 @@ function Finishing(props: FinishMatchProps & { onClose: () => void }) {
           })}
         />
       )}
-      {sync.others > 0 && <Banner tone="warning" text={t('mobile.finish.others')} />}
+      {sync.others > 0 && (
+        <Banner
+          tone="warning"
+          text={t(again ? 'mobile.finish.othersAgain' : 'mobile.finish.others')}
+        />
+      )}
       {error && <Banner tone="error" text={error} />}
       <Button label={t('mobile.finish.yes')} onPress={() => void finish()} />
       {cancel}

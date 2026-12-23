@@ -76,11 +76,8 @@ export type Standing =
   | { kind: 'refused'; problem: Problem }
   /** So many actions of the user that count are only on this phone. */
   | { kind: 'waiting'; count: number }
-  /**
-   * So many actions of someone else are only on this phone. The official result is without
-   * them; `score` is null when there is none.
-   */
-  | { kind: 'others'; count: number; score: Score | null }
+  /** Something of someone else is only on this phone. `score` is that of the official result. */
+  | { kind: 'others'; score: Score | null }
   /** Corrected since, and it cannot be finished again as it is. `key` says why. */
   | { kind: 'changed'; key: string }
   /** The official result is another one: actions arrived after it. */
@@ -91,20 +88,24 @@ type Score = NonNullable<LocalMatch['official']>;
 const isScore = (official: Score | null, { score }: LocalMatch): boolean =>
   official?.home === score.home && official.away === score.away;
 
-export function standingOf({ match, official, mine, sync }: MatchView): Standing {
+export function standingOf({ match, own, mine, sync }: MatchView): Standing {
+  const { official } = own;
   const problem = sync.problems.find(({ op }) => op.kind === 'finish');
   if (isTyped(match)) return { kind: 'typed', refused: problem !== undefined };
   // It no longer matters once the match was finished with this score, or is about to be.
-  if (problem && !isScore(official, match)) return { kind: 'refused', problem };
+  if (problem && !isScore(official, own)) return { kind: 'refused', problem };
   if (match.status === 'ABANDONED') return { kind: 'abandoned' };
   if (match.status !== 'COMPLETED') return { kind: 'notFinished' };
   // The result is official before it is signed.
   const count = mine.filter((op) => op.kind !== 'signOff').length;
   if (count > 0) return { kind: 'waiting', count };
-  if (sync.others > 0) return { kind: 'others', count: sync.others, score: official };
-  if (match.problem !== null) return { kind: 'changed', key: match.problem };
-  if (official === null) return { kind: 'notFinished' };
-  return isScore(official, match) ? { kind: 'official' } : { kind: 'outdated', score: official };
+  // What is wrong on the server comes before what others have not sent.
+  if (own.status === 'COMPLETED') {
+    if (own.problem !== null) return { kind: 'changed', key: own.problem };
+    if (official && !isScore(official, own)) return { kind: 'outdated', score: official };
+  }
+  if (sync.others > 0) return { kind: 'others', score: official };
+  return official === null ? { kind: 'notFinished' } : { kind: 'official' };
 }
 
 /** Whether the score on screen is that of the official result now. */
@@ -114,12 +115,11 @@ export const isOfficial = (standing: Standing, { match }: MatchView): boolean =>
   (standing.kind === 'others' && isScore(standing.score, match));
 
 /** Whether the score on screen can be signed: only as the official one, or what will be. */
-export const canSign = (standing: Standing, { match, official, closure }: MatchView): boolean =>
+export const canSign = (standing: Standing, { match, own, closure }: MatchView): boolean =>
   match.status === 'COMPLETED' &&
   closure !== 'role' &&
-  standing.kind !== 'refused' &&
-  standing.kind !== 'changed' &&
-  isScore(official, match);
+  !['refused', 'changed', 'outdated'].includes(standing.kind) &&
+  isScore(own.official, match);
 
 /** Whether a new finish is what makes the result right, and the user may give one. */
 export const needsFinish = (standing: Standing, { closure }: MatchView): boolean =>
