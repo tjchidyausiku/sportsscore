@@ -1,9 +1,18 @@
 'use server';
 
+import { localParts } from '@ss/core';
 import { FIXTURE_STATUSES, type SideResult } from '@ss/sdk';
 import { redirect } from 'next/navigation';
 import { serverApi } from '@/lib/api';
-import { attempt, invalid, langOf, oneOf, readForm, type FormState } from '@/lib/forms';
+import {
+  attempt,
+  blankToNull,
+  invalid,
+  langOf,
+  oneOf,
+  readForm,
+  type FormState,
+} from '@/lib/forms';
 
 /**
  * One side of the result form: its `<side>:<field>` inputs as whole numbers. Null
@@ -66,4 +75,38 @@ export async function changeStatus(
   );
   if (failed) return failed;
   redirect(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}`);
+}
+
+/**
+ * Moves a match to another date, time or venue. The date and time go to the API as
+ * typed: it reads them in the org's time zone. A postponed match that gets a new kickoff
+ * goes back to scheduled in the same request; a new venue alone leaves it postponed.
+ */
+export async function rescheduleFixture(
+  locale: string,
+  orgId: string,
+  fixtureId: string,
+  _prev: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const lang = langOf(locale);
+  const values = readForm(form);
+  const failed = await attempt(lang, values, async () => {
+    const api = await serverApi({ canSetCookies: true });
+    const [org, fixture] = await Promise.all([
+      api.orgs.get(orgId),
+      api.fixtures.get(orgId, fixtureId),
+    ]);
+    const stored = localParts(new Date(fixture.kickoffAt), org.timezone);
+    const moved = values.kickoffDate !== stored.date || values.kickoffTime !== stored.time;
+    return api.fixtures.update(orgId, fixtureId, {
+      venueId: blankToNull(values.venueId),
+      ...(moved
+        ? { kickoffDate: values.kickoffDate ?? '', kickoffTime: values.kickoffTime ?? '' }
+        : {}),
+      ...(moved && fixture.status === 'POSTPONED' ? { status: 'SCHEDULED' as const } : {}),
+    });
+  });
+  if (failed) return failed;
+  redirect(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}?saved=schedule`);
 }

@@ -12,11 +12,11 @@ describe('statusActions', () => {
     expect(moves('POSTPONED')).toEqual(['SCHEDULED', 'CANCELLED']);
     expect(moves('CANCELLED')).toEqual(['SCHEDULED']);
     expect(moves('LIVE')).toEqual(['ABANDONED']);
+    expect(moves('ABANDONED')).toEqual(['SCHEDULED']);
   });
 
-  it('offers none from a completed or abandoned fixture', () => {
+  it('offers none from a completed fixture', () => {
     expect(moves('COMPLETED')).toEqual([]);
-    expect(moves('ABANDONED')).toEqual([]);
   });
 
   it('names each move by an i18n key', () => {

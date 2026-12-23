@@ -1707,6 +1707,7 @@ describe('Competitions, seasons, divisions, squads and fixtures', () => {
       ['CANCELLED', 'SCHEDULED', 200, ''],
       ['SCHEDULED', 'ABANDONED', 200, ''],
       ['LIVE', 'ABANDONED', 200, ''],
+      ['ABANDONED', 'SCHEDULED', 200, ''],
       ['SCHEDULED', 'COMPLETED', 400, 'fixtures.useResultEndpoint'],
       ['LIVE', 'COMPLETED', 400, 'fixtures.useResultEndpoint'],
       ['POSTPONED', 'COMPLETED', 400, 'fixtures.useResultEndpoint'],
@@ -1724,7 +1725,6 @@ describe('Competitions, seasons, divisions, squads and fixtures', () => {
       ['LIVE', 'SCHEDULED', 400, 'fixtures.invalidStatus'],
       ['LIVE', 'POSTPONED', 400, 'fixtures.invalidStatus'],
       ['LIVE', 'CANCELLED', 400, 'fixtures.invalidStatus'],
-      ['ABANDONED', 'SCHEDULED', 400, 'fixtures.invalidStatus'],
       ['ABANDONED', 'POSTPONED', 400, 'fixtures.invalidStatus'],
       ['ABANDONED', 'CANCELLED', 400, 'fixtures.invalidStatus'],
       ['ABANDONED', 'LIVE', 400, 'fixtures.invalidStatus'],
@@ -1758,6 +1758,20 @@ describe('Competitions, seasons, divisions, squads and fixtures', () => {
         expect(await auditRows('fixture.update', f.id)).toHaveLength(0);
       },
     );
+
+    it('one request gives a POSTPONED fixture a new kickoff and puts it back to SCHEDULED', async () => {
+      const f = await oneFixture();
+      await patch(f.id, { status: 'POSTPONED' }).expect(200);
+      const res = await patch(f.id, {
+        kickoffDate: '2027-08-14',
+        kickoffTime: '18:30',
+        status: 'SCHEDULED',
+      }).expect(200);
+      expect(res.body).toMatchObject({
+        status: 'SCHEDULED',
+        kickoffAt: '2027-08-14T16:30:00.000Z',
+      });
+    });
 
     it('rejects unknown status values and nulls', async () => {
       const f = await oneFixture();

@@ -1,11 +1,13 @@
 import { formatInZone } from '@ss/core';
 import type { FixtureView } from '@ss/sdk';
 import Link from 'next/link';
+import { ActionButton } from '@/components/ActionButton';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { serverApi } from '@/lib/api';
 import { allFixtures, loadDivision } from '@/lib/competitions';
 import { localeParams } from '@/lib/i18n';
-import { loadOrg } from '@/lib/workspace';
+import { canManage, loadOrg } from '@/lib/workspace';
+import { deleteFixtures } from '../../actions';
 
 /** Fixtures by round, in the order the API listed them (by kickoff). */
 function byRound(fixtures: FixtureView[]): [number, FixtureView[]][] {
@@ -20,8 +22,10 @@ function byRound(fixtures: FixtureView[]): [number, FixtureView[]][] {
 
 export default async function FixturesPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ locale: string; orgId: string; divisionId: string }>;
+  searchParams: Promise<{ delete?: string | string[] }>;
 }) {
   const { locale, t } = await localeParams(params);
   const { orgId, divisionId } = await params;
@@ -30,7 +34,11 @@ export default async function FixturesPage({
 
   const api = await serverApi();
   const { division, season, competition } = await loadDivision(api, locale, org.id, divisionId);
-  const rounds = byRound(await allFixtures(api, locale, org.id, division.id));
+  const all = await allFixtures(api, locale, org.id, division.id);
+  const rounds = byRound(all);
+  const canDelete = canManage(org.roles) && all.length > 0;
+  const confirming = canDelete && (await searchParams).delete === '1';
+  const here = `${base}/divisions/${division.id}/fixtures`;
 
   return (
     <section className="flex flex-col gap-6">
@@ -44,7 +52,37 @@ export default async function FixturesPage({
           { label: t('fixtures.title') },
         ]}
       />
-      <h2 className="text-lg font-semibold">{t('fixtures.title')}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h2 className="text-lg font-semibold">{t('fixtures.title')}</h2>
+        {canDelete && !confirming && (
+          <Link className="btn-secondary" href={`${here}?delete=1`}>
+            {t('fixtures.deleteAll')}
+          </Link>
+        )}
+      </div>
+      {confirming && (
+        <section
+          aria-labelledby="delete-heading"
+          className="flex max-w-2xl flex-col gap-3 rounded-lg border border-red-200 bg-white p-4"
+        >
+          <h3 id="delete-heading" className="font-medium">
+            {t('fixtures.deleteAllTitle')}
+          </h3>
+          <p className="text-sm text-slate-600">
+            {t('fixtures.deleteAllWarning', { count: all.length })}
+          </p>
+          <div className="flex flex-wrap items-start gap-3">
+            <ActionButton
+              locale={locale}
+              action={deleteFixtures.bind(null, locale, org.id, division.id)}
+              label={t('fixtures.deleteAllConfirm')}
+            />
+            <Link className="btn-secondary" href={here}>
+              {t('common.cancel')}
+            </Link>
+          </div>
+        </section>
+      )}
       {rounds.length === 0 ? (
         <p className="text-slate-600">{t('fixtures.empty')}</p>
       ) : (

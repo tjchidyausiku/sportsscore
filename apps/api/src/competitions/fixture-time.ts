@@ -47,19 +47,3 @@ export function roundKickoff(
 ): Date {
   return localDateTimeToUtc(addDays(firstRoundDate, (round - 1) * daysBetween), time, timeZone);
 }
-
-/** The local date (`YYYY-MM-DD`) and time (`HH:mm`, 24-hour) of a UTC instant in `timeZone`. */
-export function localParts(utc: Date, timeZone: string): { date: string; time: string } {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).formatToParts(utc);
-  const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
-  const hour = get('hour') === '24' ? '00' : get('hour');
-  return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${hour}:${get('minute')}` };
-}

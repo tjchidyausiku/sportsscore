@@ -534,6 +534,12 @@ describe('resource groups', () => {
           kickoffTime: '15:00',
         },
       ],
+      [
+        'fixtures.removeAll',
+        () => api.fixtures.removeAll('o1', 'd1'),
+        'DELETE',
+        `${base}/divisions/d1/fixtures`,
+      ],
       ['fixtures.get', () => api.fixtures.get('o1', 'f1'), 'GET', `${base}/fixtures/f1`],
       [
         'fixtures.update',

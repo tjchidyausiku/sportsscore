@@ -46,6 +46,7 @@ describe('club, sports and competitions error keys', () => {
       'players.duplicateInSquad',
       'fixtures.notFound',
       'fixtures.alreadyGenerated',
+      'fixtures.haveResults',
       'fixtures.notEnoughTeams',
       'fixtures.teamNotInDivision',
       'fixtures.sameTeam',

@@ -413,6 +413,14 @@ describe('Tenancy (OrgAccessGuard)', () => {
           () => ({ status: 'POSTPONED' }),
         ),
       ],
+      [
+        'DELETE /v1/orgs/:orgId/divisions/:divisionId/fixtures',
+        200,
+        (orgId, token) =>
+          http()
+            .delete(`/v1/orgs/${orgId}/divisions/${generateDivisionA}/fixtures`)
+            .set(...bearer(token)),
+      ],
     ];
   }
 

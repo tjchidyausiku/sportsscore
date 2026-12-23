@@ -49,6 +49,20 @@ export async function generateFixtures(
   redirect(`/${lang}/orgs/${orgId}/divisions/${divisionId}/fixtures`);
 }
 
+/** Deletes the division's whole fixture list. The API refuses once anything was recorded. */
+export async function deleteFixtures(
+  locale: string,
+  orgId: string,
+  divisionId: string,
+): Promise<FormState> {
+  const lang = langOf(locale);
+  const failed = await attempt(lang, {}, async () =>
+    (await serverApi({ canSetCookies: true })).fixtures.removeAll(orgId, divisionId),
+  );
+  if (failed) return failed;
+  redirect(`/${lang}/orgs/${orgId}/divisions/${divisionId}`);
+}
+
 /** A manual correction of one total column. The API checks the team and the column. */
 export async function addAdjustment(
   locale: string,

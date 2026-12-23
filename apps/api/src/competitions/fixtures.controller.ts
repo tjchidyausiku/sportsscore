@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { JwtGuard } from '../auth/jwt.guard';
 import { Ctx, type ClubCtx } from '../club/common';
 import { OrgAccessGuard } from '../orgs/org-access.guard';
@@ -39,6 +49,16 @@ export class FixturesController {
     @Query() query: ListFixturesQuery,
   ): Promise<FixturePage> {
     return this.fixtures.list(ctx, divisionId, query);
+  }
+
+  /** Deletes the division's whole fixture list; 409 once a result or match event exists. */
+  @Delete('divisions/:divisionId/fixtures')
+  @Roles(...ADMIN_ROLES)
+  removeAll(
+    @Ctx() ctx: ClubCtx,
+    @Param('divisionId') divisionId: string,
+  ): Promise<{ deleted: number }> {
+    return this.fixtures.removeAll(ctx, divisionId);
   }
 
   @Get('fixtures/:fixtureId')

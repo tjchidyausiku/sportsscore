@@ -356,6 +356,14 @@ export function createApiClient(options: ApiClientOptions) {
         }),
       list: (orgId: string, divisionId: string, query?: ListFixturesQuery) =>
         request<FixturePage>(`${org(orgId)}/divisions/${seg(divisionId)}/fixtures${qs(query)}`),
+      /**
+       * Deletes every fixture of the division, with their lineups. `fixtures.haveResults`
+       * (409) once any of them has a result or a match event.
+       */
+      removeAll: (orgId: string, divisionId: string) =>
+        request<{ deleted: number }>(`${org(orgId)}/divisions/${seg(divisionId)}/fixtures`, {
+          method: 'DELETE',
+        }),
       get: (orgId: string, fixtureId: string) =>
         request<FixtureView>(`${org(orgId)}/fixtures/${seg(fixtureId)}`),
       update: (orgId: string, fixtureId: string, input: UpdateFixtureInput) =>

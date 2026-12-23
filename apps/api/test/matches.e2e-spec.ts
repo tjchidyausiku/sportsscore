@@ -1530,6 +1530,118 @@ describe('Lineups, match events, results and the standings queue', () => {
     });
   });
 
+  // ------------------------------------------------- deleting a fixture list
+
+  describe('DELETE /divisions/:divisionId/fixtures', () => {
+    const removeAll = (divisionId: string, u = owner, org = orgId) =>
+      http()
+        .delete(`/v1/orgs/${org}/divisions/${divisionId}/fixtures`)
+        .set(...as(u));
+    const fixtureCount = (divisionId: string) => db.fixture.count({ where: { divisionId } });
+
+    it('deletes the fixtures with their lineups, audits the count, bumps and queues', async () => {
+      const m = await mkMatch();
+      const n = await mkMatch();
+      await extraFixture(m, 2);
+      await lineupFootball(m);
+      const res = await removeAll(m.divisionId).expect(200);
+      expect(res.body).toEqual({ deleted: 2 });
+      expect(await fixtureCount(m.divisionId)).toBe(0);
+      expect(await db.lineupEntry.count({ where: { fixtureId: m.fixtureId } })).toBe(0);
+      expect(await version(m.divisionId)).toBe(1);
+      expect(await jobFor(m.divisionId, 1)).toBeTruthy();
+      const audits = await auditRows('fixture.deleteAll', m.divisionId);
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({ entity: 'Division', data: { count: 2 } });
+      // Another division is untouched, and this one can be generated again.
+      expect(await fixtureCount(n.divisionId)).toBe(1);
+      await post(owner, orgId, `/divisions/${m.divisionId}/fixtures/generate`, {
+        doubleRound: false,
+        firstRoundDate: '2027-03-06',
+        daysBetweenRounds: 7,
+        kickoffTime: '15:00',
+        useHomeVenues: false,
+      });
+    });
+
+    it('is a no-op on a division without fixtures: nothing audited, no bump', async () => {
+      const m = await mkMatch();
+      await removeAll(m.divisionId).expect(200);
+      const res = await removeAll(m.divisionId).expect(200);
+      expect(res.body).toEqual({ deleted: 0 });
+      expect(await version(m.divisionId)).toBe(1);
+      expect(await auditRows('fixture.deleteAll', m.divisionId)).toHaveLength(1);
+    });
+
+    it('refuses with 409 when any fixture has a result, and deletes nothing', async () => {
+      const m = await mkMatch();
+      const second = await extraFixture(m, 2);
+      await putResult(second, { home: { score: 0 }, away: { score: 0 } }).expect(200);
+      const v = await version(m.divisionId);
+      const res = await removeAll(m.divisionId).expect(409);
+      expect(res.body).toEqual({ message: 'fixtures.haveResults' });
+      expect(await fixtureCount(m.divisionId)).toBe(2);
+      expect(await version(m.divisionId)).toBe(v);
+      expect(await auditRows('fixture.deleteAll', m.divisionId)).toHaveLength(0);
+      // Once the result is cleared the list may go.
+      await clearResult(second).expect(200);
+      await removeAll(m.divisionId).expect(200);
+    });
+
+    it('refuses with 409 when any fixture has a match event, a voided one included', async () => {
+      const m = await mkMatch();
+      const event = (await goal(m, 'home', m.p1, 1000).expect(201)).body as EventBody;
+      expect((await removeAll(m.divisionId).expect(409)).body).toEqual({
+        message: 'fixtures.haveResults',
+      });
+      await http()
+        .post(`${base()}/fixtures/${m.fixtureId}/events/${event.id}/void`)
+        .set(...as(owner))
+        .expect(200);
+      expect((await removeAll(m.divisionId).expect(409)).body).toEqual({
+        message: 'fixtures.haveResults',
+      });
+      expect(await fixtureCount(m.divisionId)).toBe(1);
+    });
+
+    it('is for admins only', async () => {
+      const m = await mkMatch();
+      for (const role of ['TEAM_MANAGER', 'SCORER', 'REFEREE', 'FAN'] as const) {
+        await removeAll(m.divisionId, members[role]).expect(403);
+      }
+      expect(await fixtureCount(m.divisionId)).toBe(1);
+      await removeAll(m.divisionId, members.LEAGUE_ADMIN).expect(200);
+    });
+
+    it('answers 404 divisions.notFound for a foreign, missing or malformed division', async () => {
+      for (const id of [otherDivisionId, 'clnotarealid0000000000000', "x'y", '%00']) {
+        const res = await removeAll(id).expect(404);
+        expect(res.body).toEqual({ message: 'divisions.notFound' });
+      }
+      expect(await fixtureCount(otherDivisionId)).toBe(1);
+    });
+
+    it('racing with results and events never deletes a recorded match', async () => {
+      for (let i = 0; i < 6; i++) {
+        const m = await mkMatch();
+        const second = await extraFixture(m, 2);
+        const [removed, result, event] = await Promise.all([
+          removeAll(m.divisionId),
+          putResult(second, { home: { score: 1 }, away: { score: 0 } }),
+          goal(m, 'home', m.p1, 1000),
+        ]);
+        if (removed.status === 200) {
+          expect([result.status, event.status]).toEqual([404, 404]);
+          expect(await fixtureCount(m.divisionId)).toBe(0);
+        } else {
+          expect(removed.status).toBe(409);
+          expect([result.status, event.status]).toEqual([200, 201]);
+          expect(await fixtureCount(m.divisionId)).toBe(2);
+        }
+      }
+    });
+  });
+
   // -------------------------------------------------------------- extensibility
 
   describe('a new sport needs no migration', () => {

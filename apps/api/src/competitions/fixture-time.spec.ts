@@ -1,4 +1,4 @@
-import { addDays, isRealDate, localParts, roundKickoff } from './fixture-time';
+import { addDays, isRealDate, roundKickoff } from './fixture-time';
 
 describe('addDays (calendar days)', () => {
   it('adds across month, year and leap-day boundaries', () => {
@@ -47,26 +47,5 @@ describe('roundKickoff', () => {
     expect(roundKickoff('2027-03-20', 7, 3, '15:00', tz).toISOString()).toBe(
       '2027-04-03T14:00:00.000Z',
     );
-  });
-});
-
-describe('localParts', () => {
-  it('shows the date and time as seen in the zone', () => {
-    expect(localParts(new Date('2027-03-06T13:00:00.000Z'), 'Africa/Harare')).toEqual({
-      date: '2027-03-06',
-      time: '15:00',
-    });
-    // Crosses midnight in the zone.
-    expect(localParts(new Date('2027-03-06T23:30:00.000Z'), 'Africa/Harare')).toEqual({
-      date: '2027-03-07',
-      time: '01:30',
-    });
-  });
-
-  it('shows midnight as 00:00 (24-hour clock)', () => {
-    expect(localParts(new Date('2027-03-05T22:00:00.000Z'), 'Africa/Harare')).toEqual({
-      date: '2027-03-06',
-      time: '00:00',
-    });
   });
 });

@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
-import { localDateTimeToUtc } from '@ss/core';
-import { FixtureStatus, type Prisma } from '@ss/db';
+import { localDateTimeToUtc, localParts } from '@ss/core';
+import { FixtureStatus, Prisma } from '@ss/db';
 import { roundRobin } from '@ss/sport-engine';
 import {
   audit,
@@ -29,7 +29,7 @@ import type {
   ListFixturesQuery,
   UpdateFixtureDto,
 } from './dto';
-import { isSupportedDate, localParts, roundKickoff } from './fixture-time';
+import { isSupportedDate, roundKickoff } from './fixture-time';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
 import { StandingsQueueService } from '../matches/standings-queue.service';
 
@@ -89,7 +89,8 @@ const STATUS_MOVES: Record<FixtureStatus, readonly FixtureStatus[]> = {
   CANCELLED: ['SCHEDULED'],
   LIVE: ['ABANDONED'],
   COMPLETED: [],
-  ABANDONED: [],
+  // Abandoning the wrong match can be undone.
+  ABANDONED: ['SCHEDULED'],
 };
 
 function checkStatusMove(from: FixtureStatus, to: FixtureStatus): void {
@@ -275,6 +276,45 @@ export class FixturesService {
       });
       return rows.map(toView);
     });
+  }
+
+  /**
+   * Deletes every fixture of a division (a wrongly generated list) with their
+   * lineups, which the database cascades. Refused once anything was recorded: a
+   * result, or a match event, voided or not. Lock order: the division, then all its
+   * fixtures, because events and lineups are saved under the fixture's lock alone.
+   */
+  async removeAll(ctx: ClubCtx, divisionId: string): Promise<{ deleted: number }> {
+    const outcome = await ctx.db.$transaction(async (tx) => {
+      await lockDivision(tx, divisionId);
+      const { count } = await tx.fixture.updateMany({
+        where: { divisionId },
+        data: { updatedAt: new Date() },
+      });
+      if (count === 0) return { deleted: 0, bumped: [] };
+      const fixtureIds = (
+        await tx.fixture.findMany({ where: { divisionId }, select: { id: true } })
+      ).map((f) => f.id);
+      const withResult = await tx.fixture.count({
+        where: {
+          divisionId,
+          OR: [
+            { homeResult: { not: Prisma.DbNull } },
+            { awayResult: { not: Prisma.DbNull } },
+            { status: 'COMPLETED' },
+          ],
+        },
+      });
+      const events = await tx.matchEvent.count({ where: { fixtureId: { in: fixtureIds } } });
+      if (withResult > 0 || events > 0) {
+        throw new ConflictException({ message: 'fixtures.haveResults' });
+      }
+      await tx.fixture.deleteMany({ where: { divisionId } });
+      await audit(tx, ctx, 'fixture.deleteAll', 'Division', divisionId, { count });
+      return { deleted: count, bumped: await bumpDivisions(tx, [divisionId]) };
+    });
+    await enqueueBumped(this.queue, ctx.orgId, outcome.bumped);
+    return { deleted: outcome.deleted };
   }
 
   async create(ctx: ClubCtx, divisionId: string, dto: CreateFixtureDto): Promise<FixtureView> {

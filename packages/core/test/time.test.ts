@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatInZone, localDateTimeToUtc } from '../src/index';
+import { formatInZone, localDateTimeToUtc, localParts } from '../src/index';
 
 describe('formatInZone', () => {
   it('shows Harare local time on a 24-hour clock', () => {
@@ -43,5 +43,26 @@ describe('localDateTimeToUtc', () => {
     ['2027-03-06', '15:00', ''],
   ])('rejects %s %s %s with RangeError', (d, t, z) => {
     expect(() => localDateTimeToUtc(d, t, z)).toThrow(RangeError);
+  });
+});
+
+describe('localParts', () => {
+  it('shows the date and time as seen in the zone', () => {
+    expect(localParts(new Date('2027-03-06T13:00:00.000Z'), 'Africa/Harare')).toEqual({
+      date: '2027-03-06',
+      time: '15:00',
+    });
+    // Crosses midnight in the zone.
+    expect(localParts(new Date('2027-03-06T23:30:00.000Z'), 'Africa/Harare')).toEqual({
+      date: '2027-03-07',
+      time: '01:30',
+    });
+  });
+
+  it('shows midnight as 00:00 (24-hour clock)', () => {
+    expect(localParts(new Date('2027-03-05T22:00:00.000Z'), 'Africa/Harare')).toEqual({
+      date: '2027-03-06',
+      time: '00:00',
+    });
   });
 });

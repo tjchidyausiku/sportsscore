@@ -22,7 +22,7 @@ const ACTIONS: Record<FixtureStatus, readonly StatusAction[]> = {
   CANCELLED: [REINSTATE],
   LIVE: [ABANDON],
   COMPLETED: [],
-  ABANDONED: [],
+  ABANDONED: [REINSTATE],
 };
 
 export function statusActions(status: FixtureStatus): readonly StatusAction[] {

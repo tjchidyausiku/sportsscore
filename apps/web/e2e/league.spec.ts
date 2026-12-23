@@ -320,6 +320,12 @@ test('a scorer enters results but cannot change status, adjust or edit the table
     .poll(column(page, 'Points'), { timeout: 30_000 })
     .toEqual(['Bravo FC:0', 'Alpha FC:-2']);
 
+  // Nor may a scorer delete the fixture list, even by typing the URL.
+  await page.goto(`${base}/divisions/${division.id}/fixtures?delete=1`);
+  await expect(page.getByRole('heading', { name: 'Fixtures', level: 2 })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Delete fixtures' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Yes, delete all fixtures' })).toHaveCount(0);
+
   // Table settings are read-only for a scorer.
   await page.goto(`${base}/seasons/${season.id}/table`);
   await expect(form(page, 'Table settings')).toHaveCount(0);
@@ -391,6 +397,124 @@ test('a refused adjustment keeps the chosen team and column, and the retry store
   const stored = await owner.api.standings.adjustments(org.id, division.id);
   expect(stored).toHaveLength(1);
   expect(stored[0]).toMatchObject({ teamId: bravo.id, column: 'PTS', delta: 3 });
+});
+
+test('an admin reschedules a postponed match; a scorer is not told to reinstate it', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('resched');
+  const venue = await owner.api.venues.create(org.id, { name: 'Barbourfields' });
+  const { fixtures } = await league(owner.api, org.id, 'football', ['Alpha FC', 'Bravo FC']);
+  const fixture = fixtures[0]!;
+  const url = `/en/orgs/${org.id}/fixtures/${fixture.id}`;
+  await login(page, owner.email);
+  await page.goto(url);
+  const reschedule = form(page, 'Date and venue');
+  // Prefilled in the org's time zone (15:00 in Harare is 13:00 UTC).
+  await expect(reschedule.getByLabel('Date')).toHaveValue('2027-03-06');
+  await expect(reschedule.getByLabel('Kickoff time')).toHaveValue('15:00');
+  await expect(reschedule.getByLabel('Venue')).toHaveValue('');
+  await expect(reschedule.getByText('Africa/Harare')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Postpone' }).click();
+  await expect(page.getByText('Postponed', { exact: true })).toBeVisible();
+  await expect(reschedule.getByText('puts it back on the schedule')).toBeVisible();
+
+  // Only the venue: the match has no new date, so it stays postponed.
+  await reschedule.getByLabel('Venue').selectOption(venue.id);
+  await reschedule.getByRole('button', { name: 'Save date and venue' }).click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect(page.getByText('Postponed', { exact: true })).toBeVisible();
+  expect(await owner.api.fixtures.get(org.id, fixture.id)).toMatchObject({
+    status: 'POSTPONED',
+    kickoffAt: '2027-03-06T13:00:00.000Z',
+    venue: { id: venue.id },
+  });
+
+  // A refused save keeps what was typed and changes nothing.
+  await reschedule.getByLabel('Date').fill('');
+  await reschedule.getByLabel('Kickoff time').fill('18:30');
+  await reschedule.getByRole('button', { name: 'Save date and venue' }).click();
+  await expect(reschedule.getByRole('alert')).toBeVisible();
+  await expect(reschedule.getByLabel('Kickoff time')).toHaveValue('18:30');
+  await expect(reschedule.getByLabel('Venue')).toHaveValue(venue.id);
+
+  await reschedule.getByLabel('Date').fill('2027-08-14');
+  await reschedule.getByRole('button', { name: 'Save date and venue' }).click();
+  await expect(page.getByText('Aug 14, 2027, 18:30')).toBeVisible();
+  await expect(page.getByText('Scheduled', { exact: true })).toBeVisible();
+  await expect(form(page, 'Result')).toBeVisible();
+  expect(await owner.api.fixtures.get(org.id, fixture.id)).toMatchObject({
+    status: 'SCHEDULED',
+    kickoffAt: '2027-08-14T16:30:00.000Z',
+    venue: { id: venue.id },
+  });
+
+  // Abandoning by mistake can be undone.
+  await page.getByRole('button', { name: 'Abandon match' }).click();
+  await expect(page.getByText('Abandoned', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Reinstate' }).click();
+  await expect(page.getByText('Scheduled', { exact: true })).toBeVisible();
+
+  // A scorer has no reschedule form, and no advice to do what only an admin can.
+  await owner.api.fixtures.update(org.id, fixture.id, { status: 'POSTPONED' });
+  const scorer = await makeUser('lg', 'resched-scorer');
+  const link = await inviteAndReadLink(owner.api, org.id, scorer.email, 'SCORER');
+  await page.context().clearCookies();
+  await login(page, scorer.email);
+  await page.goto(link);
+  await page.getByRole('button', { name: 'Accept invitation' }).click();
+  await expect(page).toHaveURL(/\/en\/dashboard$/);
+  await page.goto(url);
+  await expect(page.getByText('It can take a result once an admin')).toBeVisible();
+  await expect(page.getByText(/reinstate/i)).toHaveCount(0);
+  await expect(form(page, 'Date and venue')).toHaveCount(0);
+});
+
+test('an admin deletes a wrong fixture list after confirming, and can generate again', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('delete');
+  const { division, fixtures } = await league(owner.api, org.id, 'football', [
+    'Alpha FC',
+    'Bravo FC',
+    'Cedar FC',
+    'Dune FC',
+  ]);
+  const url = `/en/orgs/${org.id}/divisions/${division.id}/fixtures`;
+  const count = async () =>
+    (await owner.api.fixtures.list(org.id, division.id, { limit: 100 })).items.length;
+  await login(page, owner.email);
+
+  // With a result entered the list is refused, and nothing is deleted.
+  await owner.api.fixtures.setResult(org.id, fixtures[0]!.id, {
+    home: { score: 1 },
+    away: { score: 0 },
+  });
+  await page.goto(url);
+  await page.getByRole('link', { name: 'Delete fixtures' }).click();
+  const confirm = page.getByRole('region', { name: 'Delete all fixtures?' });
+  await expect(confirm).toContainText('all fixtures in this division (6)');
+  await expect(confirm).toContainText('lineups');
+  expect(await count()).toBe(6);
+  await confirm.getByRole('button', { name: 'Yes, delete all fixtures' }).click();
+  await expect(confirm.getByRole('alert')).toHaveText(
+    "These fixtures can't be deleted because at least one has a result or match events",
+  );
+  expect(await count()).toBe(6);
+  await confirm.getByRole('link', { name: 'Cancel' }).click();
+  await expect(confirm).toHaveCount(0);
+
+  await owner.api.fixtures.clearResult(org.id, fixtures[0]!.id);
+  await page.getByRole('link', { name: 'Delete fixtures' }).click();
+  await confirm.getByRole('button', { name: 'Yes, delete all fixtures' }).click();
+  await expect(page).toHaveURL(`/en/orgs/${org.id}/divisions/${division.id}`);
+  await expect(form(page, 'Generate fixtures')).toBeVisible();
+  expect(await count()).toBe(0);
+  await page.goto(`${url}?delete=1`);
+  await expect(page.getByText('No fixtures yet.')).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Delete fixtures' })).toHaveCount(0);
 });
 
 test('unknown or foreign fixtures, divisions and seasons are not found', async ({ page }) => {
