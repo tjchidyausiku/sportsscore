@@ -351,7 +351,7 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
       const before = now() - olderThanDays * DAY_MS;
       return write(async () => {
         await db.runAsync(
-          `DELETE FROM match_users WHERE user_id = ? AND fixture_id IN (
+          `DELETE FROM match_users WHERE user_id = COALESCE(?, user_id) AND fixture_id IN (
              SELECT fixture_id FROM matches WHERE touched_at < ?
                AND fixture_id NOT IN (SELECT fixture_id FROM ops)
                AND fixture_id NOT IN (SELECT fixture_id FROM problems))`,

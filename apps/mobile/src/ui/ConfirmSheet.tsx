@@ -13,15 +13,18 @@ export interface ConfirmSheetProps {
   cancelLabel: string;
   /** Also called by the phone's back button. */
   onCancel: () => void;
-  /** A choice is being carried out: nothing can be pressed. */
+  /** A choice is being carried out: only Cancel can be pressed. */
   busy?: boolean;
+  /** Too late for Cancel as well. */
+  locked?: boolean;
   /** Why a choice failed. */
   error?: string | null;
 }
 
 /** Asks at the bottom of the screen, in reach of a thumb. */
 export function ConfirmSheet(props: ConfirmSheetProps) {
-  const { visible, title, text, choices, cancelLabel, onCancel, busy = false, error } = props;
+  const { visible, title, text, choices, cancelLabel, onCancel, error } = props;
+  const { busy = false, locked = false } = props;
   const c = usePalette();
   const { bottom } = useSafeAreaInsets();
   return (
@@ -30,7 +33,7 @@ export function ConfirmSheet(props: ConfirmSheetProps) {
       transparent
       animationType="fade"
       onRequestClose={() => {
-        if (!busy) onCancel();
+        if (!locked) onCancel();
       }}
       supportedOrientations={['portrait', 'landscape']}
     >
@@ -56,7 +59,7 @@ export function ConfirmSheet(props: ConfirmSheetProps) {
             {choices.map((choice) => (
               <Button key={choice.label} {...choice} disabled={busy || choice.disabled} />
             ))}
-            <Button kind="secondary" label={cancelLabel} onPress={onCancel} disabled={busy} />
+            <Button kind="secondary" label={cancelLabel} onPress={onCancel} disabled={locked} />
           </ScrollView>
         </View>
       </View>

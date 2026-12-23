@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
-import { ScrollView, View } from 'react-native';
+import { HeaderHeightContext } from 'expo-router/react-navigation';
+import { useContext, type ReactNode } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GAP, usePalette } from '@/theme';
 
@@ -15,6 +16,7 @@ export interface ScreenProps {
 export function Screen({ children, scroll = true, top = 0 }: ScreenProps) {
   const c = usePalette();
   const { left, right, bottom } = useSafeAreaInsets();
+  const header = useContext(HeaderHeightContext) ?? 0;
   const sides = { paddingLeft: left, paddingRight: right };
   if (!scroll) {
     return (
@@ -23,7 +25,7 @@ export function Screen({ children, scroll = true, top = 0 }: ScreenProps) {
       </View>
     );
   }
-  return (
+  const page = (
     <ScrollView
       style={{ flex: 1, backgroundColor: c.background }}
       contentContainerStyle={[
@@ -35,5 +37,16 @@ export function Screen({ children, scroll = true, top = 0 }: ScreenProps) {
     >
       {children}
     </ScrollView>
+  );
+  if (Platform.OS !== 'android') return page;
+  // Android draws the app behind the keyboard, and has no inset of its own for it.
+  return (
+    <KeyboardAvoidingView
+      behavior="padding"
+      keyboardVerticalOffset={header}
+      style={{ flex: 1, backgroundColor: c.background }}
+    >
+      {page}
+    </KeyboardAvoidingView>
   );
 }

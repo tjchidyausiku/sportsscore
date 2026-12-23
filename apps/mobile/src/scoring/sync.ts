@@ -10,14 +10,30 @@ export const SYNC_MS = 20_000;
 export interface ScoringSync {
   /**
    * Sends what the signed-in user logged for the match. `takeOver` only when they asked for
-   * it. Rejects only when the phone's database fails.
+   * it. Ends early, as `offline`, when `signal` does, and as `signedOut` when the user changes.
+   * Rejects only when the phone's database fails.
    */
-  sync(fixtureId: string, options?: { takeOver?: boolean }): Promise<SyncOutcome>;
-  /** Sends every match. `left`: actions still unsent; `blocked`: what stood in the way first. */
-  syncAll(): Promise<{ left: number; blocked: SyncOutcome | null }>;
-  /** Fetches the match and keeps it for use without a connection. Rejects with an ApiError. */
+  sync(
+    fixtureId: string,
+    options?: { takeOver?: boolean; signal?: AbortSignal },
+  ): Promise<SyncOutcome>;
+  /**
+   * Sends every match that has something to send, until one gets no answer: then the others
+   * would not either. `left`: actions still unsent; `blocked`: what stood in the way first.
+   */
+  syncAll(signal?: AbortSignal): Promise<{ left: number; blocked: SyncOutcome | null }>;
+  /**
+   * Fetches the match and keeps it for use without a connection. Rejects with an ApiError, or
+   * with another error when the phone could not save it.
+   */
   savePack(orgId: string, fixtureId: string): Promise<void>;
 }
+
+const aborted = (signal?: AbortSignal): Promise<'offline'> =>
+  new Promise((resolve) => {
+    if (signal?.aborted) resolve('offline');
+    signal?.addEventListener('abort', () => resolve('offline'));
+  });
 
 export function createScoringSync(deps: {
   session: Session;
@@ -25,12 +41,32 @@ export function createScoringSync(deps: {
   baseUrl: string;
   deviceId: string;
 }): ScoringSync {
-  const { session, store, baseUrl, deviceId } = deps;
+  const { session, baseUrl, deviceId } = deps;
   const userId = () => session.state().user?.id ?? null;
+
+  /**
+   * Signing out deletes the squads. An answer that comes later must not bring them back, and
+   * `syncMatch` saves one too.
+   */
+  const store: ScoringStore = {
+    ...deps.store,
+    savePack: async (user, ...rest) => {
+      if (userId() === user) await deps.store.savePack(user, ...rest);
+    },
+  };
+
+  /** Ends the attempts under way, each with what to call its end. */
+  const attempts = new Set<(outcome: SyncOutcome) => void>();
+  let user = userId();
+  session.subscribe(() => {
+    if (userId() === user) return;
+    user = userId();
+    for (const end of attempts) end('signedOut');
+  });
 
   async function sync(
     fixtureId: string,
-    { takeOver = false }: { takeOver?: boolean } = {},
+    { takeOver = false, signal }: { takeOver?: boolean; signal?: AbortSignal } = {},
   ): Promise<SyncOutcome> {
     const user = userId();
     if (user === null) return 'signedOut';
@@ -78,30 +114,63 @@ export function createScoringSync(deps: {
       return token === null ? 'signedOut' : attempt(token);
     };
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<SyncOutcome>((resolve) => {
-      timer = setTimeout(() => {
+    let end = (_: SyncOutcome): void => {};
+    const ended = new Promise<SyncOutcome>((resolve) => {
+      end = (outcome) => {
         limit.abort();
-        resolve('offline');
-      }, SYNC_MS);
+        resolve(outcome);
+      };
     });
+    const stop = () => end('offline');
+    const timer = setTimeout(stop, SYNC_MS);
+    signal?.addEventListener('abort', stop);
+    attempts.add(end);
     try {
-      return await Promise.race([run(), late]);
+      if (signal?.aborted) return 'offline';
+      return await Promise.race([ended, run()]);
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
+      attempts.delete(end);
     }
+  }
+
+  /** The user's matches with something to send. */
+  async function waiting(of: string): Promise<string[]> {
+    const found: string[] = [];
+    for (const { fixture } of await store.packs(of)) {
+      if ((await store.pending(fixture.id, of)).length > 0) found.push(fixture.id);
+    }
+    return found;
   }
 
   return {
     sync,
 
-    async syncAll() {
+    async syncAll(signal) {
       const user = userId();
       if (user === null) return { left: 0, blocked: 'signedOut' };
+      const matches = await waiting(user);
       let blocked: SyncOutcome | null = null;
-      await eachLimited(await store.packs(user), 3, async ({ fixture }) => {
-        const outcome = await sync(fixture.id);
-        if (outcome !== 'synced') blocked ??= outcome;
+      let going = matches.length > 0;
+      const stop = (outcome: SyncOutcome): void => {
+        blocked ??= outcome;
+        going = false;
+      };
+      if (going) {
+        // Once for all of them. Not waiting for it must not end it: its answer would be lost.
+        const token = await Promise.race([
+          session.accessToken().catch(() => 'offline' as const),
+          aborted(signal),
+        ]);
+        if (token === 'offline') stop('offline');
+        else if (token === null) stop('signedOut');
+      }
+      await eachLimited(matches, 3, async (fixtureId) => {
+        if (!going) return;
+        const outcome = await sync(fixtureId, { signal });
+        if (outcome === 'offline' || outcome === 'signedOut') stop(outcome);
+        else if (outcome !== 'synced') blocked ??= outcome;
       });
       return { left: await store.unsentCount(user), blocked };
     },
@@ -114,7 +183,7 @@ export function createScoringSync(deps: {
       const pack = await session.api.scoring.pack(orgId, fixtureId);
       const receivedAt = Date.now();
       if (!pack?.state || !pack.fixture) throw noAnswer();
-      if (user === null || userId() !== user) return;
+      if (user === null) return;
       await store.savePack(user, orgId, pack, { sentAt, receivedAt });
     },
   };

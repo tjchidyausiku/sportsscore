@@ -35,6 +35,7 @@ export function ListRow(props: ListRowProps) {
   );
   const style = {
     minHeight: TARGET + 8,
+    minWidth: TARGET,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,

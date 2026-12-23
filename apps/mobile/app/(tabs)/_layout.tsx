@@ -1,4 +1,6 @@
 import { Tabs } from 'expo-router/js-tabs';
+import { useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useI18n } from '@/i18n';
 import { usePalette } from '@/theme';
 import { Icon, type IconName } from '@/ui';
@@ -10,15 +12,27 @@ const TABS: { name: string; label: string; icon: IconName; chosen: IconName }[] 
   { name: 'settings', label: 'mobile.tabs.settings', icon: 'settings-outline', chosen: 'settings' },
 ];
 
+const LABEL = 13;
+/** Beyond this the four labels no longer fit beside each other. */
+const MAX_SCALE = 1.6;
+/** Of the navigator's own bar, which does not grow with the text. */
+const BAR = 49;
+
 export default function TabsLayout() {
   const { t } = useI18n();
   const c = usePalette();
+  const { fontScale } = useWindowDimensions();
+  const { bottom } = useSafeAreaInsets();
+  const label = LABEL * Math.min(Math.max(fontScale, 1), MAX_SCALE);
   return (
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: c.link,
         tabBarInactiveTintColor: c.muted,
-        tabBarLabelStyle: { fontSize: 13, fontWeight: '600' },
+        // Scaled here, because the bar has to grow by as much.
+        tabBarAllowFontScaling: false,
+        tabBarLabelStyle: { fontSize: label, fontWeight: '600' },
+        tabBarStyle: { height: BAR + Math.ceil((label - LABEL) * 1.4) + bottom },
         headerTitleStyle: { fontSize: 24, fontWeight: '700' },
         headerTitleAlign: 'left',
       }}

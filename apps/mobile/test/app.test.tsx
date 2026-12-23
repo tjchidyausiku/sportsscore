@@ -1,6 +1,8 @@
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
+import { router } from 'expo-router';
+import { Dimensions, StyleSheet } from 'react-native';
 import { boot } from '@/boot';
-import { disk, network, phone } from './fakes';
+import { disk, network, phone, secure } from './fakes';
 import { fixture, ME, org, ORG, pack, secrets, serve } from './server';
 
 const NOW = new Date('2026-12-23T12:00:00.000Z');
@@ -32,6 +34,8 @@ async function open(url: string): Promise<void> {
   await renderRouter('./app', { initialUrl: url });
   await screen.findByRole('button', { name: /, tab, 1 of/ });
 }
+/** `renderRouter` adds this to `screen`, but not to its type. */
+const pathname = () => (screen as unknown as { getPathname(): string }).getPathname();
 const press = (name: string | RegExp) => fireEvent.press(screen.getByRole('button', { name }));
 const alertText = async () =>
   within(await screen.findByRole('alert')).getByText(/./).props.children as string;
@@ -222,7 +226,258 @@ describe('the score tab', () => {
   });
 });
 
+describe('the score tab, when things go wrong', () => {
+  const LISTS = 'GET /orgs/*/scoring/fixtures';
+  const pull = async () => {
+    const [list] = screen.container.queryAll((element) => element.props.refreshControl);
+    await act(async () => list?.props.refreshControl.props.onRefresh());
+  };
+  const saved = () =>
+    JSON.parse(
+      String(
+        disk.raw('app.db').prepare("SELECT value FROM key_value WHERE key = 'matches'").get()
+          ?.value,
+      ),
+    ) as { lists: Record<string, { at: number; fixtures: { id: string }[] }> };
+
+  it('keeps a match with unsent actions when the scoring role is gone', async () => {
+    await phoneOf(2);
+    serve({ orgs: [org('o1', 'Harare League', ['PLAYER'])] });
+    await open('/score');
+    await act(() => jest.advanceTimersByTimeAsync(100));
+    expect(await screen.findByText('CAPS United')).toBeOnTheScreen();
+    expect(screen.getByText('2 to send')).toBeOnTheScreen();
+  });
+
+  it('keeps it when the organisation is gone, at the time of its own timezone', async () => {
+    await phoneOf(1);
+    serve({ orgs: [] });
+    await open('/score');
+    await act(() => jest.advanceTimersByTimeAsync(100));
+    expect(await screen.findByText('CAPS United')).toBeOnTheScreen();
+    expect(screen.getByText('15:00')).toBeOnTheScreen();
+    await press(/^Dynamos v CAPS United/);
+    expect(pathname()).toBe(`/scoring/o1/${TODAY.id}`);
+  });
+
+  it('lists a match with refused actions, and says so', async () => {
+    await phoneOf(1);
+    const { store } = await boot();
+    const [op] = await store.pending(TODAY.id, ME.id);
+    const at = Date.now();
+    await store.settle(
+      TODAY.id,
+      [{ opId: String(op?.opId), outcome: 'rejected', error: 'scoring.invalid' }],
+      null,
+      { sentAt: at, receivedAt: at },
+    );
+    serve({ orgs: [org('o1', 'Harare League', ['PLAYER'])] });
+    await open('/score');
+    expect(await screen.findByText('1 not accepted')).toBeOnTheScreen();
+  });
+
+  it('shows and saves only the latest answer, whichever comes last', async () => {
+    await phoneOf();
+    const answers: ((fixtures: unknown[]) => void)[] = [];
+    network.on(LISTS, () => new Promise((r) => answers.push((body) => r({ status: 200, body }))));
+    await open('/score');
+    await waitFor(() => expect(answers).toHaveLength(1));
+    jest.setSystemTime(NOW.getTime() + 5000);
+    await pull();
+    await waitFor(() => expect(answers).toHaveLength(2));
+    jest.setSystemTime(NOW.getTime() + 9000);
+    await act(async () => answers[1]?.([LATER]));
+    expect(await screen.findByText('Ngezi')).toBeOnTheScreen();
+    await act(async () => answers[0]?.([PAST]));
+    await act(() => jest.advanceTimersByTimeAsync(100));
+    expect(screen.getByText('Ngezi')).toBeOnTheScreen();
+    expect(screen.queryByText('Manica')).toBeNull();
+    expect(saved().lists.o1?.fixtures.map((f) => f.id)).toEqual([LATER.id]);
+    // As old as the question, not as the answer.
+    expect(saved().lists.o1?.at).toBe(NOW.getTime() + 5000);
+  });
+
+  it('goes on without the saved list when that cannot be read', async () => {
+    await phoneOf();
+    await open('/score');
+    await screen.findByText('Ngezi');
+    await screen.unmount();
+    disk.broken = /SELECT value.* matches/;
+    await open('/score');
+    expect(await screen.findByText('Ngezi')).toBeOnTheScreen();
+    expect(screen.getByText(/^This phone could not save or read/)).toBeOnTheScreen();
+  });
+
+  it('takes a damaged saved list for none', async () => {
+    await phoneOf();
+    disk
+      .raw('app.db')
+      .exec("INSERT OR REPLACE INTO key_value (key, value) VALUES ('matches', '{\"userId')");
+    await open('/score');
+    expect(await screen.findByText('Ngezi')).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['the list', /INTO key_value.* matches/],
+    ['a match for later', /INSERT INTO matches/],
+  ])('says so when it could not save %s', async (_, broken) => {
+    await phoneOf();
+    disk.broken = broken;
+    await open('/score');
+    expect(await screen.findByText('Ngezi')).toBeOnTheScreen();
+    expect(await screen.findByText(/^This phone could not save or read/)).toBeOnTheScreen();
+  });
+
+  it('says so when it cannot count what is unsent', async () => {
+    await phoneOf(1);
+    disk.broken = /FROM matches m/;
+    await open('/score');
+    expect(await screen.findByText(/^This phone could not save or read/)).toBeOnTheScreen();
+  });
+
+  it('says that the list failed when only a kept match is there', async () => {
+    await phoneOf(1);
+    network.down = true;
+    await open('/score');
+    expect(await screen.findByText('CAPS United')).toBeOnTheScreen();
+    expect(await screen.findByText(/^The list could not be updated/)).toBeOnTheScreen();
+    expect(screen.queryByText(/^Last updated/)).toBeNull();
+  });
+});
+
+describe('a match', () => {
+  const show = () => renderRouter('./app', { initialUrl: `/scoring/o1/${TODAY.id}` });
+
+  it('that is saved says how old it is when there is no connection', async () => {
+    await phoneOf(1);
+    jest.setSystemTime(NOW.getTime() + 60 * 60_000);
+    network.down = true;
+    await show();
+    const text = await screen.findByText(/^This match could not be updated/);
+    // The minutes: the hours are those of the phone's timezone.
+    expect(text.props.children).toMatch(/23 Dec, \d\d:00/);
+    expect(screen.getByText(/^Saved on this phone/)).toBeOnTheScreen();
+  });
+
+  it('that cannot be read says so, and can be tried again', async () => {
+    await phoneOf(1);
+    disk.broken = /FROM matches m/;
+    await show();
+    expect(await screen.findByText(/^This phone could not save or read/)).toBeOnTheScreen();
+    disk.broken = null;
+    await press('Try again');
+    expect(await screen.findByText(/^Saved on this phone/)).toBeOnTheScreen();
+  });
+
+  it('that cannot be saved is not called offline', async () => {
+    await phoneOf();
+    disk.broken = /INSERT INTO matches/;
+    await show();
+    expect(await screen.findByText(/^This phone could not save or read/)).toBeOnTheScreen();
+    expect(screen.queryByText(/is not saved on this phone yet/)).toBeNull();
+  });
+});
+
+describe('a repeated tap opens a screen once:', () => {
+  const twice = async (name: string | RegExp) => {
+    const button = screen.getByRole('button', { name });
+    await act(async () => {
+      button.props.onClick?.({ stopPropagation() {}, persist() {} });
+      button.props.onClick?.({ stopPropagation() {}, persist() {} });
+    });
+  };
+  it.each([
+    ['the sign-in page from the score tab', '/score', 'Log in', '/sign-in', false],
+    ['the sign-in page from the settings', '/settings', 'Log in', '/sign-in', false],
+    ['a match', '/score', /^Ngezi v/, `/scoring/o1/${LATER.id}`, true],
+  ])('%s', async (_, from, name, to, member) => {
+    if (member) await phoneOf();
+    await open(from);
+    await screen.findByRole('button', { name });
+    await twice(name);
+    expect(pathname()).toBe(to);
+    await act(async () => router.back());
+    expect(pathname()).toBe(from);
+  });
+});
+
+it('offers to try again when the saved sign-in cannot be read', async () => {
+  await phoneOf();
+  secure.failReads = true;
+  await open('/score');
+  expect(await screen.findByText(/^Your login could not be read/)).toBeOnTheScreen();
+  secure.failReads = false;
+  await press('Try again');
+  expect(await screen.findByText('Ngezi')).toBeOnTheScreen();
+});
+
+it('makes the tab bar higher for large text', async () => {
+  const size = jest.spyOn(Dimensions, 'get');
+  const height = async (fontScale: number) => {
+    size.mockReturnValue({ width: 360, height: 700, scale: 2, fontScale });
+    await open('/');
+    const bar = screen.container.queryAll(
+      (e) => e.props.role === 'tablist' || e.props.accessibilityRole === 'tablist',
+    )[0];
+    let node = bar;
+    while (node && StyleSheet.flatten(node.props.style)?.height === undefined) {
+      node = node.parent ?? undefined;
+    }
+    const found = StyleSheet.flatten(node?.props.style)?.height as number;
+    await screen.unmount();
+    return found;
+  };
+  const normal = await height(1);
+  expect(await height(1.6)).toBeGreaterThanOrEqual(normal + 8);
+  size.mockRestore();
+});
+
 describe('signing out', () => {
+  it('can be cancelled while it is sending, which stops that', async () => {
+    await phoneOf(2);
+    const SYNC = 'POST /orgs/*/scoring/fixtures/*/sync';
+    const normal = network.routes.get(SYNC);
+    let answer = (): void => {};
+    network.on(SYNC, async (request) => {
+      await new Promise<void>((r) => (answer = r));
+      return normal!(request);
+    });
+    await open('/settings');
+    await press('Log out');
+    await screen.findByText(/^2 actions/);
+    await press('Send now');
+    expect(screen.getByRole('button', { name: 'Delete them' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+    await press('Cancel');
+    expect(screen.queryByText(/^2 actions/)).toBeNull();
+    // Even an answer that says all was sent must not sign out any more.
+    await act(async () => answer());
+    await act(() => jest.advanceTimersByTimeAsync(30_000));
+    expect(screen.getByText('Logged in as Rudo Moyo')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Log out' })).toBeEnabled();
+    expect(network.sent('POST /orgs/*/scoring/fixtures/*/sync')).toHaveLength(1);
+  });
+
+  it('says so when the phone cannot look for unsent actions', async () => {
+    await phoneOf(1);
+    disk.broken = /COUNT/;
+    await open('/settings');
+    await press('Log out');
+    expect(await alertText()).toMatch(/^This phone could not save or read/);
+    expect(screen.getByText('Logged in as Rudo Moyo')).toBeOnTheScreen();
+  });
+
+  it('says so when not everything could be deleted', async () => {
+    await phoneOf(1);
+    await open('/settings');
+    await press('Log out');
+    await screen.findByText(/^1 action is/);
+    disk.broken = /DELETE FROM match_users/;
+    await press('Delete them');
+    expect(await screen.findByText(/^You are not logged in/)).toBeOnTheScreen();
+    expect(await alertText()).toMatch(/^This phone could not save or read/);
+  });
+
   it('with nothing unsent does not ask', async () => {
     await phoneOf();
     await open('/settings');
@@ -294,6 +549,13 @@ describe('settings', () => {
     phone.languages = ['fr', 'nd', 'en'];
     await open('/settings');
     expect(screen.getByText('Most text is still in English.')).toBeOnTheScreen();
+  });
+
+  it('say so when the language could not be saved', async () => {
+    await open('/settings');
+    disk.broken = /INTO key_value.* language/;
+    await fireEvent.press(screen.getByRole('radio', { name: 'English' }));
+    expect(await alertText()).toMatch(/^This phone could not save or read/);
   });
 
   it('change the language, and remember it', async () => {

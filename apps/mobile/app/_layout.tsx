@@ -7,7 +7,7 @@ import { useI18n } from '@/i18n';
 import { usePalette } from '@/theme';
 
 /** A link into the app still has the tabs behind it. */
-export const unstable_settings = { initialRouteName: '(tabs)' };
+export const unstable_settings = { anchor: '(tabs)' };
 
 export default function RootLayout() {
   const c = usePalette();

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatInZone, localDateTimeToUtc, localParts } from '../src/index';
 
 describe('formatInZone', () => {
@@ -65,4 +65,58 @@ describe('localParts', () => {
       time: '00:00',
     });
   });
+});
+
+describe('on an engine that ignores hourCycle', () => {
+  const Real = Intl.DateTimeFormat;
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** The functions as they are where `options` win over the hour cycle that was asked for. */
+  async function withClock(options: Intl.DateTimeFormatOptions) {
+    vi.stubGlobal('Intl', {
+      ...Intl,
+      DateTimeFormat: function (locale: string, asked: Intl.DateTimeFormatOptions) {
+        return new Real(locale, { ...asked, hourCycle: undefined, ...options });
+      },
+    });
+    vi.resetModules();
+    return import('../src/time');
+  }
+
+  it.each([
+    ['a 12-hour clock', { hour12: true }],
+    ['a clock that writes midnight as 24', { hourCycle: 'h24' }],
+  ] as const)('is right with %s', async (_, options) => {
+    const time = await withClock(options);
+    const at = (iso: string) => time.localParts(new Date(iso), 'Africa/Harare');
+    expect(at('2027-03-06T13:00:00Z')).toEqual({ date: '2027-03-06', time: '15:00' });
+    expect(at('2027-03-06T01:05:00Z')).toEqual({ date: '2027-03-06', time: '03:05' });
+    expect(at('2027-03-06T10:30:00Z')).toEqual({ date: '2027-03-06', time: '12:30' });
+    expect(at('2027-03-05T22:00:00Z')).toEqual({ date: '2027-03-06', time: '00:00' });
+    const utc = (clock: string) =>
+      time.localDateTimeToUtc('2027-03-06', clock, 'Africa/Harare').toISOString();
+    expect(utc('15:00')).toBe('2027-03-06T13:00:00.000Z');
+    expect(utc('00:00')).toBe('2027-03-05T22:00:00.000Z');
+    expect(utc('12:00')).toBe('2027-03-06T10:00:00.000Z');
+  });
+});
+
+it('makes one formatter for each timezone, as they are slow to make', async () => {
+  const Real = Intl.DateTimeFormat;
+  const made = vi.fn();
+  vi.stubGlobal('Intl', {
+    ...Intl,
+    DateTimeFormat: function (...args: ConstructorParameters<typeof Real>) {
+      made();
+      return new Real(...args);
+    },
+  });
+  vi.resetModules();
+  const time = await import('../src/time');
+  for (let hour = 10; hour < 20; hour++) {
+    time.localParts(new Date(`2027-03-06T${hour}:00:00Z`), 'Africa/Harare');
+    time.localParts(new Date(`2027-03-06T${hour}:00:00Z`), 'UTC');
+  }
+  expect(made).toHaveBeenCalledTimes(2);
+  vi.unstubAllGlobals();
 });

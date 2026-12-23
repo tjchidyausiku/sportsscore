@@ -79,7 +79,11 @@ function BootFailure({ error, onRetry }: { error: Error; onRetry: () => void }) 
 function Running({ app, children }: { app: Booted; children: ReactNode }) {
   const { store, kv, session, scoring, language } = app;
   /** The question at sign-out, while it is on screen. */
-  const [asking, setAsking] = useState<{ unsent: number; done: () => void } | null>(null);
+  const [asking, setAsking] = useState<{
+    unsent: number;
+    done: () => void;
+    fail: (err: unknown) => void;
+  } | null>(null);
 
   useEffect(() => {
     void session.refreshProfile();
@@ -93,11 +97,11 @@ function Running({ app, children }: { app: Booted; children: ReactNode }) {
     const { user } = session.state();
     const unsent = user ? await store.unsentCount(user.id) : 0;
     if (unsent === 0) return session.end();
-    return new Promise<void>((done) => setAsking({ unsent, done }));
+    return new Promise<void>((done, fail) => setAsking({ unsent, done, fail }));
   }, [session, store]);
 
   const rememberLanguage = useCallback(
-    (choice: LanguageChoice) => void kv.set('language', choice),
+    (choice: LanguageChoice) => kv.set('language', choice),
     [kv],
   );
   const value = useMemo<App>(() => ({ ...app, signOut }), [app, signOut]);
@@ -112,9 +116,10 @@ function Running({ app, children }: { app: Booted; children: ReactNode }) {
             session={session}
             store={store}
             scoring={scoring}
-            onClose={() => {
+            onClose={(failure) => {
               setAsking(null);
-              asking.done();
+              if (failure === undefined) asking.done();
+              else asking.fail(failure);
             }}
           />
         )}
@@ -132,12 +137,17 @@ function useApp(): App {
 export interface SessionView extends SessionState {
   user: Me | null;
   orgs: OrgWithRoles[];
-  /** Rejects with an ApiError, whose message is an i18n key. */
+  /** Rejects with an ApiError, whose message is an i18n key; else the phone could not save it. */
   signIn(email: string, password: string): Promise<void>;
-  /** Asks first when something is unsent. Resolves when that is settled, either way. */
+  /**
+   * Asks first when something is unsent. Resolves when that is settled, either way. Rejects
+   * when the phone could not look, or could not delete everything.
+   */
   signOut(): Promise<void>;
   /** Asks the server again who the user is and what they may do. Never rejects. */
   refreshProfile(): Promise<void>;
+  /** Tries again after `unreadable`. Rejects when the phone's database fails. */
+  restore(): Promise<void>;
   api: ApiClient;
 }
 
@@ -150,6 +160,7 @@ export function useSession(): SessionView {
       signIn: session.signIn,
       signOut,
       refreshProfile: session.refreshProfile,
+      restore: session.restore,
       api: session.api,
     }),
     [state, session, signOut],

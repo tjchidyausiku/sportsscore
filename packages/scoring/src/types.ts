@@ -104,9 +104,9 @@ export interface ScoringStore {
   discardUnsent(userId: string): Promise<void>;
   /**
    * Forgets this user's matches that nothing has touched for longer than this, except those
-   * with an unsent operation or a problem of any user.
+   * with an unsent operation or a problem of any user. Null: the matches of every user.
    */
-  purge(userId: string, olderThanDays: number): Promise<void>;
+  purge(userId: string | null, olderThanDays: number): Promise<void>;
 }
 
 export interface ClockState {

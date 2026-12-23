@@ -35,6 +35,7 @@ export function isPair(value: unknown): value is TokenPair {
 }
 
 export interface TokenStore {
+  /** Null when there are none, or damaged ones. Rejects when SecureStore cannot be read now. */
   read(): Promise<Tokens | null>;
   /**
    * Makes these the saved ones; null deletes them. Never fails: what could not be saved is
@@ -69,7 +70,12 @@ export function createTokenStore(): TokenStore {
   return {
     async read() {
       const text = await SecureStore.getItemAsync(KEY, OPTIONS);
-      return text === null ? null : (JSON.parse(text) as Tokens);
+      try {
+        const found: unknown = text === null ? null : JSON.parse(text);
+        return isPair(found) ? (found as Tokens) : null;
+      } catch {
+        return null;
+      }
     },
     save(tokens) {
       wanted = tokens;

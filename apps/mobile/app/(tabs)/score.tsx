@@ -11,7 +11,7 @@ import { useOnline } from '@/useOnline';
 
 export default function Score() {
   const { user } = useSession();
-  return user ? <Matches /> : <SignInPrompt />;
+  return user ? <Matches key={user.id} /> : <SignInPrompt />;
 }
 
 function Matches() {
@@ -19,7 +19,7 @@ function Matches() {
   const c = usePalette();
   const { orgs } = useSession();
   const list = useMatches();
-  const { days, unsent, updating, refresh } = list;
+  const { days, unsent, problems, updating, refresh } = list;
 
   const heading = ({ when, date }: MatchDay) =>
     when === 'date' ? writeDate(locale, date) : t(`mobile.matches.${when}`);
@@ -32,7 +32,7 @@ function Matches() {
         contentContainerStyle={{ flexGrow: 1, paddingBottom: GAP }}
         refreshControl={
           <RefreshControl
-            refreshing={updating && list.updatedAt !== null}
+            refreshing={updating && (list.updatedAt !== null || days.length > 0)}
             onRefresh={refresh}
             tintColor={c.link}
             colors={[c.link]}
@@ -51,6 +51,7 @@ function Matches() {
           <MatchRow
             match={item}
             unsent={unsent.get(item.fixture.id) ?? 0}
+            problems={problems.get(item.fixture.id) ?? 0}
             showOrg={orgs.length > 1}
           />
         )}
@@ -60,21 +61,29 @@ function Matches() {
 }
 
 /** How old the list is, and whether it could be updated. */
-function Freshness({ list: { updatedAt, failed } }: { list: MatchList }) {
+function Freshness({ list }: { list: MatchList }) {
+  const { updatedAt, days, broken } = list;
   const { t, locale } = useI18n();
   const online = useOnline();
-  if (updatedAt === null) return null;
+  // An empty page says itself that nothing was received.
+  const failed = list.failed && (updatedAt !== null || days.length > 0);
+  if (updatedAt === null && !failed && !broken) return null;
   return (
     <View style={{ gap: 10, paddingHorizontal: GAP, paddingVertical: 12 }}>
+      {broken && <Banner tone="error" text={t('mobile.storageFailed')} />}
       {failed && (
         <Banner
           tone="warning"
-          text={t(online ? 'mobile.matches.updateFailed' : 'mobile.matches.offline')}
+          text={t(
+            online || updatedAt === null ? 'mobile.matches.updateFailed' : 'mobile.matches.offline',
+          )}
         />
       )}
-      <Text kind="small" muted>
-        {t('mobile.matches.updated', { time: writeMoment(locale, updatedAt) })}
-      </Text>
+      {updatedAt !== null && (
+        <Text kind="small" muted>
+          {t('mobile.matches.updated', { time: writeMoment(locale, updatedAt) })}
+        </Text>
+      )}
     </View>
   );
 }

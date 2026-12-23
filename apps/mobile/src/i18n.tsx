@@ -9,7 +9,8 @@ interface I18n {
   t: Translator;
   locale: Locale;
   choice: LanguageChoice;
-  setChoice(choice: LanguageChoice): void;
+  /** Rejects when the choice could not be saved; it counts until the app ends then. */
+  setChoice(choice: LanguageChoice): Promise<void>;
 }
 
 type PhoneLocales = readonly { languageCode: string | null }[];
@@ -29,7 +30,7 @@ const Context = createContext<I18n | null>(null);
 
 export function I18nProvider(props: {
   initial: LanguageChoice;
-  onChoice: (choice: LanguageChoice) => void;
+  onChoice: (choice: LanguageChoice) => Promise<void>;
   children: ReactNode;
 }) {
   const { initial, onChoice, children } = props;
@@ -43,7 +44,7 @@ export function I18nProvider(props: {
       choice,
       setChoice(next) {
         setChoice(next);
-        onChoice(next);
+        return onChoice(next);
       },
     }),
     [locale, choice, onChoice],
@@ -60,9 +61,18 @@ export function useI18n(): I18n {
 /** Day first, as in Southern Africa; other languages follow their own locale. */
 const tag = (locale: Locale): string => (locale === 'en' ? 'en-GB' : locale);
 
+/** Kept, as formatters are slow to make and a list needs one for every row. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function formatter(kind: string, locale: Locale, options: Intl.DateTimeFormatOptions) {
+  const key = `${kind} ${locale}`;
+  const made = formatters.get(key) ?? new Intl.DateTimeFormat(tag(locale), options);
+  formatters.set(key, made);
+  return made;
+}
+
 /** A calendar date (YYYY-MM-DD): "Sun 27 Dec". */
 export const writeDate = (locale: Locale, date: string): string =>
-  new Intl.DateTimeFormat(tag(locale), {
+  formatter('date', locale, {
     weekday: 'short',
     day: 'numeric',
     month: 'short',

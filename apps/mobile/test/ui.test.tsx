@@ -1,27 +1,49 @@
 import { createLiveClient, type LiveMatch } from '@ss/sdk/live';
-import { fireEvent, render, renderHook, screen } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
+import { HeaderHeightContext } from 'expo-router/react-navigation';
+import { renderRouter } from 'expo-router/testing-library';
+import { DeviceEventEmitter, Platform, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { usePublicApi } from '@/api/public';
-import { Banner, Button, ConfirmSheet, Empty, ListRow, TeamBadge } from '@/ui';
+import { I18nProvider } from '@/i18n';
+import { MatchRow } from '@/scoring/MatchRow';
+import { Banner, Button, ConfirmSheet, Empty, ListRow, Screen, TeamBadge, Text } from '@/ui';
 import { network } from './fakes';
+import { fixture, ORG } from './server';
 
-const size = (style: unknown) => StyleSheet.flatten(style as never) as { minHeight?: number };
+const METRICS = {
+  frame: { x: 0, y: 0, width: 320, height: 640 },
+  insets: { top: 0, left: 0, right: 0, bottom: 34 },
+};
+const size = (style: unknown) =>
+  StyleSheet.flatten(style as never) as { minHeight?: number; minWidth?: number };
 
 it('gives everything that can be pressed at least 48 by 48', async () => {
-  await render(
-    <>
-      <Button label="Go" onPress={() => {}} />
-      <ListRow title="Row" onPress={() => {}} />
-      <Banner tone="info" text="Hello" action={{ label: 'Act', onPress: () => {} }} />
-      <Empty title="None" text="Nothing" action={{ label: 'Do', onPress: () => {} }} />
-    </>,
+  jest.useFakeTimers({ now: new Date('2026-12-23T12:00:00.000Z') });
+  await renderRouter(
+    {
+      index: () => (
+        <I18nProvider initial="en" onChoice={async () => {}}>
+          <Button label="Go" onPress={() => {}} />
+          <ListRow title="Row" onPress={() => {}} />
+          <Banner tone="info" text="Hello" action={{ label: 'Act', onPress: () => {} }} />
+          <Empty title="None" text="Nothing" action={{ label: 'Do', onPress: () => {} }} />
+          <MatchRow
+            match={{ org: ORG, fixture: fixture('f', 'A', 'B', '2026-12-23T13:00:00Z') }}
+            unsent={0}
+            problems={0}
+            showOrg={false}
+          />
+        </I18nProvider>
+      ),
+    },
+    { initialUrl: '/' },
   );
   const buttons = screen.getAllByRole('button');
-  expect(buttons).toHaveLength(4);
+  expect(buttons).toHaveLength(5);
   for (const button of buttons) {
     expect(size(button.props.style).minHeight).toBeGreaterThanOrEqual(48);
-    expect(button.props.style).toBeDefined();
+    expect(size(button.props.style).minWidth).toBeGreaterThanOrEqual(48);
   }
 });
 
@@ -71,12 +93,7 @@ it('asks the public API without an account, with the credential of the phone if 
 it('asks with every choice, and cancels on the back button', async () => {
   const onCancel = jest.fn();
   await render(
-    <SafeAreaProvider
-      initialMetrics={{
-        frame: { x: 0, y: 0, width: 320, height: 640 },
-        insets: { top: 0, left: 0, right: 0, bottom: 34 },
-      }}
-    >
+    <SafeAreaProvider initialMetrics={METRICS}>
       <ConfirmSheet
         visible
         title="Sure?"
@@ -97,6 +114,37 @@ it('asks with every choice, and cancels on the back button', async () => {
   if (!modal) throw new Error('No sheet');
   await fireEvent(modal, 'requestClose');
   expect(onCancel).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a page clear of the keyboard on Android, below a header too', async () => {
+  const os = jest.replaceProperty(Platform, 'OS', 'android');
+  await render(
+    <SafeAreaProvider initialMetrics={METRICS}>
+      <HeaderHeightContext.Provider value={80}>
+        <Screen>
+          <Text>Form</Text>
+        </Screen>
+      </HeaderHeightContext.Provider>
+    </SafeAreaProvider>,
+  );
+  const [around] = screen.container.queryAll((element) => element.props.onLayout !== undefined);
+  if (!around) throw new Error('Nothing keeps the page clear of the keyboard');
+  // 560 high under a header of 80, so it ends at 640; the keyboard starts at 340.
+  await fireEvent(around, 'layout', {
+    persist() {},
+    nativeEvent: { layout: { x: 0, y: 0, width: 320, height: 560 } },
+  });
+  await act(async () =>
+    DeviceEventEmitter.emit('keyboardDidShow', {
+      duration: 0,
+      endCoordinates: { screenX: 0, screenY: 340, width: 320, height: 300 },
+    }),
+  );
+  const padded = screen.container.queryAll(
+    (e) => (StyleSheet.flatten(e.props.style) as { paddingBottom?: number })?.paddingBottom === 300,
+  );
+  expect(padded).toHaveLength(1);
+  os.restore();
 });
 
 it('finds the live client of the SDK through its package exports', () => {

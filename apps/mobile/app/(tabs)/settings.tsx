@@ -5,7 +5,7 @@ import { View } from 'react-native';
 import { useSession } from '@/AppProvider';
 import { useI18n, type LanguageChoice } from '@/i18n';
 import { usePalette } from '@/theme';
-import { Button, Icon, ListRow, Screen, Text } from '@/ui';
+import { Banner, Button, Icon, ListRow, Screen, Text } from '@/ui';
 
 const LANGUAGES: { choice: LanguageChoice; label: string }[] = [
   { choice: 'system', label: 'mobile.settings.languageSystem' },
@@ -20,18 +20,28 @@ export default function Settings() {
   const router = useRouter();
   const { user, signOut } = useSession();
   const [leaving, setLeaving] = useState(false);
+  /** The phone could not save or read something. */
+  const [broken, setBroken] = useState(false);
+
+  /** For what fails only when the phone's database does. */
+  async function attempt(task: () => Promise<void>): Promise<void> {
+    setBroken(false);
+    try {
+      await task();
+    } catch {
+      setBroken(true);
+    }
+  }
 
   async function leave(): Promise<void> {
     setLeaving(true);
-    try {
-      await signOut();
-    } finally {
-      setLeaving(false);
-    }
+    await attempt(signOut);
+    setLeaving(false);
   }
 
   return (
     <Screen>
+      {broken && <Banner tone="error" text={t('mobile.storageFailed')} />}
       <Section title={t('mobile.settings.account')}>
         <Text>
           {user
@@ -46,7 +56,7 @@ export default function Settings() {
             onPress={() => void leave()}
           />
         ) : (
-          <Button label={t('auth.login')} onPress={() => router.push('/sign-in')} />
+          <Button label={t('auth.login')} onPress={() => router.navigate('/sign-in')} />
         )}
       </Section>
 
@@ -58,7 +68,7 @@ export default function Settings() {
               key={language.choice}
               title={t(language.label)}
               checked={choice === language.choice}
-              onPress={() => setChoice(language.choice)}
+              onPress={() => void attempt(() => setChoice(language.choice))}
               trailing={
                 choice === language.choice && <Icon name="checkmark-circle" color={c.link} />
               }

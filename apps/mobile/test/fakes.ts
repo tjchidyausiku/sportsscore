@@ -9,17 +9,24 @@ import type { NetworkState } from 'expo-network';
 const databases = new Map<string, DatabaseSync>();
 
 function adapt(db: DatabaseSync): SqlDb {
+  const check = (source: string, params: SqlValue[] = []) => {
+    if (disk.broken?.test(`${source} ${params.join(' ')}`)) throw new Error('disk I/O error');
+  };
   const self: SqlDb = {
     async execAsync(source) {
+      check(source);
       db.exec(source);
     },
     async runAsync(source: string, params: SqlValue[]) {
+      check(source, params);
       return db.prepare(source).run(...params);
     },
     async getFirstAsync<T>(source: string, params: SqlValue[]) {
+      check(source, params);
       return (db.prepare(source).get(...params) ?? null) as T | null;
     },
     async getAllAsync<T>(source: string, params: SqlValue[]) {
+      check(source, params);
       return db.prepare(source).all(...params) as T[];
     },
     async withTransactionAsync(task) {
@@ -38,6 +45,8 @@ function adapt(db: DatabaseSync): SqlDb {
 
 /** The files of the phone: they outlive a restart of the app, but not a test. */
 export const disk = {
+  /** Statements that match this, parameters included, fail. */
+  broken: null as RegExp | null,
   raw(name: string): DatabaseSync {
     const db = databases.get(name) ?? new DatabaseSync(':memory:');
     databases.set(name, db);
@@ -62,6 +71,7 @@ export const disk = {
 export const secure = {
   items: new Map<string, string>(),
   failWrites: false,
+  failReads: false,
   /** Writes wait for this. */
   busy: Promise.resolve(),
 };
@@ -129,8 +139,10 @@ export async function fakeFetch(url: string, init: RequestInit): Promise<Respons
 
 export function resetFakes(): void {
   databases.clear();
+  disk.broken = null;
   secure.items.clear();
   secure.failWrites = false;
+  secure.failReads = false;
   secure.busy = Promise.resolve();
   phone.languages = ['en'];
   network.routes.clear();

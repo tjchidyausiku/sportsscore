@@ -1,5 +1,12 @@
 import type { ScoringStore } from '@ss/scoring';
-import { ApiError, createApiClient, type ApiClient, type Me, type OrgWithRoles } from '@ss/sdk';
+import {
+  ApiError,
+  createApiClient,
+  type ApiClient,
+  type Me,
+  type OrgWithRoles,
+  type TokenPair,
+} from '@ss/sdk';
 import { limitedFetch, noAnswer } from '@/api/http';
 import type { KeyValue } from '@/db/key-value';
 import { createTokenStore, isPair, toTokens, type Tokens } from './tokens';
@@ -9,11 +16,23 @@ const KEEP_DAYS = 14;
 /** For `purge`: everything, also what a clock that was set back since then calls the future. */
 const KEEP_NOTHING = -3650;
 
+/** Somebody's session ended without them asking for it. */
+export interface Expired {
+  userId: string;
+  /** Their actions that were still on the phone. */
+  unsent: number;
+}
+
 export interface SessionState {
   user: Me | null;
   orgs: OrgWithRoles[];
-  /** Set when the server ended the session, until the next sign-in or sign-out. */
-  expired: { unsent: number } | null;
+  /**
+   * Kept until that user signs in again. When another user does, it is kept only if something
+   * of the first one is unsent.
+   */
+  expired: Expired | null;
+  /** The phone would not show the saved tokens. `restore` tries again. */
+  unreadable: boolean;
 }
 
 export interface Session {
@@ -21,13 +40,22 @@ export interface Session {
   api: ApiClient;
   state(): SessionState;
   subscribe(listener: () => void): () => void;
-  /** Reads what the phone remembers. Needs no connection. */
+  /** Reads what the phone remembers. Needs no connection. Rejects when the database fails. */
   restore(): Promise<void>;
-  /** Rejects with an ApiError, whose message is an i18n key. */
+  /**
+   * Rejects with an ApiError, whose message is an i18n key; with another error when the phone
+   * could not save it. Takes the place of whoever is signed in.
+   */
   signIn(email: string, password: string): Promise<void>;
-  /** Signs out on this phone at once. Unsent actions stay: ask about them first. */
+  /**
+   * Signs out on this phone at once. Unsent actions stay: ask about them first. Rejects when
+   * something could not be deleted; the user is signed out then too.
+   */
   end(): Promise<void>;
-  /** Asks the server for the user and the organisations; without an answer nothing changes. */
+  /**
+   * Asks the server for the user and the organisations; without an answer nothing changes.
+   * Never rejects.
+   */
   refreshProfile(): Promise<void>;
   /** A token that is valid for a minute at least; null when signed out. Rejects without an answer. */
   accessToken(): Promise<string | null>;
@@ -41,7 +69,14 @@ interface Profile {
   orgs: OrgWithRoles[];
 }
 
-const SIGNED_OUT: SessionState = { user: null, orgs: [], expired: null };
+const SIGNED_OUT: SessionState = { user: null, orgs: [], expired: null, unreadable: false };
+
+/** Runs every step, also after one failed; then rejects with the first failure. */
+async function all(...steps: (() => Promise<unknown>)[]): Promise<void> {
+  const failures: unknown[] = [];
+  for (const step of steps) await step().catch((err: unknown) => failures.push(err));
+  if (failures.length > 0) throw failures[0];
+}
 
 export function createSession(deps: {
   store: ScoringStore;
@@ -70,13 +105,36 @@ export function createSession(deps: {
     return { user, orgs };
   }
 
-  /** Forgets the user, but not what they logged. */
-  async function forget(next: SessionState): Promise<void> {
+  /** Forgets who is signed in, but not what they logged. */
+  async function forget(expired: Expired | null): Promise<void> {
     tokens = null;
-    setState(next);
+    setState({ ...SIGNED_OUT, expired });
     await saved.save(null);
-    await kv.remove('profile', 'matches', 'expired');
+    await all(
+      () => kv.remove('profile', 'matches', 'expired'),
+      async () => expired && kv.set('expired', expired),
+    );
   }
+
+  /** As `forget`, and the matches too: squads hold children's names. What is unsent stays. */
+  async function leave(user: Me | null, expired: Expired | null): Promise<void> {
+    const old = tokens;
+    await all(
+      () => forget(expired),
+      async () => user && store.purge(user.id, KEEP_NOTHING),
+      async () => old && tellServer(old),
+    );
+  }
+
+  /** Ends the session on the server, if it can be reached. */
+  function tellServer({ refreshToken }: TokenPair): void {
+    clientWith(null)
+      .auth.logout(refreshToken)
+      .catch(() => {});
+  }
+
+  /** Not knowing how many must not keep a dead session alive. */
+  const unsentOf = (userId: string) => store.unsentCount(userId).catch(() => 0);
 
   /**
    * One at a time for the whole app: the API takes a refresh token once, so of two at the same
@@ -111,11 +169,14 @@ export function createSession(deps: {
     return fresh.accessToken;
   }
 
+  /** Whose tokens the phone would not show. */
+  const unreadableUser = async (): Promise<Me | null> =>
+    (await kv.get<Profile>('profile').catch(() => null))?.user ?? null;
+
   /** The server ended the session. */
   async function expire(): Promise<void> {
-    const unsent = state.user ? await store.unsentCount(state.user.id) : 0;
-    await forget({ ...SIGNED_OUT, expired: { unsent } });
-    await kv.set('expired', { unsent });
+    const { user } = state;
+    await forget(user && { userId: user.id, unsent: await unsentOf(user.id) });
   }
 
   async function accessToken(): Promise<string | null> {
@@ -141,26 +202,33 @@ export function createSession(deps: {
     },
 
     async restore() {
+      if (tokens) return;
+      // Whoever they belong to. If it fails, the next start tries again.
+      await store.purge(null, KEEP_DAYS).catch(() => {});
       const [profile, expired] = await Promise.all([
         kv.get<Profile>('profile'),
-        kv.get<{ unsent: number }>('expired'),
+        kv.get<Expired>('expired'),
       ]);
       let found: Tokens | null;
       try {
         found = await saved.read();
       } catch {
-        // Unreadable now is not gone: keep all for the next start.
+        // Unreadable now is not gone: keep all.
+        setState({ ...SIGNED_OUT, expired, unreadable: true });
         return;
       }
-      if (!profile || !isPair(found)) {
+      if (tokens) return;
+      if (profile && found) {
+        tokens = found;
+        setState({ ...profile, expired, unreadable: false });
+      } else if (profile) {
+        // The phone lost the tokens, as when its lock is reset.
+        const { id } = profile.user;
+        await forget({ userId: id, unsent: await unsentOf(id) });
+      } else {
         // An iPhone keeps SecureStore when the app is deleted: such tokens are nobody's.
-        await forget({ ...SIGNED_OUT, expired });
-        if (expired) await kv.set('expired', expired);
-        return;
+        await forget(expired);
       }
-      tokens = found;
-      setState({ ...profile, expired: null });
-      await store.purge(profile.user.id, KEEP_DAYS);
     },
 
     async signIn(email, password) {
@@ -171,31 +239,38 @@ export function createSession(deps: {
       try {
         profile = await loadProfile(clientWith(pair.accessToken));
       } catch (err) {
-        clientWith(null)
-          .auth.logout(pair.refreshToken)
-          .catch(() => {});
+        tellServer(pair);
         throw err;
       }
+      const { id } = profile.user;
+      const before = state.user ?? (state.unreadable ? await unreadableUser() : null);
+      let { expired } = state;
+      if (before && before.id !== id) {
+        const unsent = await unsentOf(before.id);
+        if (unsent > 0) expired = { userId: before.id, unsent };
+      }
+      if (expired && (expired.userId === id || expired.unsent === 0)) expired = null;
+      // What cannot be deleted now is replaced below, or deleted at a later start.
+      if (before && before.id !== id) await leave(before, expired).catch(() => {});
+      else if (tokens) tellServer(tokens);
+      // From here on a refresh for the old tokens saves nothing more.
+      tokens = null;
       const fresh = toTokens(pair, askedAt);
       await saved.save(fresh);
-      await kv.set('profile', profile);
-      await kv.remove('expired');
+      try {
+        await kv.set('profile', profile);
+        if (expired) await kv.set('expired', expired);
+        else await kv.remove('expired');
+      } catch (err) {
+        tellServer(pair);
+        await forget(expired).catch(() => {});
+        throw err;
+      }
       tokens = fresh;
-      setState({ ...profile, expired: null });
+      setState({ ...profile, expired, unreadable: false });
     },
 
-    async end() {
-      const { user } = state;
-      const old = tokens;
-      await forget(SIGNED_OUT);
-      // Squads hold children's names. A match with something unsent stays.
-      if (user) await store.purge(user.id, KEEP_NOTHING);
-      if (old) {
-        clientWith(null)
-          .auth.logout(old.refreshToken)
-          .catch(() => {});
-      }
-    },
+    end: () => leave(state.user, state.expired),
 
     async refreshProfile() {
       const before = tokens && state.user?.id;
@@ -207,9 +282,10 @@ export function createSession(deps: {
         return;
       }
       if (state.user?.id !== before || profile.user.id !== before) return;
-      await kv.set('profile', profile);
-      if (state.user?.id === before) setState({ ...profile, expired: null });
-      else await kv.remove('profile');
+      // Not saved is no harm: it is asked for again at every start.
+      await kv.set('profile', profile).catch(() => {});
+      // Whoever signed out meanwhile has also had it deleted, after it was saved.
+      if (state.user?.id === before) setState({ ...state, ...profile });
     },
 
     accessToken,

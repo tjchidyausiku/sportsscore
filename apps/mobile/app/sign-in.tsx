@@ -25,7 +25,7 @@ export default function SignIn() {
     try {
       await signIn(email.trim(), secret);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'errors.unknown');
+      setError(err instanceof ApiError ? err.message : 'mobile.storageFailed');
       setBusy(false);
       return;
     }

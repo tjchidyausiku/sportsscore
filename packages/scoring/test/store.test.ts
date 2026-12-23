@@ -449,6 +449,22 @@ describe('purge', () => {
     expect(await store.problems('problem')).toHaveLength(1);
   });
 
+  it('without a user clears the old matches of everybody', async () => {
+    const { store, time } = await newStore();
+    await store.savePack('u1', 'org', packOf('one'), time.quick());
+    await store.savePack('u2', 'org', packOf('two'), time.quick());
+    await store.savePack('u2', 'org', packOf('unsent'), time.quick());
+    await store.add('u2', 'unsent', goal());
+    time.at += 14 * DAY + 1;
+    await store.savePack('u2', 'org', packOf('fresh'), time.quick());
+    await store.purge(null, 14);
+    expect(await store.pack('one')).toBeNull();
+    expect(await store.pack('two')).toBeNull();
+    const left = (await store.packs('u2')).map((p) => p.fixture.id).sort();
+    expect(left).toEqual(['fresh', 'unsent']);
+    expect(await store.pending('unsent')).toHaveLength(1);
+  });
+
   it('a match that was scored lately counts as touched', async () => {
     const { store, time } = await newStore();
     await store.savePack('u1', 'org', packOf(), time.quick());

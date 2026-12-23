@@ -5,8 +5,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** How far the list looks back and ahead. */
 const LIST_DAYS = 7;
 
+/** What a match shows of its organisation, which may be one that the user has left. */
+export type MatchOrg = Pick<OrgWithRoles, 'id' | 'name' | 'timezone'>;
+
 export interface ListedMatch {
-  org: OrgWithRoles;
+  org: MatchOrg;
   fixture: ScoringFixture;
 }
 
@@ -28,7 +31,7 @@ const addDays = (date: string, days: number): string =>
   new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 
 /** The days to ask the API for. */
-export function listRange(org: OrgWithRoles, now: number): { from: string; to: string } {
+export function listRange(org: MatchOrg, now: number): { from: string; to: string } {
   const { date } = localParts(new Date(now), org.timezone);
   return { from: addDays(date, -LIST_DAYS), to: addDays(date, LIST_DAYS) };
 }
@@ -36,12 +39,15 @@ export function listRange(org: OrgWithRoles, now: number): { from: string; to: s
 /** Today first, then the days to come, then past days with the latest first. */
 export function groupMatches(matches: readonly ListedMatch[], now: number): MatchDay[] {
   const days = new Map<string, MatchDay & { order: number }>();
+  /** By timezone. */
+  const todays = new Map<string, string>();
   const byKickoff = [...matches].sort(
     (a, b) => Date.parse(a.fixture.kickoffAt) - Date.parse(b.fixture.kickoffAt),
   );
   for (const match of byKickoff) {
     const { timezone } = match.org;
-    const today = localParts(new Date(now), timezone).date;
+    const today = todays.get(timezone) ?? localParts(new Date(now), timezone).date;
+    todays.set(timezone, today);
     const { date } = localParts(new Date(match.fixture.kickoffAt), timezone);
     const away = Math.round((Date.parse(date) - Date.parse(today)) / DAY_MS);
     const when =

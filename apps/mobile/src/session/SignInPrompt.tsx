@@ -1,13 +1,15 @@
 import { useRouter } from 'expo-router';
+import { useState } from 'react';
 import { useSession } from '@/AppProvider';
 import { useI18n } from '@/i18n';
-import { Banner, Empty, Screen } from '@/ui';
+import { Banner, Button, Empty, Screen } from '@/ui';
 
 /** Says that the server ended the session, and what is still on the phone. */
 export function ExpiredNotice() {
   const { t } = useI18n();
-  const { expired } = useSession();
-  if (!expired) return null;
+  const { user, expired } = useSession();
+  // It may be about somebody else than who is signed in now.
+  if (user || !expired) return null;
   const { unsent } = expired;
   const key =
     unsent === 0
@@ -22,6 +24,29 @@ export function ExpiredNotice() {
 export function SignInPrompt() {
   const { t } = useI18n();
   const router = useRouter();
+  const { unreadable, restore } = useSession();
+  const [broken, setBroken] = useState(false);
+
+  const tryAgain = () => {
+    setBroken(false);
+    restore().catch(() => setBroken(true));
+  };
+  const logIn = { label: t('auth.login'), onPress: () => router.navigate('/sign-in') };
+
+  if (unreadable) {
+    return (
+      <Screen>
+        {broken && <Banner tone="error" text={t('mobile.storageFailed')} />}
+        <Empty
+          icon="alert-circle-outline"
+          title={t('mobile.signIn.unreadable')}
+          text={t('mobile.signIn.unreadableText')}
+          action={{ label: t('mobile.tryAgain'), onPress: tryAgain }}
+        />
+        <Button kind="secondary" {...logIn} />
+      </Screen>
+    );
+  }
   return (
     <Screen>
       <ExpiredNotice />
@@ -29,7 +54,7 @@ export function SignInPrompt() {
         icon="stopwatch-outline"
         title={t('mobile.signIn.promptTitle')}
         text={t('mobile.signIn.promptText')}
-        action={{ label: t('auth.login'), onPress: () => router.push('/sign-in') }}
+        action={logIn}
       />
     </Screen>
   );

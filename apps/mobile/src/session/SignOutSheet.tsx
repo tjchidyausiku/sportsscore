@@ -1,5 +1,5 @@
 import type { ScoringStore, SyncOutcome } from '@ss/scoring';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useI18n } from '@/i18n';
 import type { ScoringSync } from '@/scoring/sync';
 import { ConfirmSheet } from '@/ui';
@@ -19,37 +19,47 @@ export function SignOutSheet(props: {
   session: Session;
   store: ScoringStore;
   scoring: ScoringSync;
-  /** Signed out or not: the question is settled. */
-  onClose: () => void;
+  /** Signed out or not: the question is settled. With what could not be deleted, if anything. */
+  onClose: (failure?: unknown) => void;
 }) {
   const { session, store, scoring, onClose } = props;
   const { t } = useI18n();
   const [unsent, setUnsent] = useState(props.unsent);
-  const [working, setWorking] = useState<'send' | 'delete' | null>(null);
+  const [working, setWorking] = useState<'send' | 'delete' | 'leave' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  /** Ends the sending. */
+  const cancel = useRef(new AbortController());
+
   async function carryOut(choice: 'send' | 'delete', task: () => Promise<string | null>) {
+    const { signal } = (cancel.current = new AbortController());
     setWorking(choice);
     setError(null);
     let failure: string | null;
     try {
       failure = await task();
-    } catch {
-      failure = 'errors.unknown';
+    } catch (err) {
+      if (!signal.aborted && !session.state().user) return onClose(err);
+      failure = 'mobile.storageFailed';
     }
+    // Cancelled: the sheet is gone.
+    if (signal.aborted) return;
     if (failure === null) return onClose();
     setWorking(null);
     setError(failure);
   }
 
   const send = async () => {
-    const { left, blocked } = await scoring.syncAll();
+    const { signal } = cancel.current;
+    const { left, blocked } = await scoring.syncAll(signal);
     // The server ended the session itself: what is left stays for the next sign-in.
-    if (!session.state().user) return null;
+    if (signal.aborted || !session.state().user) return null;
     if (left > 0) {
       setUnsent(left);
       return failureKey(blocked);
     }
+    // Nothing left to cancel.
+    setWorking('leave');
     await session.end();
     return null;
   };
@@ -69,10 +79,11 @@ export function SignOutSheet(props: {
       })}
       error={error && t(error)}
       busy={working !== null}
+      locked={working === 'delete' || working === 'leave'}
       choices={[
         {
           label: t('mobile.signOut.send'),
-          busy: working === 'send',
+          busy: working === 'send' || working === 'leave',
           onPress: () => void carryOut('send', send),
         },
         {
@@ -83,7 +94,10 @@ export function SignOutSheet(props: {
         },
       ]}
       cancelLabel={t('common.cancel')}
-      onCancel={onClose}
+      onCancel={() => {
+        cancel.current.abort();
+        onClose();
+      }}
     />
   );
 }

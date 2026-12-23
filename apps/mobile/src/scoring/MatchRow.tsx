@@ -2,7 +2,7 @@ import { localParts } from '@ss/core';
 import { useRouter } from 'expo-router';
 import { Pressable, View } from 'react-native';
 import { useI18n } from '@/i18n';
-import { GAP, usePalette } from '@/theme';
+import { GAP, TARGET, usePalette } from '@/theme';
 import { Icon, Text, type IconName } from '@/ui';
 import type { ListedMatch } from './matches';
 
@@ -32,12 +32,14 @@ export interface MatchRowProps {
   match: ListedMatch;
   /** Actions of this match that wait to be sent. */
   unsent: number;
+  /** Actions of this match that the server refused. */
+  problems: number;
   /** For someone in more than one organisation. */
   showOrg: boolean;
 }
 
 /** One line of the fixture sheet: when, who, where, and what stands out about it. */
-export function MatchRow({ match: { org, fixture }, unsent, showOrg }: MatchRowProps) {
+export function MatchRow({ match: { org, fixture }, unsent, problems, showOrg }: MatchRowProps) {
   const { t } = useI18n();
   const c = usePalette();
   const router = useRouter();
@@ -52,6 +54,7 @@ export function MatchRow({ match: { org, fixture }, unsent, showOrg }: MatchRowP
   ].filter(Boolean);
   const statusText = status === 'SCHEDULED' ? null : t(`fixtures.status.${status}`);
   const unsentText = unsent > 0 ? t('mobile.matches.unsent', { count: unsent }) : null;
+  const problemsText = problems > 0 ? t('mobile.matches.problems', { count: problems }) : null;
   const score =
     homeResult && awayResult
       ? t('fixtures.score', { home: homeResult.score, away: awayResult.score })
@@ -62,6 +65,7 @@ export function MatchRow({ match: { org, fixture }, unsent, showOrg }: MatchRowP
     time,
     statusText,
     unsentText,
+    problemsText,
     ...place,
   ]
     .filter(Boolean)
@@ -85,11 +89,12 @@ export function MatchRow({ match: { org, fixture }, unsent, showOrg }: MatchRowP
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint={t('mobile.matches.open')}
-      onPress={() => router.push(`/scoring/${org.id}/${fixture.id}`)}
+      onPress={() => router.navigate(`/scoring/${org.id}/${fixture.id}`)}
       style={({ pressed }) => ({
         flexDirection: 'row',
         gap: 14,
         minHeight: 72,
+        minWidth: TARGET,
         paddingVertical: 14,
         paddingRight: GAP,
         // The bar of a live match takes its place.
@@ -110,7 +115,7 @@ export function MatchRow({ match: { org, fixture }, unsent, showOrg }: MatchRowP
         <Text kind="small" muted>
           {place.join(' · ')}
         </Text>
-        {(statusText || unsentText) && (
+        {(statusText || unsentText || problemsText) && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 6 }}>
             {statusText && (
               <Tag
@@ -126,6 +131,14 @@ export function MatchRow({ match: { org, fixture }, unsent, showOrg }: MatchRowP
                 ground={c.warning}
                 ink={c.onWarning}
                 icon="cloud-upload-outline"
+              />
+            )}
+            {problemsText && (
+              <Tag
+                text={problemsText}
+                ground={c.error}
+                ink={c.onError}
+                icon="alert-circle-outline"
               />
             )}
           </View>

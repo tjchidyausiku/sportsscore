@@ -1,6 +1,27 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { FixtureStatus } from '@ss/sdk';
+import type { MatchDay } from '@/scoring/matches';
 import { createTranslator, resetMissingKeyWarnings } from '@ss/i18n';
+
+const STATUSES: Record<FixtureStatus, true> = {
+  SCHEDULED: true,
+  LIVE: true,
+  COMPLETED: true,
+  POSTPONED: true,
+  CANCELLED: true,
+  ABANDONED: true,
+};
+const DAYS: Record<Exclude<MatchDay['when'], 'date'>, true> = {
+  today: true,
+  tomorrow: true,
+  yesterday: true,
+};
+/** What can follow the start of a key. The types keep these complete. */
+const BUILT: Record<string, string[]> = {
+  'fixtures.status.': Object.keys(STATUSES),
+  'mobile.matches.': Object.keys(DAYS),
+};
 
 /** Every key that the app names must have a text. */
 it('has a text for every key', () => {
@@ -10,19 +31,22 @@ it('has a text for every key', () => {
       .filter((name) => /\.tsx?$/.test(name))
       .map((name) => join(root, dir, name)),
   );
+  const code = files.map((file) => readFileSync(file, 'utf8')).join('\n');
+  const areas = 'mobile|auth|common|errors|orgs|fixtures';
   const keys = new Set(
-    files.flatMap((file) =>
-      [...readFileSync(file, 'utf8').matchAll(/'((?:mobile|auth|common|errors)\.[\w.]+)'/g)].map(
-        (m) => m[1] as string,
-      ),
-    ),
+    [...code.matchAll(new RegExp(`'((?:${areas})\\.[\\w.]+)'`, 'g'))].map((m) => m[1] as string),
   );
+  // Keys that are put together from a value.
+  for (const [, start = ''] of code.matchAll(new RegExp(`\`((?:${areas})\\.[\\w.]*)\\$\\{`, 'g'))) {
+    const ends = BUILT[start];
+    if (!ends) throw new Error(`Name the values that can follow ${start} in this test`);
+    for (const end of ends) keys.add(start + end);
+  }
   expect(keys.size).toBeGreaterThan(40);
   resetMissingKeyWarnings();
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   const t = createTranslator('en');
-  // A key that ends in a dot is the start of a longer one, checked where it is used.
-  for (const key of keys) if (!key.endsWith('.')) t(key);
+  for (const key of keys) t(key);
   expect(warn.mock.calls).toEqual([]);
   warn.mockRestore();
 });

@@ -12,6 +12,7 @@ export const noAnswer = (): ApiError => new ApiError(0, 'errors.network');
  */
 export function limitedFetch(signal?: AbortSignal): FetchLike {
   return async (url, { method, headers, body }) => {
+    if (signal?.aborted) throw noAnswer();
     const own = new AbortController();
     let stop = (): void => {};
     const stopped = new Promise<never>((_, reject) => {
@@ -22,7 +23,6 @@ export function limitedFetch(signal?: AbortSignal): FetchLike {
     });
     const timer = setTimeout(stop, REQUEST_MS);
     signal?.addEventListener('abort', stop);
-    if (signal?.aborted) stop();
     const ask = async () => {
       const res = await fetch(url, {
         method,

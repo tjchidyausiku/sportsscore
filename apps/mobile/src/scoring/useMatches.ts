@@ -1,4 +1,4 @@
-import type { ScoringFixture } from '@ss/sdk';
+import { ApiError, type ScoringFixture } from '@ss/sdk';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -17,7 +17,7 @@ import {
 /** Coming back to the list asks the server again only after this long. */
 const FRESH_MS = 60_000;
 
-/** The last answer for each organisation. */
+/** The last answer for each organisation, and when it was asked for. */
 type Lists = Record<string, { at: number; fixtures: ScoringFixture[] }>;
 interface Saved {
   userId: string;
@@ -28,17 +28,25 @@ export interface MatchList {
   days: MatchDay[];
   /** Unsent actions by match; matches without any are left out. */
   unsent: ReadonlyMap<string, number>;
-  /** When the oldest part of the list was received; null when nothing ever was. */
+  /** Actions by match that the server refused and the user has not dismissed. */
+  problems: ReadonlyMap<string, number>;
+  /** How old the oldest part of the list is; null when nothing was ever received. */
   updatedAt: number | null;
   /** The last try gave no answer, or not for every organisation. */
   failed: boolean;
+  /** This phone's database failed: what is shown or kept may not be complete. */
+  broken: boolean;
   /** Asking the server now. */
   updating: boolean;
   /** Asks now, also for the user's organisations and roles. */
   refresh(): void;
 }
 
-/** The matches that the signed-in user may open: from the phone at once, then from the server. */
+/**
+ * The matches that the signed-in user may open: from the phone at once, then from the server.
+ * With those that have something unsent or refused, whatever the user may do now. For one user:
+ * use a `key` where it can change.
+ */
 export function useMatches(): MatchList {
   const { user, orgs, api, refreshProfile } = useSession();
   const store = useStore();
@@ -49,47 +57,82 @@ export function useMatches(): MatchList {
 
   const [lists, setLists] = useState<Lists>({});
   const [unsent, setUnsent] = useState<ReadonlyMap<string, number>>(new Map());
-  /** Matches with something unsent, which may be older than the list. */
+  const [problems, setProblems] = useState<ReadonlyMap<string, number>>(new Map());
+  /** Matches with something unsent or refused. The list may not have them. */
   const [kept, setKept] = useState<ListedMatch[]>([]);
   const [failed, setFailed] = useState(false);
   const [updating, setUpdating] = useState(true);
-  const current = useRef(userId);
+  const [countBroken, setCountBroken] = useState(false);
+  const [listBroken, setListBroken] = useState(false);
+  /** Of the running and the past ones only the latest may write anything. */
+  const updates = useRef(0);
+  const counts = useRef(0);
+  /** The lists as last received or read; null before the first time. */
+  const known = useRef<Lists | null>(null);
   /** Which organisations were last asked for, and when. */
   const asked = useRef({ orgs: '', at: 0 });
 
-  useEffect(() => {
-    current.current = userId;
-    return () => {
-      current.current = null;
-    };
-  }, [userId]);
+  useEffect(
+    () => () => {
+      updates.current += 1;
+      counts.current += 1;
+    },
+    [userId],
+  );
 
   const count = useCallback(async () => {
     if (userId === null) return;
-    const found = new Map<string, number>();
+    const turn = ++counts.current;
+    const waiting = new Map<string, number>();
+    const refused = new Map<string, number>();
     const matches: ListedMatch[] = [];
-    for (const { orgId, fixture } of await store.packs(userId)) {
-      const waiting = (await store.pending(fixture.id, userId)).length;
-      const org = mine.find((o) => o.id === orgId);
-      if (waiting === 0) continue;
-      found.set(fixture.id, waiting);
-      if (org) matches.push({ org, fixture });
+    let broken = false;
+    try {
+      for (const { orgId, fixture, timezone } of await store.packs(userId)) {
+        const ops = (await store.pending(fixture.id, userId)).length;
+        const mistakes = (await store.problems(fixture.id)).filter((p) => p.userId === userId);
+        if (ops > 0) waiting.set(fixture.id, ops);
+        if (mistakes.length > 0) refused.set(fixture.id, mistakes.length);
+        if (ops === 0 && mistakes.length === 0) continue;
+        const org = orgs.find((o) => o.id === orgId) ?? { id: orgId, name: '', timezone };
+        matches.push({ org, fixture });
+      }
+    } catch {
+      broken = true;
     }
-    if (current.current !== userId) return;
-    setUnsent(found);
+    if (counts.current !== turn) return;
+    setCountBroken(broken);
+    // What was counted before is nearer the truth than half a count.
+    if (broken) return;
+    setUnsent(waiting);
+    setProblems(refused);
     setKept(matches);
-  }, [store, userId, mine]);
+  }, [store, userId, orgs]);
 
   const update = useCallback(async () => {
     if (userId === null) return;
+    const turn = ++updates.current;
+    const latest = () => updates.current === turn;
     const now = Date.now();
     asked.current = { orgs: mine.map((org) => org.id).join(), at: now };
     setUpdating(true);
-    const saved = await kv.get<Saved>('matches');
-    const known = saved?.userId === userId ? saved.lists : {};
+    let broken = false;
+    if (known.current === null) {
+      let saved: Saved | null = null;
+      try {
+        saved = await kv.get<Saved>('matches');
+      } catch {
+        // The server's answer takes its place.
+        broken = true;
+      }
+      if (!latest()) return;
+      known.current = saved?.userId === userId ? saved.lists : {};
+    }
     const next: Lists = {};
-    for (const { id } of mine) if (known[id]) next[id] = known[id];
-    if (current.current !== userId) return;
+    for (const { id } of mine) {
+      const list = known.current[id];
+      if (list) next[id] = list;
+    }
     setLists({ ...next });
 
     let complete = true;
@@ -99,24 +142,35 @@ export function useMatches(): MatchList {
         try {
           const fixtures = await api.scoring.fixtures(org.id, listRange(org, now));
           if (!Array.isArray(fixtures)) throw noAnswer();
-          next[org.id] = { at: Date.now(), fixtures };
+          next[org.id] = { at: now, fixtures };
           for (const fixture of fixtures) if (isNear(fixture, now)) near.push({ org, fixture });
         } catch {
           complete = false;
         }
       }),
     );
-    if (current.current !== userId) return;
+    if (!latest()) return;
+    known.current = next;
     setLists(next);
     setFailed(!complete);
     // Then coming back to the list tries again at once.
     if (!complete) asked.current.at = 0;
     setUpdating(false);
-    await kv.set('matches', { userId, lists: next } satisfies Saved);
+    try {
+      await kv.set('matches', { userId, lists: next } satisfies Saved);
+    } catch {
+      broken = true;
+    }
     await eachLimited(near, 3, async ({ org, fixture }) => {
-      // Only so that the match opens without a signal: the next update tries again.
-      await scoring.savePack(org.id, fixture.id).catch(() => {});
+      if (!latest()) return;
+      try {
+        await scoring.savePack(org.id, fixture.id);
+      } catch (err) {
+        // Only so that the match opens without a signal: the next update asks again.
+        if (!(err instanceof ApiError)) broken = true;
+      }
     });
+    if (latest()) setListBroken(broken);
   }, [api, kv, mine, scoring, userId]);
 
   const lookAgain = useCallback(() => {
@@ -151,8 +205,10 @@ export function useMatches(): MatchList {
   return {
     days,
     unsent,
+    problems,
     updatedAt: times.length > 0 ? Math.min(...times) : null,
     failed,
+    broken: countBroken || listBroken,
     updating,
     refresh: () => void Promise.all([refreshProfile(), update(), count()]),
   };

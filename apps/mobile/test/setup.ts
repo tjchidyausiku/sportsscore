@@ -10,7 +10,10 @@ jest.mock('expo-secure-store', () => {
   const { secure } = jest.requireActual<typeof import('./fakes')>('./fakes');
   return {
     AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
-    getItemAsync: async (key: string) => secure.items.get(key) ?? null,
+    getItemAsync: async (key: string) => {
+      if (secure.failReads) throw new Error('The keychain is not available');
+      return secure.items.get(key) ?? null;
+    },
     setItemAsync: async (key: string, value: string) => {
       await secure.busy;
       if (secure.failWrites) throw new Error('The keychain is not available');
