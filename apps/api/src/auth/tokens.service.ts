@@ -7,8 +7,11 @@ import { PrismaService } from '../prisma.service';
 
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-/** How long a rotated token may be presented once more, if its answer was lost. */
-export const REFRESH_RETRY_MS = 5 * 60_000;
+/**
+ * How long after its first rotation a token may be presented again, in case the
+ * answer was lost. Long enough for a match without a signal.
+ */
+export const REFRESH_RETRY_MS = 4 * 60 * 60_000;
 
 export interface NewRefreshToken {
   /** Sent to the client once; never stored. */
@@ -75,33 +78,36 @@ export class TokensService {
   }
 
   /**
-   * Atomically rotates a refresh token. A token that was just rotated may be
-   * presented once more, in case the answer was lost (see `repeat`); any other
-   * revoked token is reuse and revokes its family.
+   * Atomically rotates a refresh token. A rotated token may be presented again
+   * while its answer may have been lost (see `supersede`); any other revoked
+   * token is reuse and revokes its family.
+   *
+   * Locks the presented token first, then its replacement, so requests with the
+   * same token run one after another and none can deadlock.
    */
   async rotate(raw: string): Promise<RotateResult> {
     const tokenHash = hashRefreshToken(raw);
-    const now = new Date();
 
     const outcome = await this.prisma.$transaction(async (tx) => {
-      let current = await tx.refreshToken.findUnique({ where: { tokenHash } });
-      if (!current) return { kind: 'invalid' as const };
+      await tx.$queryRaw`SELECT 1 FROM "RefreshToken" WHERE "tokenHash" = ${tokenHash} FOR UPDATE`;
+      // Read only now: whoever held the lock may have changed it.
+      const presented = await tx.refreshToken.findUnique({ where: { tokenHash } });
+      if (!presented) return { kind: 'invalid' as const };
 
-      if (!current.revokedAt) {
-        if (current.expiresAt <= now) return { kind: 'invalid' as const };
-        if (await this.claim(tx, current.id, now)) {
-          const next = await this.issue(tx, current);
-          await tx.refreshToken.update({
-            where: { id: current.id },
-            data: { replacedById: next.id },
-          });
-          return { kind: 'rotated' as const, userId: current.userId, raw: next.raw };
-        }
-        // Lost the race: read what the winner committed.
-        current = await tx.refreshToken.findUnique({ where: { tokenHash } });
-        if (!current) return { kind: 'invalid' as const };
+      const now = new Date();
+      if (!presented.revokedAt) {
+        if (presented.expiresAt <= now) return { kind: 'invalid' as const };
+      } else if (!(await this.supersede(tx, presented, now))) {
+        return { kind: 'reuse' as const, familyId: presented.familyId };
       }
-      return this.repeat(tx, current, now);
+
+      const next = await this.issue(tx, presented);
+      await tx.refreshToken.update({
+        where: { id: presented.id },
+        // The first rotation's time stays, so repeats do not extend the window.
+        data: { revokedAt: presented.revokedAt ?? now, replacedById: next.id },
+      });
+      return { kind: 'rotated' as const, userId: presented.userId, raw: next.raw };
     });
 
     if (outcome.kind === 'rotated') {
@@ -109,47 +115,31 @@ export class TokensService {
     }
     if (outcome.kind === 'reuse') {
       // Outside the transaction so the revocation commits even though we reject.
-      await this.revokeFamily(outcome.familyId, now);
+      await this.revokeFamily(outcome.familyId, new Date());
     }
     return { ok: false };
   }
 
   /**
-   * A revoked token presented again. Allowed only if it was revoked by rotation,
-   * less than REFRESH_RETRY_MS ago, and its replacement is still unused: the
-   * replacement is then revoked and a new one issued. Neither of the two can
-   * qualify again, so whoever else holds one of them ends the family.
+   * Revokes the unused replacement of a token that is presented again, so that
+   * another can be issued. False if that is not allowed: the token must have been
+   * revoked by rotation less than REFRESH_RETRY_MS ago and not have expired, and
+   * its replacement must never have been used, revoked or expired. A superseded
+   * one gets no replacement of its own, so whoever presents it ends the family.
    */
-  private async repeat(tx: Prisma.TransactionClient, presented: RefreshToken, now: Date) {
-    const reuse = { kind: 'reuse' as const, familyId: presented.familyId };
-    const { id, revokedAt, replacedById } = presented;
-    if (!revokedAt || !replacedById) return reuse;
-    if (now.getTime() - revokedAt.getTime() >= REFRESH_RETRY_MS) return reuse;
-
-    // Spend the repeat before touching the replacement: concurrent repeats then
-    // queue on the presented row, always locking the two rows in the same order.
-    const spent = await tx.refreshToken.updateMany({
-      where: { id, replacedById },
-      data: { replacedById: null },
+  private async supersede(
+    tx: Prisma.TransactionClient,
+    { revokedAt, replacedById, expiresAt }: RefreshToken,
+    now: Date,
+  ): Promise<boolean> {
+    if (!revokedAt || !replacedById || expiresAt <= now) return false;
+    if (now.getTime() - revokedAt.getTime() >= REFRESH_RETRY_MS) return false;
+    // Conditional: waits for a use or a sign-out that is running, then sees it.
+    const superseded = await tx.refreshToken.updateMany({
+      where: { id: replacedById, revokedAt: null, expiresAt: { gt: now } },
+      data: { revokedAt: now },
     });
-    if (spent.count !== 1) return reuse;
-
-    const replacement = await tx.refreshToken.findUnique({ where: { id: replacedById } });
-    if (!replacement || replacement.expiresAt <= now) return reuse;
-    // Fails if the replacement is, or has just been, used or revoked.
-    if (!(await this.claim(tx, replacement.id, now))) return reuse;
-
-    const next = await this.issue(tx, presented);
-    return { kind: 'rotated' as const, userId: presented.userId, raw: next.raw };
-  }
-
-  /** Conditional revoke: the row lock makes a concurrent claim see count 0. */
-  private async claim(tx: Prisma.TransactionClient, id: string, at: Date): Promise<boolean> {
-    const claimed = await tx.refreshToken.updateMany({
-      where: { id, revokedAt: null },
-      data: { revokedAt: at },
-    });
-    return claimed.count === 1;
+    return superseded.count === 1;
   }
 
   private async issue(
@@ -175,7 +165,7 @@ export class TokensService {
   private async revokeFamily(familyId: string, at: Date): Promise<void> {
     const live = { familyId, revokedAt: null };
     // One update misses a token that a rotation commits while it runs. A new
-    // token needs a claim on a live one, so none can follow once none is live.
+    // token takes the place of a live one, so none can follow once none is live.
     do {
       await this.prisma.refreshToken.updateMany({ where: live, data: { revokedAt: at } });
     } while ((await this.prisma.refreshToken.count({ where: live })) > 0);

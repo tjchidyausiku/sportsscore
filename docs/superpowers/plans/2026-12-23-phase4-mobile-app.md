@@ -175,6 +175,8 @@ Settles both items that Phase 2 left open for this phase.
 
 Today, presenting a refresh token twice signs out the whole session. On a weak network the first answer is easily lost, and the phone has no choice but to ask again.
 
+> **Changed on 2026-12-23, approved by the user:** the window is 4 hours from the first rotation (`REFRESH_RETRY_MS = 4 * 60 * 60_000`), and A may be repeated any number of times in it, until A expires or its current replacement is used, revoked or expired. Each repeat revokes the current replacement and points A at a new one. This replaces "5 minutes", "once" and "no third time" below.
+
 **Files:** Modify `apps/api/src/auth/tokens.service.ts`; Test `apps/api/test/auth.e2e-spec.ts`
 
 **Interfaces (Produces):** `REFRESH_RETRY_MS = 5 * 60_000`. `rotate(raw)` keeps its signature.

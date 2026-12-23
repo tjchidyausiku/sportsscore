@@ -153,8 +153,8 @@ export function createSession(deps: {
   const unsentOf = (userId: string) => store.unsentCount(userId).catch(() => 0);
 
   /**
-   * One at a time for the whole app: the API takes a refresh token once, so of two at the same
-   * time one would end up with a dead one. After a lost answer the same token is right again.
+   * One at a time for the whole app: of two at the same time, one would end up with a dead token.
+   * After a lost answer the same token is right again, for four hours.
    */
   function refresh(): Promise<string | null> {
     renewing ??= doRefresh().finally(() => {
