@@ -241,6 +241,10 @@ export class UpdatePlayerDto {
   @ValidateIf((o: UpdatePlayerDto) => o.gender !== undefined)
   @IsEnum(PlayerGender)
   gender?: PlayerGender;
+
+  @ValidateIf((o: UpdatePlayerDto) => o.hiddenFromPublic !== undefined)
+  @IsBoolean()
+  hiddenFromPublic?: boolean;
 }
 
 export class ListPlayersQuery {

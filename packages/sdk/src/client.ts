@@ -34,6 +34,7 @@ import type {
   RegisterInput,
   SeasonView,
   SetResultInput,
+  SiteSettingsView,
   SportView,
   SquadMemberInput,
   SquadView,
@@ -43,6 +44,7 @@ import type {
   TokenPair,
   UpdateFixtureInput,
   UpdatePlayerInput,
+  UpdateSiteSettingsInput,
   UpdateTeamInput,
   UpdateVenueInput,
   VenueView,
@@ -252,6 +254,11 @@ export function createApiClient(options: ApiClientOptions) {
         request<Invitation>(`/orgs/${seg(orgId)}/invitations`, { method: 'POST', body: input }),
       acceptInvite: (token: string) =>
         request<AcceptInvitationResult>(`/invitations/${seg(token)}/accept`, { method: 'POST' }),
+    },
+    site: {
+      get: (orgId: string) => request<SiteSettingsView>(`${org(orgId)}/site`),
+      update: (orgId: string, input: UpdateSiteSettingsInput) =>
+        request<SiteSettingsView>(`${org(orgId)}/site`, { method: 'PATCH', body: input }),
     },
     sports: {
       list: () => request<SportView[]>('/sports'),

@@ -9,6 +9,7 @@ import { HealthController } from './health/health.controller';
 import { OrgsModule } from './orgs/orgs.module';
 import { PrismaService } from './prisma.service';
 import { REDIS_OPTIONS, RedisService } from './redis.service';
+import { SitesModule } from './sites/sites.module';
 import { SportsModule } from './sports/sports.module';
 
 @Module({})
@@ -25,6 +26,7 @@ export class AppModule {
         ClubModule,
         CompetitionsModule,
         MatchesModule,
+        SitesModule,
       ],
       controllers: [HealthController],
       providers: [

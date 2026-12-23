@@ -1,0 +1,131 @@
+import { isHexColour } from '@ss/core';
+import { Transform } from 'class-transformer';
+import {
+  IsBoolean,
+  IsEmail,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  ValidateBy,
+  ValidateIf,
+} from 'class-validator';
+import { NO_CONTROL_CHARS, TrimOrNull } from '../club/common';
+
+const NO_CONTROL = { message: 'must not contain control characters' };
+
+/** NO_CONTROL_CHARS, but for multi-line text: `\n` is allowed. */
+const MULTILINE_TEXT = /^(?:\n|[^\p{Cc}\p{Cs}])*$/u;
+
+/** TrimOrNull for multi-line text: `\r\n` becomes `\n` first. */
+const MultilineOrNull = (): PropertyDecorator =>
+  Transform(
+    ({ value }: { value: unknown }) => {
+      if (typeof value !== 'string') return value;
+      const t = value.replace(/\r\n/g, '\n').trim();
+      return t === '' ? null : t;
+    },
+    { toClassOnly: true },
+  );
+
+const HexColour = (): PropertyDecorator =>
+  ValidateBy({
+    name: 'isHexColour',
+    validator: {
+      validate: (value: unknown) => typeof value === 'string' && isHexColour(value),
+      defaultMessage: () => '$property must be a #rrggbb colour',
+    },
+  });
+
+const LowerCase = (): PropertyDecorator =>
+  Transform(
+    ({ value }: { value: unknown }) => (typeof value === 'string' ? value.toLowerCase() : value),
+    { toClassOnly: true },
+  );
+
+/**
+ * An `https://` URL without credentials. Whitespace and control characters are
+ * refused first: the URL parser would silently drop or encode them.
+ */
+function isSafeLink(value: unknown): boolean {
+  if (typeof value !== 'string' || !/^https:\/\/[^\s\p{Cc}\p{Cs}]+$/iu.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return url.username === '' && url.password === '';
+  } catch {
+    return false;
+  }
+}
+
+/** A link field: trimmed, blank = null, at most 300 characters. */
+function Link(): PropertyDecorator {
+  const decorators = [
+    TrimOrNull(),
+    IsOptional(),
+    MaxLength(300),
+    ValidateBy({
+      name: 'isSafeLink',
+      validator: {
+        validate: isSafeLink,
+        defaultMessage: () => '$property must be an https:// link without credentials',
+      },
+    }),
+  ];
+  return (target, key) => decorators.forEach((decorate) => decorate(target, key));
+}
+
+/** PATCH: omitted = unchanged, null or blank = clear (text fields and the colour). */
+export class UpdateSiteSettingsDto {
+  @ValidateIf((o: UpdateSiteSettingsDto) => o.published !== undefined)
+  @IsBoolean()
+  published?: boolean;
+
+  @ValidateIf((o: UpdateSiteSettingsDto) => o.showPlayers !== undefined)
+  @IsBoolean()
+  showPlayers?: boolean;
+
+  @LowerCase()
+  @TrimOrNull()
+  @IsOptional()
+  @HexColour()
+  primaryColor?: string | null;
+
+  @TrimOrNull()
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  @Matches(NO_CONTROL_CHARS, NO_CONTROL)
+  tagline?: string | null;
+
+  @MultilineOrNull()
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  @Matches(MULTILINE_TEXT, NO_CONTROL)
+  about?: string | null;
+
+  @TrimOrNull()
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(254)
+  contactEmail?: string | null;
+
+  @TrimOrNull()
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  @Matches(NO_CONTROL_CHARS, NO_CONTROL)
+  contactPhone?: string | null;
+
+  @Link()
+  facebookUrl?: string | null;
+
+  @Link()
+  instagramUrl?: string | null;
+
+  @Link()
+  xUrl?: string | null;
+
+  @Link()
+  youtubeUrl?: string | null;
+}

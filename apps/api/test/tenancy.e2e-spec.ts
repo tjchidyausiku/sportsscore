@@ -65,6 +65,23 @@ describe('Tenancy (OrgAccessGuard)', () => {
           .send({ email: uniqueEmail('ten'), role: 'FAN' }),
     ],
     [
+      'GET /v1/orgs/:orgId/site',
+      200,
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/site`)
+          .set(...bearer(token)),
+    ],
+    [
+      'PATCH /v1/orgs/:orgId/site',
+      200,
+      (orgId, token) =>
+        http()
+          .patch(`/v1/orgs/${orgId}/site`)
+          .set(...bearer(token))
+          .send({ tagline: 'Tenancy' }),
+    ],
+    [
       'GET /v1/orgs/:orgId/venues',
       200,
       (orgId, token) =>

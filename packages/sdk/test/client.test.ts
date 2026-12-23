@@ -49,6 +49,18 @@ describe('createApiClient', () => {
     });
   });
 
+  it('reads and patches site settings', async () => {
+    const { fetch, calls } = mockFetch(() => res(200, { published: false }));
+    const api = createApiClient({ baseUrl: 'http://api.test', getAccessToken: () => 'A1', fetch });
+    await api.site.get('o/1');
+    await api.site.update('o1', { published: true, tagline: null });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'GET http://api.test/v1/orgs/o%2F1/site',
+      'PATCH http://api.test/v1/orgs/o1/site',
+    ]);
+    expect(JSON.parse(calls[1]?.body ?? '')).toEqual({ published: true, tagline: null });
+  });
+
   it('url-encodes path params', async () => {
     const { fetch, calls } = mockFetch(() => res(200, { organisationId: 'o', role: 'FAN' }));
     const api = createApiClient({ baseUrl: 'http://api.test', getAccessToken: () => 'A1', fetch });

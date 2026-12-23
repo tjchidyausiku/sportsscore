@@ -1,3 +1,4 @@
+import { normaliseSlug } from '@ss/core';
 import { OrgType, Role } from '@ss/db';
 import { Transform } from 'class-transformer';
 import {
@@ -10,7 +11,6 @@ import {
   MinLength,
 } from 'class-validator';
 import { normaliseEmail } from '../auth/email';
-import { normaliseSlug } from './slug';
 
 /** No C0/C1 control characters (incl. \\r \\n \\t) anywhere. */
 const NO_CONTROL_CHARS = /^[^\p{Cc}\p{Cs}]*$/u;

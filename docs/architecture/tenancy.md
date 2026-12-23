@@ -12,7 +12,8 @@ Follow these rules for every new model and route.
   `Membership`, `Invitation`, `AuditLog`, and the competition models `Venue`,
   `Team`, `Player`, `Competition`, `Season`, `Division`, `DivisionEntry`,
   `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `PlayerMatchStat`,
-  `StandingsSnapshot`, `StandingAdjustment`. `Organisation` itself is not one.
+  `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
+  `SiteSettings`, `NewsPost`. `Organisation` itself is not one.
 - Every model with an `organisationId` field **must** be listed in
   `TENANT_MODELS` (`packages/db/src/index.ts`). The only way out is the
   `TENANT_EXEMPT` allowlist next to it (empty today), with a comment saying why.

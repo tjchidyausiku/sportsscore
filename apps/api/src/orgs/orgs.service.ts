@@ -5,11 +5,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { validateSlug } from '@ss/core';
 import { Prisma, type OrgType, type Role } from '@ss/db';
 import { PrismaService } from '../prisma.service';
 import type { CreateOrgDto } from './dto';
 import { ORG_NOT_FOUND } from './org-access.guard';
-import { validateSlug } from './slug';
 
 /** What is read from the database; `toOrgView` turns it into the public shape. */
 export const ORG_SELECT = {

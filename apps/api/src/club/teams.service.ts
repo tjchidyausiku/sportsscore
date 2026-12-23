@@ -16,6 +16,7 @@ export interface TeamView {
   /** null when the team has no age group (stored as ''). */
   ageGroup: string | null;
   homeVenueId: string | null;
+  logoUrl: string | null;
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -35,6 +36,7 @@ export function toTeamView(t: TeamRow): TeamView {
     gender: t.gender,
     ageGroup: t.ageGroup === '' ? null : t.ageGroup,
     homeVenueId: t.homeVenueId,
+    logoUrl: t.logoUrl,
     archivedAt: t.archivedAt,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
