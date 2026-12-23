@@ -26,6 +26,19 @@ describe('readImageBody', () => {
     await expect(read).resolves.toEqual(TOO_LARGE);
   });
 
+  it('takes no more than 3 MB of a body that is too large', async () => {
+    const stream = new PassThrough();
+    const read = status(readImageBody(stream));
+    const chunk = Buffer.alloc(1024 * 1024);
+    // Slightly too large: all of it is taken, so that the sender gets the answer.
+    for (let i = 0; i < 3; i++) stream.write(chunk);
+    await expect(read).resolves.toEqual(TOO_LARGE);
+    expect(stream.destroyed).toBe(false);
+    stream.write('x');
+    await new Promise((done) => stream.once('close', done));
+    expect(stream.destroyed).toBe(true);
+  });
+
   it('refuses an empty body', async () => {
     const stream = new PassThrough();
     const read = status(readImageBody(stream));

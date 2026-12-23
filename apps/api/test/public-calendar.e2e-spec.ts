@@ -260,6 +260,16 @@ describe('Public calendar feeds', () => {
     expect(all.slice(-2)).toEqual([uid(`${slug}-0003`), uid(`${slug}-0001`)]);
   });
 
+  it('is named after its team or division', async () => {
+    const name = async (query: string) => /^X-WR-CALNAME:(.*)\r$/m.exec(await read(query))?.[1];
+    const { divisionId } = league;
+    expect(await name(`?teamId=${home}`)).toBe('Home FC · Calendar League');
+    expect(await name(`?divisionId=${divisionId}`)).toBe('Division · Calendar League');
+    expect(await name(`?divisionId=${divisionId}&teamId=${home}`)).toBe(
+      'Home FC · Division · Calendar League',
+    );
+  });
+
   it('names no player', async () => {
     await patchSite({ showPlayers: true });
     const playerId = await post(`/${orgId}/players`, {

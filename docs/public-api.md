@@ -25,7 +25,8 @@ many seconds.
 operator may change the number). Keep it that long instead of asking again.
 Errors are sent with `no-store`. Images never change under the same address and
 are cached for a year. A site that is taken offline disappears once that time has
-passed.
+passed, except its images: each can still be fetched by its own address until the
+organisation replaces or removes it.
 
 **Paging.** The fixtures and news lists answer `{"items": [...], "nextCursor": ...}`.
 For the next page, send `nextCursor` back as `cursor`, unchanged, with the same
@@ -58,15 +59,16 @@ rely on the order of fields.
 - Private player details: dates of birth, gender and photos.
 - Names of players under 18.
 - Players the organisation has hidden.
-- Players without a date of birth who have been in an age-group team's squad,
-  lineup or match events.
+- Players without a date of birth who have ever been in an age-group team's squad,
+  lineup or match events, also when they have left the team since.
 - Any player, if the organisation does not show players.
 - Draft news, archived competitions and their contents, the reasons for point
   adjustments, and anything about user accounts.
 
 Where a player would appear, `player` can be `null`: the site may not name that
 person, or nobody was recorded. The two look the same, and no id is given.
-A squad simply leaves such players out.
+A squad simply leaves such players out, and players whom the organisation has
+archived. Those stay in the lineups and events of past matches.
 
 ## Routes
 
@@ -319,7 +321,8 @@ The teams entered in a competition, by name:
 `GET /v1/public/sites/:slug/calendar.ics`
 
 An iCalendar file of the matches from 90 days ago onwards (1000 at most).
-`?teamId=` and `?divisionId=` narrow it, together or alone; an unknown id gives 404. No player is ever in it.
+`?teamId=` and `?divisionId=` narrow it, together or alone; an unknown id gives 404. The calendar's name starts with that team or division.
+No player is ever in it.
 
 ```text
 BEGIN:VCALENDAR

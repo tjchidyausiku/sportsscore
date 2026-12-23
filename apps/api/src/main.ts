@@ -1,8 +1,10 @@
 import { createApp } from './app';
-import { loadConfig } from './config';
+import { loadConfig, missingTokenWarning } from './config';
 
 async function bootstrap(): Promise<void> {
   const config = loadConfig();
+  const warning = missingTokenWarning(config);
+  if (warning) console.warn(warning);
   const app = await createApp(config);
   await app.listen(config.PORT);
   console.log(`API listening on :${config.PORT}`);

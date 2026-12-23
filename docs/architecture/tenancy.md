@@ -84,6 +84,8 @@ fails when its routes and the router's differ.
   (`teamId`, `divisionId`). A team is listed only while it is not archived and is
   entered in a competition that is not.
 - Only published news (`publishedAt` set).
+- A team's squad leaves out archived players. They stay in the lineups and events of
+  past matches.
 - Responses are built field by field in `apps/api/src/public/views.ts`, with the
   `PUBLIC_*_SELECT` lists next to them. Never spread a row or reuse an admin view.
   Never public: dates of birth, player gender, `photoUrl`, user data, adjustment
@@ -98,7 +100,11 @@ fails when its routes and the router's differ.
 - when hidden from public pages (`hiddenFromPublic`);
 - when under 18, by the date in the organisation's time zone;
 - without a date of birth, when they were ever in an age-group team's squad,
-  lineup or match events (voided ones too), in any season.
+  lineup or match events (voided ones too), in any season. Such rows can be edited
+  and deleted, and a team can lose its age group, so the player keeps a mark:
+  `Player.wasInAgeGroupTeam`. Whatever writes a squad, a lineup, a match event or a
+  team's `ageGroup` must set it in the same transaction, with the functions of
+  `apps/api/src/club/age-group.ts`. Nothing ever clears it.
 
 Anyone not named is `null`, or left out of a list: not even their id leaves.
 
@@ -106,11 +112,12 @@ Anyone not named is `null`, or left out of a list: not even their id leaves.
 
 - Everything under `/v1/public` starts as `no-store`; only a successful answer is
   marked cacheable (`PUBLIC_CACHE_SECONDS`; images for a year). So unpublishing
-  or archiving takes effect within that time.
+  or archiving takes effect within that time. An image is the exception: it stays
+  reachable by its own address after unpublishing, until it is replaced or removed.
 - CORS allows any origin, `GET` only, without credentials.
 - The public pages and widgets of the web app call only this API, never the
   session API, and keep its answers no longer than `PUBLIC_CACHE_SECONDS`
-  (`apps/web/lib/public-api.ts`).
+  (`apps/web/lib/shared-cache.ts`).
 
 **Adding a route**
 

@@ -61,7 +61,7 @@ describe('Logo and crest uploads', () => {
       .set(...bearer(owner.accessToken));
 
   /** Announces a body and never sends it: an answer means it was not waited for. */
-  const statusBeforeBody = (path: string, token: string): Promise<number | undefined> =>
+  const statusBeforeBody = (path: string, token: string, size = MB): Promise<number | undefined> =>
     new Promise((resolve, reject) => {
       const { port } = app.getHttpServer().address() as AddressInfo;
       const call = httpRequest({
@@ -71,7 +71,7 @@ describe('Logo and crest uploads', () => {
         headers: {
           authorization: `Bearer ${token}`,
           'content-type': 'image/png',
-          'content-length': MB,
+          'content-length': size,
         },
         timeout: 3000,
       });
@@ -228,6 +228,66 @@ describe('Logo and crest uploads', () => {
     expect(res.body).toEqual({ message: 'media.tooLarge' });
     // Exactly 2 MB is read; it just is not an image.
     await put(siteLogo(orgId), Buffer.alloc(2 * MB)).expect(400);
+  });
+
+  describe('a body that is too large', () => {
+    let url: string;
+    beforeEach(async () => {
+      url = siteLogo(await newOrg());
+    });
+
+    /** Without `size` the body is sent in chunks and its size not announced. */
+    const open = (size?: number) =>
+      httpRequest({
+        port: (app.getHttpServer().address() as AddressInfo).port,
+        path: url,
+        method: 'PUT',
+        headers: {
+          authorization: `Bearer ${owner.accessToken}`,
+          'content-type': 'image/png',
+          ...(size !== undefined && { 'content-length': size }),
+        },
+      });
+
+    it('is refused before it comes when its size is announced', async () => {
+      await expect(statusBeforeBody(url, owner.accessToken, 2 * MB + 1)).resolves.toBe(413);
+    });
+
+    it.each(['announced', 'not announced'])(
+      'gets the message up to 3 MB, its size %s',
+      async (how) => {
+        for (const size of [2 * MB + 1, 2.5 * MB, 3 * MB, 3 * MB, 3 * MB]) {
+          const answer = await new Promise((resolve, reject) => {
+            const call = open(how === 'announced' ? size : undefined);
+            call.on('error', reject);
+            call.on('response', (res) => {
+              let body = '';
+              res.on('data', (chunk: Buffer) => (body += chunk.toString()));
+              res.on('error', reject);
+              res.on('end', () => resolve([res.statusCode, JSON.parse(body)]));
+            });
+            call.end(Buffer.alloc(size));
+          });
+          expect(answer).toEqual([413, { message: 'media.tooLarge' }]);
+        }
+      },
+    );
+
+    // Whether the answer still reaches such a sender is up to the network.
+    it.each([200 * MB, undefined])('is not taken without end, announced as %s', async (size) => {
+      const call = open(size);
+      call.on('error', () => undefined);
+      call.on('response', (res) => res.on('error', () => undefined).resume());
+      const closed = new Promise((done) => call.once('close', done));
+      let sent = 0;
+      while (!call.destroyed && sent < 200) {
+        const written = new Promise((done) => call.write(Buffer.alloc(MB), done));
+        await Promise.race([written, closed]);
+        sent++;
+      }
+      expect(sent).toBeLessThan(50);
+      await closed;
+    });
   });
 
   it('refuses a missing or unsupported Content-Type with a key', async () => {

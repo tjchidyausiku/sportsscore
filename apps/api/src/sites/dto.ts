@@ -10,18 +10,13 @@ import {
   ValidateBy,
   ValidateIf,
 } from 'class-validator';
+import { PlainEmail } from '../auth/email';
 import { NO_CONTROL_CHARS, Trim, TrimOrNull } from '../club/common';
 
 const NO_CONTROL = { message: '$property must not contain control characters' };
 
 /** NO_CONTROL_CHARS, but for multi-line text: `\n` is allowed. */
 const MULTILINE_TEXT = /^(?:\n|[^\p{Cc}\p{Cs}])*$/u;
-
-/**
- * No control characters and no `"`: isEmail lets a quoted local part hold line
- * breaks and markup, and this address is shown publicly and put in a mailto link.
- */
-const PLAIN_EMAIL = /^[^\p{Cc}\p{Cs}"]*$/u;
 
 /** TrimOrNull for multi-line text: `\r\n` becomes `\n` first. */
 const MultilineOrNull = (): PropertyDecorator =>
@@ -114,9 +109,7 @@ export class UpdateSiteSettingsDto {
   @IsOptional()
   @IsEmail()
   @MaxLength(254)
-  @Matches(PLAIN_EMAIL, {
-    message: '$property must not be a quoted address or contain control characters',
-  })
+  @PlainEmail()
   contactEmail?: string | null;
 
   @TrimOrNull()

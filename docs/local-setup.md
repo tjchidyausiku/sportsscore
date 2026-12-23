@@ -114,9 +114,15 @@ developers in [public-api.md](public-api.md). Its settings, all optional:
 **An `.env` from before these existed** still starts, but has no
 `INTERNAL_API_TOKEN`: the web server is then limited like any client, so all
 local visitors share one limit and see errors when it runs out. Copy the line
-from `.env.example`. Production needs the token too, with its own random value
-(for example `openssl rand -hex 32`), never the one in `.env.example`; and
-`TRUST_PROXY` there must be the real number of proxies in front of the API.
+from `.env.example`.
+
+**In production** (whenever `WEB_ORIGIN` is not an address of this machine):
+
+- `SITE_DOMAIN` must be set. The web app refuses to start without it.
+- `INTERNAL_API_TOKEN` needs its own random value (for example
+  `openssl rand -hex 32`), the same for the API and the web app. With the one in
+  `.env.example` neither starts; without any, each logs a warning.
+- `TRUST_PROXY` must be the real number of proxies in front of the API.
 
 ### The standings worker
 

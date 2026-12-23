@@ -462,6 +462,41 @@ test('has no sideways scroll at 360 px', async ({ page }) => {
   await picture(page, 'long');
 });
 
+test('a deployed web server does not start with settings meant for this machine', async () => {
+  const start = (settings: Record<string, string>) =>
+    new Promise<{ code: number | null; log: string }>((resolve) => {
+      const web = spawn(
+        process.execPath,
+        ['node_modules/next/dist/bin/next', 'start', '-p', '3102'],
+        {
+          env: {
+            ...process.env,
+            ...SERVER_ENV,
+            WEB_ORIGIN: 'https://app.example.com',
+            ...settings,
+          },
+          stdio: 'pipe',
+          timeout: 20_000,
+        },
+      );
+      let log = '';
+      const collect = (chunk: Buffer) => {
+        log += chunk.toString();
+        if (log.includes('WARNING')) web.kill();
+      };
+      web.stdout.on('data', collect);
+      web.stderr.on('data', collect);
+      web.once('exit', (code) => resolve({ code, log }));
+    });
+  const noDomain = await start({ SITE_DOMAIN: '' });
+  expect(noDomain.code).toBe(1);
+  expect(noDomain.log).toContain('SITE_DOMAIN must be set');
+  const example = await start({ INTERNAL_API_TOKEN: 'dev-internal-api-token-change-me-00000' });
+  expect(example.code).toBe(1);
+  expect(example.log).toContain('INTERNAL_API_TOKEN: the value in .env.example is public');
+  expect((await start({ INTERNAL_API_TOKEN: '' })).log.match(/WARNING/g)).toHaveLength(1);
+});
+
 test.describe('with an API in trouble', () => {
   const PORT = '3101';
   let proxy: http.Server;

@@ -1,3 +1,4 @@
+import { EXAMPLE_INTERNAL_API_TOKEN, isLocalUrl } from '@ss/core';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 
@@ -57,5 +58,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     const problems = result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new Error(`Invalid environment configuration: ${problems}`);
   }
-  return result.data;
+  const config = result.data;
+  if (config.INTERNAL_API_TOKEN === EXAMPLE_INTERNAL_API_TOKEN && !isLocalUrl(config.WEB_ORIGIN)) {
+    throw new Error(
+      'Invalid environment configuration: INTERNAL_API_TOKEN: the value in .env.example is public; set a random one of your own',
+    );
+  }
+  return config;
+}
+
+/** What to log at the start of a deployed API without a token, or null. */
+export function missingTokenWarning(config: AppConfig): string | null {
+  if (config.INTERNAL_API_TOKEN || isLocalUrl(config.WEB_ORIGIN)) return null;
+  return 'WARNING: INTERNAL_API_TOKEN is not set. All visitors of the public websites share one rate limit and will see errors. Set the same random value for the API and the web server.';
 }

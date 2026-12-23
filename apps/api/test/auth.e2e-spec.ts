@@ -94,6 +94,11 @@ describe('Auth', () => {
       ['short password', { email: 'a@example.com', password: 'short', displayName: 'X' }],
       ['long password', { email: 'a@example.com', password: 'x'.repeat(201), displayName: 'X' }],
       ['bad email', { email: 'not-an-email', password: PASSWORD, displayName: 'X' }],
+      [
+        // Some mail servers deliver this to b@evil.example.
+        'a quoted email',
+        { email: '"b@evil.example "@example.com', password: PASSWORD, displayName: 'X' },
+      ],
       ['missing displayName', { email: 'a@example.com', password: PASSWORD }],
       [
         'bad locale',
@@ -120,6 +125,13 @@ describe('Auth', () => {
       expect(typeof res.body.accessToken).toBe('string');
       expect(typeof res.body.refreshToken).toBe('string');
       expect(JSON.stringify(res.body)).not.toContain('passwordHash');
+    });
+
+    it('still logs in someone who registered with a quoted email', async () => {
+      const user = await register();
+      const email = `"q ${Date.now()}"@example.com`;
+      await db.user.update({ where: { id: user.user.id }, data: { email } });
+      await http().post('/v1/auth/login').send({ email, password: PASSWORD }).expect(200);
     });
 
     it('returns the same 401 for wrong password and unknown email', async () => {

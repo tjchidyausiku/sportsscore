@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { loadConfig } from './config';
+import { loadConfig, missingTokenWarning } from './config';
 
 const valid = {
   DATABASE_URL: 'postgresql://u:p@localhost:5433/db',
@@ -83,6 +83,24 @@ describe('loadConfig', () => {
     for (const bad of ['t'.repeat(31), `${token} x`, `${token}\u00e9`]) {
       expect(() => loadConfig({ ...valid, INTERNAL_API_TOKEN: bad })).toThrow(/INTERNAL_API_TOKEN/);
     }
+  });
+
+  it('refuses the example INTERNAL_API_TOKEN anywhere but on this machine', () => {
+    const example = { ...valid, INTERNAL_API_TOKEN: 'dev-internal-api-token-change-me-00000' };
+    expect(loadConfig(example).INTERNAL_API_TOKEN).toBe(example.INTERNAL_API_TOKEN);
+    const live = { ...example, WEB_ORIGIN: 'https://sports.example.com' };
+    expect(() => loadConfig(live)).toThrow(/INTERNAL_API_TOKEN: .*\.env\.example/);
+    expect(loadConfig({ ...live, INTERNAL_API_TOKEN: 'x'.repeat(32) }).WEB_ORIGIN).toBe(
+      live.WEB_ORIGIN,
+    );
+  });
+
+  it('warns of a missing INTERNAL_API_TOKEN anywhere but on this machine', () => {
+    const live = { ...valid, WEB_ORIGIN: 'https://sports.example.com' };
+    expect(missingTokenWarning(loadConfig(live))).toMatch(/INTERNAL_API_TOKEN/);
+    expect(missingTokenWarning(loadConfig(valid))).toBeNull();
+    const withToken = loadConfig({ ...live, INTERNAL_API_TOKEN: 'x'.repeat(32) });
+    expect(missingTokenWarning(withToken)).toBeNull();
   });
 
   it('coerces PORT and rejects invalid values', () => {

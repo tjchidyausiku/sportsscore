@@ -396,7 +396,8 @@ export class FixturesService {
         select: { status: true, kickoffAt: true, divisionId: true, venueId: true },
       });
       if (!current) throw notFound(FIXTURE_NOT_FOUND);
-      // Only what differs from the row: an unchanged save changes and audits nothing.
+      // Only what differs from the row. A save that changes nothing audits nothing and
+      // bumps no table; the lock above still moves the fixture's updatedAt.
       const data: Prisma.FixtureUncheckedUpdateManyInput = {};
       let kickoffChanged = false;
 

@@ -32,6 +32,11 @@ const EVENT_STATUS = {
   ABANDONED: 'CANCELLED',
 } as const satisfies Record<PublicFixture['status'], CalendarEvent['status']>;
 
+interface Named {
+  id: string;
+  name: string;
+}
+
 /** `Home v Away`, or with the score once completed. */
 function summary(fixture: PublicFixture, t: Translator): string {
   const { home, away, status, homeResult, awayResult } = fixture;
@@ -61,12 +66,17 @@ export class PublicCalendarService {
       NOT_ARCHIVED,
       { kickoffAt: { gte: new Date(Date.now() - PAST_DAYS * DAY_MS) } },
     ];
+    // What the feed is limited to, first in its name: calendar apps cut long names short.
+    const names: string[] = [];
     if (query.divisionId !== undefined) {
-      and.push({ divisionId: await this.requireDivision(site, query.divisionId) });
+      const { id, name } = await this.requireDivision(site, query.divisionId);
+      and.push({ divisionId: id });
+      names.unshift(name);
     }
     if (query.teamId !== undefined) {
-      const teamId = await this.requireTeam(site, query.teamId);
-      and.push({ OR: [{ homeTeamId: teamId }, { awayTeamId: teamId }] });
+      const { id, name } = await this.requireTeam(site, query.teamId);
+      and.push({ OR: [{ homeTeamId: id }, { awayTeamId: id }] });
+      names.unshift(name);
     }
 
     const [org, rows] = await Promise.all([
@@ -89,7 +99,7 @@ export class PublicCalendarService {
     const updatedAt = new Map(rows.map((r) => [r.id, r.updatedAt]));
     const fixtures = await this.matches.toFixtures(site, rows);
     return buildCalendar({
-      name: org.name,
+      name: [...names, org.name].join(' · '),
       events: fixtures.map((f) => this.event(f, updatedAt.get(f.id) as Date, t)),
     });
   }
@@ -114,25 +124,25 @@ export class PublicCalendarService {
     return periods ? periods.count * periods.minutes + EXTRA_MINUTES : UNKNOWN_SPORT_MINUTES;
   }
 
-  /** The id, when it names a division that the public can see. */
-  private async requireDivision(site: PublicSiteCtx, id: unknown): Promise<string> {
+  /** The division that the id names, when the public can see it. */
+  private async requireDivision(site: PublicSiteCtx, id: unknown): Promise<Named> {
     if (!isId(id)) throw notFound(DIVISION_NOT_FOUND);
     const division = await site.db.division.findFirst({
       where: { id, season: { competition: { archivedAt: null } } },
-      select: { id: true },
+      select: { id: true, name: true },
     });
     if (!division) throw notFound(DIVISION_NOT_FOUND);
-    return id;
+    return division;
   }
 
   /** The same for a team. */
-  private async requireTeam(site: PublicSiteCtx, id: unknown): Promise<string> {
+  private async requireTeam(site: PublicSiteCtx, id: unknown): Promise<Named> {
     if (!isId(id)) throw notFound(TEAM_NOT_FOUND);
     const entry = await site.db.divisionEntry.findFirst({
       where: { ...PUBLIC_ENTRY, teamId: id },
-      select: { id: true },
+      select: { team: { select: { id: true, name: true } } },
     });
     if (!entry) throw notFound(TEAM_NOT_FOUND);
-    return id;
+    return entry.team;
   }
 }

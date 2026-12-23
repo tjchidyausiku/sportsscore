@@ -9,7 +9,7 @@ import {
   ValidateBy,
   type ValidationOptions,
 } from 'class-validator';
-import { normaliseEmail } from './email';
+import { normaliseEmail, PlainEmail } from './email';
 
 const normaliseIfString = ({ value }: { value: unknown }): unknown =>
   typeof value === 'string' ? normaliseEmail(value) : value;
@@ -36,6 +36,7 @@ export class RegisterDto {
   @Transform(normaliseIfString)
   @IsEmail()
   @MaxLength(254)
+  @PlainEmail()
   email!: string;
 
   @IsString()
