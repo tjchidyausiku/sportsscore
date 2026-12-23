@@ -406,6 +406,7 @@
   "standings.reason": "Reason",
   "tableSettings.title": "Table settings",
   "tableSettings.hint": "Each total or derived column is worked out from an equation. Change an equation to change how the table is scored.",
+  "tableSettings.pointsHint": "Points are worked out from their own equation. Changing the equation of another column does not change the points by itself: to change how points are awarded, change the points equation too.",
   "tableSettings.readOnlyHint": "The equation behind each column of this season's table.",
   "tableSettings.save": "Save table settings",
   "tableSettings.reset": "Reset to sport default",

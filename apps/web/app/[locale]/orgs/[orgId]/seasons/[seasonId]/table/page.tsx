@@ -47,6 +47,7 @@ export default async function TableSettingsPage({
         <p className="text-sm text-slate-600">
           {t(manage ? 'tableSettings.hint' : 'tableSettings.readOnlyHint')}
         </p>
+        {manage && <p className="text-sm text-slate-600">{t('tableSettings.pointsHint')}</p>}
         <p className="text-sm text-slate-500">
           {t(season.tableConfig ? 'tableSettings.custom' : 'tableSettings.default')}
         </p>

@@ -20,6 +20,22 @@ function serviceFor(redisUrl: string): StandingsQueueService {
   );
 }
 
+/**
+ * Shuts the service down and returns the delays of the timers it started that would still
+ * keep the process (or a Jest worker) alive 300 ms later.
+ */
+async function timersLeftByClosing(service: StandingsQueueService): Promise<unknown[]> {
+  const spy = jest.spyOn(global, 'setTimeout');
+  await service.onModuleDestroy();
+  const started = spy.mock.results.map((result, i) => ({
+    timer: result.value as NodeJS.Timeout & { _destroyed: boolean },
+    delay: spy.mock.calls[i]?.[1],
+  }));
+  spy.mockRestore();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  return started.filter(({ timer }) => timer.hasRef() && !timer._destroyed).map((t) => t.delay);
+}
+
 describe('StandingsQueueService with Redis down', () => {
   jest.setTimeout(15000);
   let warn: jest.SpyInstance;
@@ -37,6 +53,12 @@ describe('StandingsQueueService with Redis down', () => {
     const closing = Date.now();
     await service.onModuleDestroy();
     expect(Date.now() - closing).toBeLessThan(3000);
+  });
+
+  it('leaves no timer running after it is closed while the connection is refused', async () => {
+    const service = serviceFor('redis://127.0.0.1:1');
+    await service.enqueue(job);
+    expect(await timersLeftByClosing(service)).toEqual([]);
   });
 
   it('returns within 2 seconds when the server accepts connections but never answers', async () => {

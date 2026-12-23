@@ -10,6 +10,12 @@ const ENQUEUE_DEADLINE_MS = 1500;
 /** How long `enqueue` waits for a connection that is still being (re)established. */
 const READY_WAIT_MS = 500;
 const CLOSE_DEADLINE_MS = 1000;
+/**
+ * ioredis's `disconnect` starts a timer of this length to destroy a socket that does not
+ * close. If the socket is already gone (Redis is down) nothing clears that timer, so its
+ * default of 2 seconds would keep the process alive that long after shutdown.
+ */
+const DISCONNECT_TIMEOUT_MS = 100;
 
 const sleep = (ms: number): Promise<'timeout'> =>
   new Promise((resolve) => setTimeout(() => resolve('timeout'), ms).unref());
@@ -32,6 +38,7 @@ export class StandingsQueueService implements OnModuleInit, OnModuleDestroy {
     this.connection = new Redis(config.REDIS_URL, {
       maxRetriesPerRequest: null,
       connectTimeout: 1000,
+      disconnectTimeout: DISCONNECT_TIMEOUT_MS,
       // Stop retrying once shut down, or a pending retry timer keeps the process alive.
       retryStrategy: (times) => (this.closing ? null : boundedBackoff(times)),
     });

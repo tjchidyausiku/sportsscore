@@ -190,7 +190,10 @@ export class ListFixturesQuery {
   @Max(999)
   round?: number;
 
-  /** A fixture id of this division; anything else -> 400 fixtures.invalidCursor. */
+  /**
+   * An opaque position in the list: the previous page's `nextCursor`, sent back unchanged.
+   * It is not a fixture id. Anything else -> 400 fixtures.invalidCursor.
+   */
   @IsOptional()
   @IsString()
   cursor?: string;

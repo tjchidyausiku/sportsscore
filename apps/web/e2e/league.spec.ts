@@ -202,6 +202,7 @@ test('a league journey: results, a correction, clearing, postponing and table se
   // Table settings: an equation that does not compile is reported at its place.
   await page.getByRole('link', { name: 'Table settings' }).click();
   await expect(page).toHaveURL(`${base}/seasons/${season.id}/table`);
+  await expect(page.getByText('does not change the points by itself')).toBeVisible();
   const settings = form(page, 'Table settings');
   await settings.getByLabel('Points', { exact: true }).fill('W*3 + BONUS');
   await settings.getByRole('button', { name: 'Save table settings' }).click();
