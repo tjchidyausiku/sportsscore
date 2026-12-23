@@ -164,6 +164,13 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     applied: [] as ScoringOp[],
     /** Gives the key of what is wrong with an operation. */
     refuse: (_: ScoringOp): string | null => null,
+    /** An admin types the result on the website. */
+    typeResult(homeScore: number, awayScore: number): void {
+      Object.assign(state, { status: 'COMPLETED', resultSource: 'MANUAL', signOffs: [] });
+      state.revision += 1;
+      const result = { homeResult: { score: homeScore }, awayResult: { score: awayScore } };
+      start.fixture = { ...of, ...result, status: 'COMPLETED', resultSource: 'MANUAL' };
+    },
     answer: (): ScoringPack => ({
       ...start,
       state: { ...state, serverNow: new Date().toISOString() },
@@ -200,13 +207,28 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       } else if (op.kind === 'void') {
         const event = state.events.find((e) => e.clientId === op.eventOpId || e.id === op.eventId);
         if (event) event.voided = true;
+      } else if (op.kind === 'finish') {
+        Object.assign(state, { status: 'COMPLETED', resultSource: 'EVENTS', running: false });
+      } else {
+        const { role, name } = op;
+        const signedAt = new Date(op.at).toISOString();
+        state.signOffs = [
+          ...state.signOffs.filter((s) => s.role !== role),
+          { role, name, signedAt },
+        ];
       }
+      if (op.kind !== 'signOff' && op.kind !== 'clock') state.signOffs = [];
     },
+  };
+  const broken = (op: ScoringOp): string | null => {
+    if (op.kind === 'finish' && state.resultSource === 'MANUAL') return 'scoring.resultEntered';
+    if (op.kind === 'signOff' && state.status !== 'COMPLETED') return 'scoring.notFinished';
+    return null;
   };
   network.on('GET /orgs/*/scoring/fixtures/*', () => ({ status: 200, body: server.answer() }));
   network.on('POST /orgs/*/scoring/fixtures/*/sync', ({ body }) => {
     const results = (body as { ops: ScoringOp[] }).ops.map((op) => {
-      const error = server.refuse(op);
+      const error = server.refuse(op) ?? broken(op);
       if (error !== null) return { opId: op.opId, outcome: 'rejected', error };
       if (server.applied.some((a) => a.opId === op.opId)) {
         return { opId: op.opId, outcome: 'duplicate' };

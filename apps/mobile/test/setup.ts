@@ -42,6 +42,33 @@ jest.mock('expo-haptics', () => ({
   impactAsync: jest.fn(async () => {}),
 }));
 
+jest.mock('react-native-view-shot', () => {
+  const { camera } = jest.requireActual<typeof import('./fakes')>('./fakes');
+  return {
+    async captureRef(_: unknown, options: (typeof camera.asked)[number]) {
+      camera.asked.push(options);
+      await camera.busy;
+      if (camera.fail) throw new Error('No picture');
+      const uri = `/tmp/ReactNative/${camera.asked.length}.png`;
+      camera.files.add(uri);
+      return uri;
+    },
+    releaseCapture: (uri: string) => void camera.files.delete(uri),
+  };
+});
+
+jest.mock('expo-sharing', () => {
+  const { camera, shareSheet } = jest.requireActual<typeof import('./fakes')>('./fakes');
+  return {
+    isAvailableAsync: async () => shareSheet.available,
+    async shareAsync(uri: string) {
+      const exists = camera.files.has(uri.replace('file://', ''));
+      shareSheet.shared.push({ uri, exists });
+      if (shareSheet.fail) throw new Error('No share sheet');
+    },
+  };
+});
+
 jest.mock('expo-crypto', () => ({
   randomUUID: () => jest.requireActual<typeof import('node:crypto')>('node:crypto').randomUUID(),
 }));

@@ -16,6 +16,7 @@ import {
   type Correction,
   type Player,
 } from './rules';
+import { SignedOff } from './SignedOff';
 import { useOnce } from './useOnce';
 import type { MatchView } from './useMatch';
 import type { Words } from './words';
@@ -31,12 +32,19 @@ export interface EventEditorProps {
 
 /** Corrects an action that was logged, at the same time of play unless that is changed. */
 export function EventEditor(props: EventEditorProps) {
-  const event = findEvent(props.view.match, props.event);
   return (
     <SheetSteps>
-      {event ? <Correcting {...props} event={event} /> : <EventGone onClose={props.onClose} />}
+      <SignedOff view={props.view} words={props.words} onCancel={props.onClose}>
+        <EventCorrection {...props} />
+      </SignedOff>
     </SheetSteps>
   );
+}
+
+/** The same, for a panel that is open already. */
+export function EventCorrection(props: EventEditorProps) {
+  const event = findEvent(props.view.match, props.event);
+  return event ? <Correcting {...props} event={event} /> : <EventGone onClose={props.onClose} />;
 }
 
 function Correcting(props: EventEditorProps) {
@@ -87,12 +95,15 @@ function Correcting(props: EventEditorProps) {
 
   async function store(change: Correction | null): Promise<void> {
     let found = false;
-    const saved = await once('edit', async () => {
-      found = await correct(event, change);
-    });
-    // One that is gone is not in the match any more, and `EventEditor` says so.
+    const saved = await once(
+      'edit',
+      async () => {
+        found = await correct(event, change);
+      },
+      (err) => setProblem(words.failure(err)),
+    );
+    // One that is gone is not in the match any more, and `EventCorrection` says so.
     if (saved === true && found) onClose();
-    if (saved === false) setProblem(t('mobile.live.unsaved'));
   }
 
   function save(): void {

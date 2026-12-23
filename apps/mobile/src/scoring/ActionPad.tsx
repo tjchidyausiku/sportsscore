@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { useI18n } from '@/i18n';
-import { Button, ListRow, SheetSteps, Text } from '@/ui';
+import { Banner, Button, ListRow, SheetSteps, Text } from '@/ui';
 import { AssistPicker } from './AssistPicker';
 import { ChoiceSheet, PlayerPicker } from './PlayerPicker';
 import {
@@ -18,6 +18,7 @@ import {
   type Moment,
   type Side,
 } from './rules';
+import { ClearSignOffs, SignedOff } from './SignedOff';
 import { useOnce } from './useOnce';
 import type { MatchView } from './useMatch';
 import type { Words } from './words';
@@ -42,8 +43,8 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
   const { t } = useI18n();
   const router = useRouter();
   const [flow, setFlow] = useState<Flow | null>(null);
-  /** The one that could not be saved. */
-  const [failed, setFailed] = useState<Flow | null>(null);
+  /** The one that could not be saved, and why. */
+  const [failed, setFailed] = useState<{ flow: Flow; text: string } | null>(null);
   const once = useOnce();
   const started = match.clock.period > 0;
 
@@ -63,11 +64,14 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
     };
     setFailed(null);
     let goal: string | undefined;
-    const saved = await once(`${side} ${action.key}`, async () => {
-      goal = (await act(op))[0]?.opId;
-    });
-    // The question stays, so that the answer can be given again with the same time.
-    if (saved === false) setFailed(what);
+    const saved = await once(
+      `${side} ${action.key}`,
+      async () => {
+        goal = (await act(op))[0]?.opId;
+      },
+      // The question stays, so that the answer can be given again with the same time.
+      (err) => setFailed({ flow: what, text: words.failure(err) }),
+    );
     if (saved !== true) return;
     const assist =
       action.secondary === 'assist' &&
@@ -80,7 +84,8 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
     if (once.justDone(`${side} ${action.key}`)) return;
     const next = { action, side, moment: momentOf(def, match.clock, Date.now()) };
     // A second tap may come before the screen has changed. The time is that of the first.
-    if (needsPlayer(action)) setFlow((now) => now ?? next);
+    // An action without a player has only the question about the sign-offs.
+    if (needsPlayer(action) || match.signOffs.length > 0) setFlow((now) => now ?? next);
     else void save(next);
   }
 
@@ -104,7 +109,7 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
     }
     const team = words.team(side);
     const players = playersOf(pack, match, side);
-    const error = failed === asked ? t('mobile.live.unsaved') : null;
+    const error = failed?.flow === asked ? failed.text : null;
     const lineups = {
       label: t('mobile.match.lineups'),
       onPress: () => {
@@ -184,6 +189,8 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
   return (
     <View style={{ gap: 12 }}>
       {!started && <Text muted>{t('mobile.live.startFirst')}</Text>}
+      {/* The page itself says when the phone could not save. */}
+      {failed && !flow && !view.unsaved && <Banner tone="error" text={failed.text} />}
       <View testID="teams" style={{ flexDirection: stacked ? 'column' : 'row', gap: 12 }}>
         {SIDES.map((side) => (
           <View key={side} style={{ flex: stacked ? undefined : 1, gap: 8 }}>
@@ -209,7 +216,23 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
           </View>
         ))}
       </View>
-      {flow && <SheetSteps>{question(flow)}</SheetSteps>}
+      {flow && (
+        <SheetSteps>
+          {needsPlayer(flow.action) ? (
+            <SignedOff view={view} words={words} onCancel={close}>
+              {question(flow)}
+            </SignedOff>
+          ) : (
+            <ClearSignOffs
+              view={view}
+              words={words}
+              error={failed?.flow === flow ? failed.text : null}
+              onYes={() => void save(flow)}
+              onCancel={close}
+            />
+          )}
+        </SheetSteps>
+      )}
     </View>
   );
 }

@@ -1,4 +1,3 @@
-import { RESULT_ROLES } from '@ss/sdk';
 import { useLocalSearchParams } from 'expo-router';
 import {
   useEffect,
@@ -15,7 +14,7 @@ import { SignInPrompt } from '@/session/SignInPrompt';
 import { usePalette } from '@/theme';
 import { Banner, Empty, Screen } from '@/ui';
 import { useOnline } from '@/useOnline';
-import { lastAction, type OpenMatch, type OpenMatchState } from './openMatch';
+import { lastAction, mayScoreIn, type OpenMatch, type OpenMatchState } from './openMatch';
 import { closureOf } from './rules';
 import { MatchContext, type MatchView, type SyncView } from './useMatch';
 
@@ -55,8 +54,7 @@ function Gate(props: { userId: string; orgId: string; fixtureId: string; childre
   }, [online, open]);
 
   const { orgs } = useSession();
-  const roles = orgs.find((org) => org.id === orgId)?.roles ?? [];
-  const mayScore = roles.some((role) => (RESULT_ROLES as readonly string[]).includes(role));
+  const mayScore = mayScoreIn(orgs, orgId);
   const view = useMemo(
     () => viewOf(open, state, mayScore, online),
     [open, state, mayScore, online],

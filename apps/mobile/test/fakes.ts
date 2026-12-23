@@ -94,6 +94,24 @@ export const appState = {
   },
 };
 
+// --- Pictures and sharing ----------------------------------------------------------
+
+export const camera = {
+  /** The options of every picture that was asked for. */
+  asked: [] as { width?: number; height?: number; format?: string }[],
+  /** The picture is being taken until this is done. */
+  busy: Promise.resolve(),
+  fail: false,
+  /** The files on the phone. */
+  files: new Set<string>(),
+};
+export const shareSheet = {
+  available: true,
+  fail: false,
+  /** What was shared, and whether the file was still there. */
+  shared: [] as { uri: string; exists: boolean }[],
+};
+
 // --- Network -------------------------------------------------------------------
 
 export interface FakeRequest {
@@ -168,6 +186,11 @@ export function resetFakes(): void {
   secure.busy = Promise.resolve();
   secure.busyReads = Promise.resolve();
   phone.languages = ['en'];
+  Object.assign(camera, { busy: Promise.resolve(), fail: false });
+  camera.asked.length = 0;
+  camera.files.clear();
+  Object.assign(shareSheet, { available: true, fail: false });
+  shareSheet.shared.length = 0;
   network.routes.clear();
   network.requests.length = 0;
   network.down = false;

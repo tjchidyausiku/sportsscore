@@ -256,10 +256,16 @@ function finish({ def }: Context, m: Match, op: Op<'finish'>): Match {
   };
 }
 
+/** Whether the server takes this name under a sign-off. Spaces around it don't count. */
+export function isSignOffName(name: string): boolean {
+  const { length } = name.trim();
+  return length > 0 && length <= MAX_NAME && NO_CONTROL_CHARS.test(name);
+}
+
 function signOff({ serverAheadMs }: Context, m: Match, op: Op<'signOff'>): Match {
   const name = String(op.name ?? '').trim();
   if (m.status !== 'COMPLETED' || !SIGN_OFF_ROLES.includes(op.role)) return m;
-  if (name === '' || name.length > MAX_NAME || !NO_CONTROL_CHARS.test(name)) return m;
+  if (!isSignOffName(name)) return m;
   const signed = {
     role: op.role,
     name,

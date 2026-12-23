@@ -17,6 +17,7 @@ import {
 import { matchScreen } from '@/scoring/MatchGate';
 import { MatchNotices } from '@/scoring/MatchNotices';
 import { SIDES, type Side } from '@/scoring/rules';
+import { ClearSignOffs } from '@/scoring/SignedOff';
 import { useMatch } from '@/scoring/useMatch';
 import { useOnce } from '@/scoring/useOnce';
 import { useWords } from '@/scoring/words';
@@ -63,6 +64,8 @@ function Lineups({ fixtureId }: { fixtureId: string }) {
   const [error, setError] = useState<string | null>(null);
   /** Positions nobody plays: the question before saving without them. */
   const [short, setShort] = useState<string | null>(null);
+  /** Asking whether the sign-offs may go. */
+  const [clearing, setClearing] = useState(false);
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   const [left, setLeft] = useState(false);
 
@@ -110,9 +113,10 @@ function Lineups({ fixtureId }: { fixtureId: string }) {
     }
   }
 
-  async function save(evenShort: boolean): Promise<void> {
+  async function save({ short: evenShort = false, clear = false } = {}): Promise<void> {
     setError(null);
     setShort(null);
+    setClearing(false);
     for (const of of changed) {
       const problem = problemOf(def, match, draft, of);
       if (problem) {
@@ -125,14 +129,18 @@ function Lineups({ fixtureId }: { fixtureId: string }) {
       return positions ? [t('mobile.lineups.short', { team: words.team(of), positions })] : [];
     });
     if (missing.length > 0 && !evenShort) return setShort(missing.join('\n'));
+    if (match.signOffs.length > 0 && !clear) return setClearing(true);
     const ops = lineupSteps(saved, draft).map(({ side: of, entries }) => ({
       kind: 'lineup' as const,
       teamId: pack.fixture[of].id,
       entries,
     }));
-    const done = await once('lineups', () => act(...ops));
+    const done = await once(
+      'lineups',
+      () => act(...ops),
+      (err) => setError(words.failure(err)),
+    );
     if (done === true) setEdits({});
-    if (done === false) setError(t('mobile.live.unsaved'));
   }
 
   const players = draft[side];
@@ -201,7 +209,7 @@ function Lineups({ fixtureId }: { fixtureId: string }) {
       <Button
         label={t('mobile.lineups.save')}
         disabled={changed.length === 0}
-        onPress={() => void save(false)}
+        onPress={() => void save()}
       />
       {edited && (
         <Sheet title={edited.name || t('mobile.player.unnamed')} onClose={() => setEditing(null)}>
@@ -230,10 +238,20 @@ function Lineups({ fixtureId }: { fixtureId: string }) {
         visible={short !== null}
         title={t('mobile.lineups.shortTitle')}
         text={short ?? ''}
-        choices={[{ label: t('mobile.lineups.shortYes'), onPress: () => void save(true) }]}
+        choices={[
+          { label: t('mobile.lineups.shortYes'), onPress: () => void save({ short: true }) },
+        ]}
         cancelLabel={t('common.cancel')}
         onCancel={() => setShort(null)}
       />
+      {clearing && (
+        <ClearSignOffs
+          view={view}
+          words={words}
+          onYes={() => void save({ short: true, clear: true })}
+          onCancel={() => setClearing(false)}
+        />
+      )}
       <ConfirmSheet
         visible={leaving !== null}
         title={t('mobile.lineups.leaveTitle')}

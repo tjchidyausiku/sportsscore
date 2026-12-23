@@ -7,12 +7,12 @@ import {
   type ScoringStore,
   type StoredPack,
 } from '@ss/scoring';
-import { ApiError, type ScoringOp } from '@ss/sdk';
+import { ApiError, RESULT_ROLES, type OrgWithRoles, type ScoringOp } from '@ss/sdk';
 import type { SportDefinition } from '@ss/sport-engine';
 import { SPORTS } from '@ss/sports';
 import { impactAsync, ImpactFeedbackStyle } from 'expo-haptics';
 import { AppState } from 'react-native';
-import { correctionOf, findEvent, type Correction } from './rules';
+import { CannotFinish, correctionOf, findEvent, isFinished, type Correction } from './rules';
 import type { ScoringSync } from './sync';
 
 /** How often sending is tried while something waits. */
@@ -76,6 +76,9 @@ export interface OpenMatch {
    * Saves operations that belong together, all or none, then shows them, then sends. Resolves
    * with them as they were saved. Rejects when the phone could not save them; `unsaved` says
    * so too.
+   *
+   * What changes a finished match brings a new finish with it, as the official result follows
+   * only then. Rejects with `CannotFinish`, and saves nothing, when that is not possible.
    */
   act(...ops: NewOp[]): Promise<readonly ScoringOp[]>;
   /**
@@ -100,6 +103,12 @@ export function lastAction(match: LocalMatch, mine: readonly ScoringOp[]): Local
     .reduce<LocalEvent | null>((last, e) => (last && last.seq > e.seq ? last : e), null);
 }
 
+/** Whether someone with these organisations may do more in this one than set lineups. */
+export const mayScoreIn = (orgs: readonly OrgWithRoles[], orgId: string): boolean =>
+  (orgs.find((org) => org.id === orgId)?.roles ?? []).some((role) =>
+    (RESULT_ROLES as readonly string[]).includes(role),
+  );
+
 /** Whether the signed-in user can void it. */
 export const isOurs = (event: LocalEvent, mine: readonly ScoringOp[]): boolean =>
   event.sent || mine.some((op) => op.opId === event.opId);
@@ -110,10 +119,11 @@ function createOpenMatch(deps: {
   userId: string;
   orgId: string;
   fixtureId: string;
+  mayScore: (orgId: string) => boolean;
   onStart: (match: OpenMatch) => void;
   onStop: () => void;
 }): OpenMatch {
-  const { store, scoring, userId, orgId, fixtureId } = deps;
+  const { store, scoring, userId, orgId, fixtureId, mayScore } = deps;
   const listeners = new Set<() => void>();
   let state = NOTHING;
   const set = (change: Partial<OpenMatchState>): void => {
@@ -236,7 +246,36 @@ function createOpenMatch(deps: {
 
   // --- Actions -----------------------------------------------------------------
 
-  async function save(ops: NewOp[], undone: LocalEvent | null): Promise<ScoringOp[]> {
+  /** The operations, with a new finish when they change a match that has its result. */
+  function complete(ops: NewOp[]): NewOp[] {
+    const { pack, def, match } = state;
+    if (!pack || !def || !match) return ops;
+    const finishes = ops.some((op) => op.kind === 'finish');
+    const changes = ops.some(({ kind }) => ['event', 'void', 'lineup'].includes(kind));
+    if (!finishes && !(changes && isFinished(match))) return ops;
+    if (!mayScore(orgId)) throw new CannotFinish('orgs.forbidden');
+    const at = Date.now();
+    const drafts = ops.map((op, i) => ({ at, ...op, opId: `draft${i}` }) as ScoringOp);
+    const { problem } = project(def, pack, [...pending, ...drafts]);
+    if (problem === null) return finishes ? ops : [...ops, { kind: 'finish' }];
+    // With two mistakes the first correction cannot be enough. Its finish follows with the last.
+    if (!finishes && match.problem !== null) return ops;
+    throw new CannotFinish(problem);
+  }
+
+  /** A new finish takes the place of those that the server refused. */
+  async function forgetFinishes(): Promise<void> {
+    try {
+      for (const { opId, op } of state.problems) {
+        if (op.kind === 'finish') await store.dismissProblem(opId);
+      }
+    } catch {
+      set({ broken: true });
+    }
+  }
+
+  async function save(given: NewOp[], undone: LocalEvent | null): Promise<ScoringOp[]> {
+    const ops = complete(given);
     let added: ScoringOp[];
     try {
       added = await store.addAll(userId, fixtureId, ops);
@@ -244,6 +283,7 @@ function createOpenMatch(deps: {
       set({ unsaved: true });
       throw err;
     }
+    if (ops.some((op) => op.kind === 'finish')) await forgetFinishes();
     const change = { unsaved: false, undone };
     if (!(await refresh(change)) && state.pack) {
       // It is saved. If the scorer did not see it, they would log it again.
@@ -347,6 +387,8 @@ export interface OpenMatches {
 export function createOpenMatches(deps: {
   store: ScoringStore;
   scoring: ScoringSync;
+  /** Whether the signed-in user may finish matches of this organisation. */
+  mayScore: (orgId: string) => boolean;
 }): OpenMatches {
   const open = new Map<string, OpenMatch>();
   return {

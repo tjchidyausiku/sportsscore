@@ -1,10 +1,38 @@
-import type { LocalEvent, Problem } from '@ss/scoring';
+import type { ClockState, LocalEvent, Problem } from '@ss/scoring';
+import type { SignOffRole } from '@ss/sdk';
 import { matchMinute, type SportDefinition } from '@ss/sport-engine';
 import type { Translator } from '@ss/i18n';
 import { useMemo } from 'react';
 import { useI18n } from '@/i18n';
-import type { Player, Side } from './rules';
+import { CannotFinish, type Player, type Side } from './rules';
 import type { MatchView } from './useMatch';
+
+/** The texts of the reasons that a phone may be given; others get a general sentence. */
+const REASONS = new Set([
+  'fixtures.notPlayable',
+  'fixtures.notFound',
+  'fixtures.teamNotInFixture',
+  'orgs.forbidden',
+  'players.invalidPosition',
+  'players.notFound',
+  'results.drawNotAllowed',
+  'results.duplicatePlayer',
+  'results.eventNotFound',
+  'results.invalid',
+  'results.invalidPeriod',
+  'results.playerNotInLineup',
+  'results.playerRequired',
+  'results.positionCannotScore',
+  'results.positionRequired',
+  'results.unknownAction',
+  'scoring.finished',
+  'scoring.invalid',
+  'scoring.notFinished',
+  'scoring.resultEntered',
+]);
+
+/** A reason in the middle of other sentences. */
+export const sentence = (reason: string): string => reason.replace(/\.?$/, '.');
 
 /** What an action is about; an event of the timeline has all of it. */
 type Told = Pick<LocalEvent, 'type' | 'side' | 'playerId' | 'secondaryPlayerId' | 'position'> & {
@@ -16,6 +44,8 @@ export interface Words {
   team(side: Side): string;
   /** "Dynamos 2, CAPS 1" */
   score: string;
+  /** The same for another score than that of the match. */
+  scoreOf(score: { home: number; away: number }): string;
   action(key: string): string;
   position(key: string): string;
   /** "9 Banda" */
@@ -31,6 +61,14 @@ export interface Words {
   /** "Goal, 9 Banda, 45+2', assist: 7 Moyo" */
   event(event: LocalEvent): string;
   period(period: number): string;
+  /** "1st half", "1st half, paused" or "1st half ended" */
+  clock(clock: ClockState): string;
+  /** "Captain of Dynamos" */
+  role(role: SignOffRole): string;
+  /** Why the server refused something, by the key it gave. */
+  reason(key: string): string;
+  /** Why something was not saved. */
+  failure(err: unknown): string;
   /** What the server refused. */
   problem(problem: Problem): string;
 }
@@ -83,12 +121,14 @@ export function useWords(view: Pick<MatchView, 'match' | 'pack' | 'def'>): Words
     };
     const words: Words = {
       team: (side) => fixture[side].name,
-      score: t('mobile.live.score', {
-        home: fixture.home.name,
-        homeScore: match.score.home,
-        away: fixture.away.name,
-        awayScore: match.score.away,
-      }),
+      score: '',
+      scoreOf: (score) =>
+        t('mobile.live.score', {
+          home: fixture.home.name,
+          homeScore: score.home,
+          away: fixture.away.name,
+          awayScore: score.away,
+        }),
       action(key) {
         const action = def.actions.find((a) => a.key === key);
         return action ? t(action.labelKey) : key;
@@ -112,6 +152,23 @@ export function useWords(view: Pick<MatchView, 'match' | 'pack' | 'def'>): Words
           : t('mobile.live.minute', { minute }),
       event: ({ minute, added, ...e }) => tell({ ...e, at: { minute, added } }),
       period: (period) => periodName(t, def, period),
+      clock({ period: number, periodEnded, running }) {
+        if (number === 0) return t('mobile.clock.notStarted');
+        const period = words.period(number);
+        if (periodEnded) return t('mobile.clock.ended', { period });
+        return running ? period : t('mobile.clock.paused', { period });
+      },
+      role: (role) =>
+        role === 'REFEREE'
+          ? t('mobile.signOff.referee')
+          : t('mobile.signOff.captain', {
+              team: words.team(role === 'HOME_CAPTAIN' ? 'home' : 'away'),
+            }),
+      reason: (key) => t(REASONS.has(key) ? key : 'mobile.problems.unknown'),
+      failure: (err) =>
+        err instanceof CannotFinish
+          ? t('mobile.finish.notWithThis', { reason: sentence(words.reason(err.key)) })
+          : t('mobile.live.unsaved'),
       problem({ op }) {
         const sideOf = (teamId: string): Side => (teamId === fixture.home.id ? 'home' : 'away');
         const told = (e: {
@@ -158,6 +215,7 @@ export function useWords(view: Pick<MatchView, 'match' | 'pack' | 'def'>): Words
         }
       },
     };
+    words.score = words.scoreOf(match.score);
     return words;
   }, [t, match, pack, def]);
 }

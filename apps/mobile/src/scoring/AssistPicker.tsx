@@ -19,19 +19,22 @@ export function AssistPicker(props: {
   const { match, pack, def, correct } = view;
   const { t } = useI18n();
   const once = useOnce();
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const goal = findEvent(match, props.goal);
   const action = def.actions.find((a) => a.key === goal?.type);
   if (!goal || !action) return <EventGone onClose={onClose} />;
 
   async function pick(secondaryPlayerId: string): Promise<void> {
-    setFailed(false);
+    setError(null);
     let found = false;
-    const saved = await once('assist', async () => {
-      found = await correct(props.goal, { secondaryPlayerId });
-    });
+    const saved = await once(
+      'assist',
+      async () => {
+        found = await correct(props.goal, { secondaryPlayerId });
+      },
+      (err) => setError(words.failure(err)),
+    );
     if (saved === true && found) onClose();
-    if (saved === false) setFailed(true);
   }
   return (
     <PlayerPicker
@@ -46,7 +49,7 @@ export function AssistPicker(props: {
       onPick={(playerId) => void pick(playerId)}
       none={{ label: t('mobile.edit.noAssist'), onPress: onClose }}
       empty={{ text: t('mobile.live.emptyField', { team: words.team(goal.side) }) }}
-      error={failed ? t('mobile.live.unsaved') : null}
+      error={error}
       onCancel={onClose}
     />
   );

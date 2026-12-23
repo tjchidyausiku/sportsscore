@@ -1,0 +1,112 @@
+import { isSignOffName } from '@ss/scoring';
+import { SIGN_OFF_ROLES, type SignOffRole } from '@ss/sdk';
+import { useRouter } from 'expo-router';
+import { useState } from 'react';
+import { AccessibilityInfo, View } from 'react-native';
+import { useI18n } from '@/i18n';
+import { matchScreen } from '@/scoring/MatchGate';
+import { MatchNotices } from '@/scoring/MatchNotices';
+import { standingOf } from '@/scoring/report';
+import { useMatch, type MatchView } from '@/scoring/useMatch';
+import { useOnce } from '@/scoring/useOnce';
+import { useWords, type Words } from '@/scoring/words';
+import { usePalette } from '@/theme';
+import { Banner, Button, Icon, ListRow, Screen, Text, TextField } from '@/ui';
+
+export default matchScreen(SignOff);
+
+/** Where the captains and the referee confirm the result, one after the other. */
+function SignOff({ fixtureId }: { fixtureId: string }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const view = useMatch(fixtureId);
+  const words = useWords(view);
+  const { match, closure, pack } = view;
+  const standing = standingOf(view);
+  const unknown = standing.kind === 'typed' && standing.unknown;
+  return (
+    <Screen>
+      <MatchNotices view={view} closed={closure === 'role'} />
+      {match.status !== 'COMPLETED' ? (
+        <Banner tone="warning" text={t('mobile.signOff.notYet')} />
+      ) : unknown ? (
+        <Banner tone="warning" text={t('mobile.report.typedUnknown')} />
+      ) : (
+        closure !== 'role' && <Form view={view} words={words} />
+      )}
+      <Button
+        kind="secondary"
+        label={t('mobile.signOff.back')}
+        onPress={() =>
+          router.canGoBack()
+            ? router.back()
+            : router.replace(`/scoring/${pack.orgId}/${fixtureId}/report`)
+        }
+      />
+    </Screen>
+  );
+}
+
+function Form({ view, words }: { view: MatchView; words: Words }) {
+  const { t } = useI18n();
+  const c = usePalette();
+  const once = useOnce();
+  const { match, act } = view;
+  const [role, setRole] = useState<SignOffRole | null>(null);
+  const [name, setName] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  async function sign(): Promise<void> {
+    if (role === null) return setError(t('mobile.signOff.needsRole'));
+    if (!isSignOffName(name)) return setError(t('mobile.signOff.needsName'));
+    setError(null);
+    const signed = await once(
+      'signOff',
+      () => act({ kind: 'signOff', role, name: name.trim() }),
+      (err) => setError(words.failure(err)),
+    );
+    if (signed !== true) return;
+    AccessibilityInfo.announceForAccessibility(
+      t('mobile.signOff.done', { role: words.role(role), name: name.trim() }),
+    );
+    // For the next one.
+    setRole(null);
+    setName('');
+  }
+
+  return (
+    <>
+      <Text>{t('mobile.signOff.intro')}</Text>
+      <View accessibilityRole="radiogroup">
+        {SIGN_OFF_ROLES.map((of) => {
+          const signed = match.signOffs.find((s) => s.role === of);
+          return (
+            <ListRow
+              key={of}
+              title={words.role(of)}
+              subtitle={signed && t('mobile.signOff.signed', { name: signed.name })}
+              checked={role === of}
+              onPress={() => setRole(of)}
+              trailing={role === of && <Icon name="checkmark" color={c.link} />}
+            />
+          );
+        })}
+      </View>
+      <TextField
+        label={t('mobile.signOff.name')}
+        value={name}
+        onChangeText={setName}
+        maxLength={80}
+        autoCapitalize="words"
+        autoComplete="off"
+        autoCorrect={false}
+        importantForAutofill="no"
+        textContentType="none"
+      />
+      <Text kind="strong">{t('mobile.signOff.statement', { score: words.score })}</Text>
+      <Text muted>{t('mobile.signOff.privacy')}</Text>
+      {error && <Banner tone="error" text={error} />}
+      <Button label={t('mobile.signOff.button')} onPress={() => void sign()} />
+    </>
+  );
+}

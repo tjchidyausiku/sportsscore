@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FixtureStatus } from '@ss/sdk';
 import type { MatchDay } from '@/scoring/matches';
+import { SPORTS } from '@ss/sports';
+import { statsOf } from '@/scoring/report';
 import { createTranslator, resetMissingKeyWarnings } from '@ss/i18n';
 
 const STATUSES: Record<FixtureStatus, true> = {
@@ -21,6 +23,7 @@ const DAYS: Record<Exclude<MatchDay['when'], 'date'>, true> = {
 const BUILT: Record<string, string[]> = {
   'fixtures.status.': Object.keys(STATUSES),
   'mobile.matches.': Object.keys(DAYS),
+  'mobile.stat.': SPORTS.list().flatMap(statsOf),
 };
 
 /** Every key that the app names must have a text. */

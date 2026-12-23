@@ -4,6 +4,7 @@ import { useColorScheme } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider } from '@/AppProvider';
 import { useI18n } from '@/i18n';
+import { ShareStage } from '@/scoring/share';
 import { usePalette } from '@/theme';
 
 /** A link into the app still has the tabs behind it. */
@@ -26,6 +27,7 @@ export default function RootLayout() {
         <StatusBar style="auto" />
         <AppProvider>
           <Screens />
+          <ShareStage />
         </AppProvider>
       </ThemeProvider>
     </SafeAreaProvider>
@@ -49,6 +51,14 @@ function Screens() {
       <Stack.Screen
         name="scoring/[orgId]/[fixtureId]/live"
         options={{ title: t('mobile.live.title') }}
+      />
+      <Stack.Screen
+        name="scoring/[orgId]/[fixtureId]/report"
+        options={{ title: t('mobile.report.title') }}
+      />
+      <Stack.Screen
+        name="scoring/[orgId]/[fixtureId]/sign-off"
+        options={{ title: t('mobile.signOff.title') }}
       />
     </Stack>
   );

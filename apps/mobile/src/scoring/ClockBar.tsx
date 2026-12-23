@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { AppState, View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { Banner, Button, ConfirmSheet, Sheet, SheetSteps, Text, TextField } from '@/ui';
+import { FinishMatch } from './FinishMatch';
 import { nextPeriod } from './rules';
 import { useOnce } from './useOnce';
 import type { MatchView } from './useMatch';
@@ -61,14 +62,17 @@ export function ClockControls({ view, words }: { view: MatchView; words: Words }
   const [failed, setFailed] = useState(false);
   const next = nextPeriod(def, clock.period);
   const period = words.period(clock.period);
+  /** The periods that every match has are played, or the last one is. */
+  const regular = clock.period >= def.periods.count;
 
-  async function save(op: ClockOp): Promise<void> {
+  async function save(op: ClockOp): Promise<boolean> {
     setFailed(false);
     const saved = await once('clock', () => act({ kind: 'clock', ...op }));
     if (saved === false) setFailed(true);
-    if (saved !== true) return;
+    if (saved !== true) return false;
     setEnding(null);
     setSetting(false);
+    return true;
   }
   /** The clock at this moment, changed. */
   const now = (change: Partial<ClockOp>): ClockOp => {
@@ -77,25 +81,25 @@ export function ClockControls({ view, words }: { view: MatchView; words: Words }
     const { elapsedMs } = clockAt(def, clock, at);
     return { period: clock.period, running, periodEnded, elapsedMs, at, ...change };
   };
-  const start = (number: number) =>
-    void save(now({ period: number, running: true, periodEnded: false, elapsedMs: 0 }));
+  const start = (number: number): Promise<boolean> =>
+    save(now({ period: number, running: true, periodEnded: false, elapsedMs: 0 }));
   const error = failed ? t('mobile.live.unsaved') : null;
 
   if (clock.period === 0) {
-    return <Button label={t('mobile.clock.start')} onPress={() => start(1)} />;
+    return <Button label={t('mobile.clock.start')} onPress={() => void start(1)} />;
   }
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {clock.periodEnded ? (
-        // "Finish match" belongs here too, next to extra time: Task 10.
         next !== null && (
           <Button
+            kind={regular ? 'secondary' : 'primary'}
             label={
               next === def.periods.count + 1
                 ? t('mobile.clock.startExtra')
                 : t('mobile.clock.startPeriod', { period: words.period(next) })
             }
-            onPress={() => start(next)}
+            onPress={() => void start(next)}
           />
         )
       ) : (
@@ -112,6 +116,12 @@ export function ClockControls({ view, words }: { view: MatchView; words: Words }
           />
         </>
       )}
+      <FinishMatch
+        view={view}
+        words={words}
+        main={regular && clock.periodEnded}
+        extra={regular && next !== null ? { error, start: () => start(next) } : null}
+      />
       <Button kind="secondary" label={t('mobile.clock.set')} onPress={() => setSetting(true)} />
       {ending && (
         <ConfirmSheet

@@ -6,9 +6,10 @@ import { matchScreen } from '@/scoring/MatchGate';
 import { MatchNotices } from '@/scoring/MatchNotices';
 import { SIDES } from '@/scoring/rules';
 import { SyncBadge } from '@/scoring/SyncBadge';
+import { TeamRows } from '@/scoring/TeamRows';
 import { useMatch } from '@/scoring/useMatch';
 import { useWords } from '@/scoring/words';
-import { Button, ListRow, Screen, TeamBadge, Text } from '@/ui';
+import { Button, ListRow, Screen } from '@/ui';
 
 export default matchScreen(Match);
 
@@ -35,31 +36,29 @@ function Match({ fixtureId }: { fixtureId: string }) {
         });
   }).join('\n');
 
+  const over = match.status === 'COMPLETED';
+  const report = (
+    <Button
+      kind={over ? 'primary' : 'secondary'}
+      label={t('mobile.report.title')}
+      onPress={() => router.navigate(`/scoring/${orgId}/${fixtureId}/report`)}
+    />
+  );
+
   return (
     <Screen>
       <SyncBadge view={view} words={words} />
       <MatchNotices view={view} />
-      <View accessible accessibilityLabel={started ? words.score : undefined} style={{ gap: 12 }}>
-        {SIDES.map((side) => (
-          <View key={side} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <TeamBadge name={words.team(side)} size={48} />
-            <Text kind="title" style={{ flex: 1 }}>
-              {words.team(side)}
-            </Text>
-            {started && (
-              <Text kind="title" style={{ fontVariant: ['tabular-nums'] }}>
-                {match.score[side]}
-              </Text>
-            )}
-          </View>
-        ))}
-      </View>
+      <TeamRows view={view} words={words} score={started} />
+      {over && report}
       {closure !== 'role' && closure !== 'notPlayable' && (
         <Button
+          kind={over ? 'secondary' : 'primary'}
           label={t(closure === null ? 'mobile.match.score' : 'mobile.match.correct')}
           onPress={() => router.navigate(`/scoring/${orgId}/${fixtureId}/live`)}
         />
       )}
+      {started && !over && report}
       <View>
         <ListRow
           title={t('mobile.match.lineups')}

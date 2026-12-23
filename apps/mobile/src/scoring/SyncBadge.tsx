@@ -6,30 +6,6 @@ import { Button, Icon, Sheet, Text, type IconName } from '@/ui';
 import type { MatchView } from './useMatch';
 import type { Words } from './words';
 
-/** The texts of the reasons that a phone may be given; others get a general sentence. */
-const REASONS = new Set([
-  'fixtures.notPlayable',
-  'fixtures.notFound',
-  'fixtures.teamNotInFixture',
-  'orgs.forbidden',
-  'players.invalidPosition',
-  'players.notFound',
-  'results.drawNotAllowed',
-  'results.duplicatePlayer',
-  'results.eventNotFound',
-  'results.invalid',
-  'results.invalidPeriod',
-  'results.playerNotInLineup',
-  'results.playerRequired',
-  'results.positionCannotScore',
-  'results.positionRequired',
-  'results.unknownAction',
-  'scoring.finished',
-  'scoring.invalid',
-  'scoring.notFinished',
-  'scoring.resultEntered',
-]);
-
 /** Where the scorer's actions are. It only informs: scoring goes on whatever it says. */
 export function SyncBadge({ view, words }: { view: MatchView; words: Words }) {
   const { sync, old, broken } = view;
@@ -89,9 +65,7 @@ export function SyncBadge({ view, words }: { view: MatchView; words: Words }) {
             return (
               <View key={problem.opId} style={{ gap: 8 }}>
                 <Text kind="strong">{what}</Text>
-                <Text>
-                  {t(REASONS.has(problem.error) ? problem.error : 'mobile.problems.unknown')}
-                </Text>
+                <Text>{words.reason(problem.error)}</Text>
                 <Button
                   kind="secondary"
                   label={t('mobile.problems.dismiss')}

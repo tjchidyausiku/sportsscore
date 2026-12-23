@@ -1,11 +1,14 @@
 import type { ClockState, LocalEvent, LocalMatch, NewOp, StoredPack } from '@ss/scoring';
 import { clockAt, MAX_EXTRA_PERIODS } from '@ss/scoring';
 import {
+  MatchError,
   matchMinute,
   onField,
   periodWindow,
+  reduceMatch,
   type ActionType,
   type LineupInput,
+  type MatchEventInput,
   type SportDefinition,
 } from '@ss/sport-engine';
 
@@ -118,6 +121,29 @@ export const partners = (
 export const needsPlayer = (action: ActionType): boolean =>
   action.requiresPlayer || action.substitution === true;
 
+/** The lineups and events of the match for the sport engine. */
+const engineLineups = (match: LocalMatch): Record<Side, LineupInput[]> => {
+  const lineup = (side: Side): LineupInput[] =>
+    match.lineups[side].map(({ playerId, starter, position }) => ({
+      playerId,
+      starter,
+      position: position ?? undefined,
+    }));
+  return { home: lineup('home'), away: lineup('away') };
+};
+export const engineEvents = (events: readonly LocalEvent[]): MatchEventInput[] =>
+  events.map((e) => ({
+    id: String(e.seq),
+    seq: e.seq,
+    type: e.type,
+    side: e.side,
+    playerId: e.playerId ?? undefined,
+    secondaryPlayerId: e.secondaryPlayerId ?? undefined,
+    position: e.position ?? undefined,
+    period: e.period,
+    clockMs: e.clockMs,
+  }));
+
 /** Who was on, and where, at a moment of the match, leaving out one event. */
 export function fieldAt(
   def: SportDefinition,
@@ -125,30 +151,31 @@ export function fieldAt(
   at: { period: number; clockMs: number },
   except: LocalEvent,
 ): LocalMatch['onField'] {
-  const lineup = (side: Side): LineupInput[] =>
-    match.lineups[side].map(({ playerId, starter, position }) => ({
-      playerId,
-      starter,
-      position: position ?? undefined,
-    }));
-  const events = match.timeline
-    .filter(
-      (e) =>
-        e.seq !== except.seq &&
-        (e.period < at.period || (e.period === at.period && e.clockMs <= at.clockMs)),
-    )
-    .map((e) => ({
-      id: String(e.seq),
-      seq: e.seq,
-      type: e.type,
-      side: e.side,
-      playerId: e.playerId ?? undefined,
-      secondaryPlayerId: e.secondaryPlayerId ?? undefined,
-      position: e.position ?? undefined,
-      period: e.period,
-      clockMs: e.clockMs,
-    }));
-  return onField(def, { lineups: { home: lineup('home'), away: lineup('away') }, events });
+  const before = match.timeline.filter(
+    (e) =>
+      e.seq !== except.seq &&
+      (e.period < at.period || (e.period === at.period && e.clockMs <= at.clockMs)),
+  );
+  return onField(def, { lineups: engineLineups(match), events: engineEvents(before) });
+}
+
+/**
+ * The first action, in the order of play, with which the match cannot be finished. Null when
+ * it is none of them.
+ */
+export function eventInTheWay(def: SportDefinition, match: LocalMatch): LocalEvent | null {
+  const lineups = engineLineups(match);
+  const fails = (events: readonly LocalEvent[]): boolean => {
+    try {
+      reduceMatch(def, { lineups, events: engineEvents(events) });
+      return false;
+    } catch (err) {
+      if (err instanceof MatchError) return true;
+      throw err;
+    }
+  };
+  if (fails([])) return null;
+  return match.timeline.find((_, i, all) => fails(all.slice(0, i + 1))) ?? null;
 }
 
 function voidOf({ opId, eventId }: LocalEvent): NewOp {
@@ -193,6 +220,21 @@ export function correctionOf(
   return [voidOf(event), again];
 }
 
+/** An admin typed the result. */
+export const isTyped = (match: LocalMatch): boolean => match.problem === 'scoring.resultEntered';
+
+/** It has a result that comes from its actions. */
+export const isFinished = (match: LocalMatch): boolean =>
+  match.status === 'COMPLETED' && !isTyped(match);
+
+/** The match cannot be finished as it is, or not with this change; nothing was saved. */
+export class CannotFinish extends Error {
+  /** `key`: the i18n key of the reason. */
+  constructor(readonly key: string) {
+    super(`The match cannot be finished: ${key}`);
+  }
+}
+
 /** Why the match takes less than everything; null when it is open. */
 export type Closure = 'role' | 'notPlayable' | 'abandoned' | 'typed' | 'finished' | null;
 
@@ -200,8 +242,8 @@ export function closureOf(match: LocalMatch, mayScore: boolean): Closure {
   if (!mayScore) return 'role';
   if (match.status === 'POSTPONED' || match.status === 'CANCELLED') return 'notPlayable';
   if (match.status === 'ABANDONED') return 'abandoned';
-  if (match.problem === 'scoring.resultEntered') return 'typed';
-  return match.status === 'COMPLETED' ? 'finished' : null;
+  if (isTyped(match)) return 'typed';
+  return isFinished(match) ? 'finished' : null;
 }
 
 /** The server still takes corrections of a match that is over, but no clock. */

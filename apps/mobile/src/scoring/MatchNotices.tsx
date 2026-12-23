@@ -18,8 +18,11 @@ const TROUBLE: Record<Exclude<SyncView['trouble'], null>, string> = {
   signedOut: 'mobile.sync.signedOut',
 };
 
-/** What the scorer should know about the match and this phone, most urgent first. */
-export function MatchNotices({ view }: { view: MatchView }) {
+/**
+ * What the scorer should know about the match and this phone, most urgent first. `closed`:
+ * also why the match takes less than everything.
+ */
+export function MatchNotices({ view, closed = true }: { view: MatchView; closed?: boolean }) {
   const { t, locale } = useI18n();
   const { sync, closure, broken, old, pack, reload } = view;
   const again = { label: t('mobile.tryAgain'), onPress: reload };
@@ -28,7 +31,7 @@ export function MatchNotices({ view }: { view: MatchView }) {
   return (
     <>
       {broken && <Banner tone="error" text={t('mobile.storageFailed')} action={again} />}
-      {closure && <Banner tone="warning" text={t(CLOSED[closure])} />}
+      {closed && closure && <Banner tone="warning" text={t(CLOSED[closure])} />}
       {sync.takenOverBy !== null && <TakenOver sync={sync} name={sync.takenOverBy} />}
       {sync.trouble && <Banner tone="warning" text={t(TROUBLE[sync.trouble])} />}
       {old === 'forbidden' && sync.trouble !== 'forbidden' && (

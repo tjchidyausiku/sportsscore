@@ -81,6 +81,12 @@ export const writeDate = (locale: Locale, date: string): string =>
     .format(new Date(`${date}T12:00:00Z`))
     .replace(',', '');
 
+/** A calendar date (YYYY-MM-DD) that stands on its own: "27 December 2026". */
+export const writeFullDate = (locale: Locale, date: string): string =>
+  formatter('full', locale, { dateStyle: 'long', timeZone: 'UTC' }).format(
+    new Date(`${date}T12:00:00Z`),
+  );
+
 /** A moment in the phone's own time: "23 Dec, 14:05". */
 export const writeMoment = (locale: Locale, at: number): string =>
   new Intl.DateTimeFormat(tag(locale), {

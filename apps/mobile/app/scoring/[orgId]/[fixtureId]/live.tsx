@@ -81,15 +81,8 @@ function Header(props: { view: MatchView; words: Words; alarm: ReactNode }) {
   const c = usePalette();
   const { match, def } = view;
   const { clock, score } = match;
-  const period = clock.period > 0 ? words.period(clock.period) : null;
-  const status =
-    period === null
-      ? t('mobile.clock.notStarted')
-      : clock.periodEnded
-        ? t('mobile.clock.ended', { period })
-        : clock.running
-          ? period
-          : t('mobile.clock.paused', { period });
+  const over = match.status === 'COMPLETED';
+  const status = over ? t('fixtures.status.COMPLETED') : words.clock(clock);
   const team = (side: 'home' | 'away') => (
     <View style={{ flex: 1, alignItems: 'center' }}>
       <Text numberOfLines={1} kind="small" style={{ fontWeight: '600' }}>

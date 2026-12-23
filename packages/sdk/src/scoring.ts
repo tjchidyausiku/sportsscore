@@ -9,7 +9,12 @@ export interface ScoringFixturesQuery {
   to?: string;
 }
 
+/** `logoUrl` is `/media/<key>`. The API does not send it yet; without it, letters stand in. */
+export type ScoringTeam = FixtureView['home'] & { logoUrl?: string | null };
+
 export interface ScoringFixture extends FixtureView {
+  home: ScoringTeam;
+  away: ScoringTeam;
   competitionName: string;
   divisionName: string;
   seasonId: string;

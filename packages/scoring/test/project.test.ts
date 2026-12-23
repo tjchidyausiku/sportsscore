@@ -2,7 +2,14 @@ import type { ScoringOp } from '@ss/sdk';
 import { basketball, football, netball, SPORTS } from '@ss/sports';
 import type { SportDefinition } from '@ss/sport-engine';
 import { describe, expect, it } from 'vitest';
-import { clockAt, project, type LocalMatch, type NewOp, type StoredPack } from '../src';
+import {
+  clockAt,
+  isSignOffName,
+  project,
+  type LocalMatch,
+  type NewOp,
+  type StoredPack,
+} from '../src';
 import {
   clock,
   eventOf,
@@ -440,4 +447,11 @@ describe('project: the finish', () => {
     const m = project(football, stored('match', { status: 'ABANDONED' }), [finish]);
     expect(m).toMatchObject({ status: 'ABANDONED', summary: null, problem: 'scoring.finished' });
   });
+});
+
+it('a name to sign with is what the server takes', () => {
+  for (const name of ['Tariro', ' Rudo Moyo ', 'x'.repeat(80)])
+    expect(isSignOffName(name)).toBe(true);
+  for (const name of ['', '   ', 'x'.repeat(81), 'A\u0007B'])
+    expect(isSignOffName(name)).toBe(false);
 });
