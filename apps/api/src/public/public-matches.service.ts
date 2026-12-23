@@ -77,7 +77,8 @@ export class PublicMatchesService {
     if (view === 'results') and.push({ status: 'COMPLETED' });
     if (view === 'upcoming') {
       and.push({
-        status: { in: ['SCHEDULED', 'LIVE', 'POSTPONED'] },
+        // With cancelled and abandoned ones: a match that just vanished would tell nobody.
+        status: { not: 'COMPLETED' },
         kickoffAt: { gte: startOfDay(new Date(), site.timezone) },
       });
     }

@@ -115,6 +115,13 @@ describe('FixtureList', () => {
     expect(done).not.toMatch(/Awaiting|Completed/);
   });
 
+  it.each(['CANCELLED', 'ABANDONED', 'POSTPONED'] as const)(
+    'awaits no result of a match that is %s, even after kickoff',
+    (status) => {
+      expect(show({ status, kickoffAt: '2020-01-01T10:00:00Z' })).not.toContain('Awaiting');
+    },
+  );
+
   it('links to the match, naming its teams for screen readers', () => {
     expect(show({})).toMatch(/Match details Dynamos v Highlanders$/);
   });

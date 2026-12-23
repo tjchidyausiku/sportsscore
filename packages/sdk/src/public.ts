@@ -107,8 +107,10 @@ export interface PublicFixture {
 
 export interface PublicFixturesQuery {
   /**
-   * `upcoming`: not played yet, from the start of today, oldest first. `results`:
-   * completed, newest first. `all` (the default): everything, oldest first.
+   * `upcoming`: from the start of today (in the site's `timezone`), oldest first,
+   * every status but COMPLETED, so also cancelled and abandoned matches: show the
+   * `status`. `results`: completed, newest first. `all` (the default): everything,
+   * oldest first.
    */
   view?: 'upcoming' | 'results' | 'all';
   divisionId?: string;

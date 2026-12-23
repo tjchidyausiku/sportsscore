@@ -107,6 +107,8 @@ test('postponed and cancelled are obvious in lists', async ({ page }) => {
   const cancelled = await match(1, 2, 2);
   await status(cancelled.id, 'CANCELLED');
   await status((await match(2, 3, -1)).id, 'ABANDONED');
+  // Called off today, after its kickoff time.
+  await status((await match(1, 2, 0, '00:00')).id, 'CANCELLED');
   const live = await match(0, 3, 0, '00:00');
   const player = await owner.api.players.create(org.id, {
     firstName: 'Private',
@@ -122,14 +124,28 @@ test('postponed and cancelled are obvious in lists', async ({ page }) => {
   await publish(owner, org);
 
   await page.goto(siteAddress(org.slug, '/fixtures'));
-  await expect(matches(page)).toHaveCount(2);
-  await expect(matches(page).nth(0)).toContainText('Live');
-  await expect(matches(page).nth(1)).toContainText('Postponed');
-  await filter(page, 'Show').getByRole('link', { name: 'All matches' }).click();
   await expect(matches(page)).toHaveCount(4);
-  await expect(matches(page).nth(0)).toContainText('Abandoned');
+  await expect(matches(page).filter({ hasText: 'Live' })).toHaveCount(1);
+  await expect(matches(page).filter({ hasText: 'Cancelled' })).toHaveCount(2);
+  await expect(matches(page).nth(2)).toContainText('Postponed');
   await expect(matches(page).nth(3)).toContainText('Cancelled');
+  await expect(page.getByRole('main')).not.toContainText(/Abandoned|Awaiting/);
+  await picture(page, 'fixtures-called-off');
+  await filter(page, 'Show').getByRole('link', { name: 'All matches' }).click();
+  await expect(matches(page)).toHaveCount(5);
+  await expect(matches(page).nth(0)).toContainText('Abandoned');
+  await expect(matches(page).nth(4)).toContainText('Cancelled');
+  await expect(page.getByRole('main')).not.toContainText('Awaiting');
   await picture(page, 'fixtures-status');
+
+  // The home page and the team's own page show it too.
+  for (const path of ['/', `/teams/${teams[2]!.id}`]) {
+    await page.goto(siteAddress(org.slug, path));
+    const next = section(page, 'Next matches').getByRole('listitem');
+    await expect(next.filter({ hasText: 'Cancelled' }), path).toHaveCount(2);
+    await expect(page.getByRole('main'), path).not.toContainText('Awaiting');
+  }
+  await picture(page, 'team-called-off');
 
   await page.goto(siteAddress(org.slug, `/matches/${cancelled.id}`));
   await expect(page.getByRole('main')).toContainText('Cancelled');

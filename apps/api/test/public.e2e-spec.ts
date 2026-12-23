@@ -495,17 +495,21 @@ describe('Public API', () => {
         });
       });
 
-      it("upcoming keeps today's match after kickoff and drops yesterday's", async () => {
-        await addFixture('2026-06-30T21:59:59.999Z');
+      it("upcoming keeps today's match after kickoff and called-off ones, and drops yesterday's and completed ones", async () => {
+        for (const status of ['SCHEDULED', 'CANCELLED', 'ABANDONED']) {
+          await addFixture('2026-06-30T21:59:59.999Z', { status });
+        }
         // The first moment of the day in Harare.
         const early = await addFixture('2026-06-30T22:00:00Z');
         const started = await addFixture('2026-07-01T10:00:00Z', { status: 'LIVE' });
         const late = await addFixture('2026-07-02T10:00:00Z', { status: 'POSTPONED' });
-        for (const status of ['COMPLETED', 'CANCELLED', 'ABANDONED']) {
-          await addFixture('2026-07-01T11:00:00Z', { status });
+        const abandoned = await addFixture('2026-07-01T11:00:00Z', { status: 'ABANDONED' });
+        const cancelled = await addFixture('2026-07-03T10:00:00Z', { status: 'CANCELLED' });
+        for (const day of ['2026-07-01', '2026-07-03']) {
+          await addFixture(`${day}T11:00:00Z`, { status: 'COMPLETED' });
         }
-        expect(await ids('?view=upcoming')).toEqual([early, started, late]);
-        expect(await ids('?view=all')).toHaveLength(7);
+        expect(await ids('?view=upcoming')).toEqual([early, started, abandoned, late, cancelled]);
+        expect(await ids('?view=all')).toHaveLength(10);
         expect(await ids()).toEqual(await ids('?view=all'));
       });
 
@@ -519,14 +523,14 @@ describe('Public API', () => {
       });
 
       describe.each([
-        ['upcoming', 'SCHEDULED'],
-        ['results', 'COMPLETED'],
-        ['all', 'SCHEDULED'],
-      ])('paging %s', (view, status) => {
+        ['upcoming', ['SCHEDULED', 'CANCELLED', 'ABANDONED']],
+        ['results', ['COMPLETED']],
+        ['all', ['SCHEDULED', 'COMPLETED', 'CANCELLED']],
+      ])('paging %s', (view, statuses) => {
         const DAYS = ['2026-07-02', '2026-07-03', '2026-07-03', '2026-07-03', '2026-07-03'];
         const seed = async (): Promise<string[]> => {
-          for (const day of [...DAYS, '2026-07-04']) {
-            await addFixture(`${day}T13:00:00Z`, { status });
+          for (const [i, day] of [...DAYS, '2026-07-04'].entries()) {
+            await addFixture(`${day}T13:00:00Z`, { status: statuses[i % statuses.length] });
           }
           return ids(`?view=${view}`);
         };
