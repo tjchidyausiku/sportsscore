@@ -24,6 +24,7 @@ describe('Timeline', () => {
     labelKey: 'sports.football.action.goal',
     side: 'home',
     minute: 12,
+    added: 0,
     player: null,
     secondaryPlayer: null,
     ...change,
@@ -43,6 +44,10 @@ describe('Timeline', () => {
     expect(show({ player: a, secondaryPlayer: b })).toBe("12' Goal · Ann, assist: Bea Home FC");
     expect(show({ secondaryPlayer: b })).toBe("12' Goal · assist: Bea Home FC");
     expect(show({ side: 'away' })).toBe("12' Goal Away FC");
+  });
+
+  it('shows stoppage time as minutes added to the minute', () => {
+    expect(show({ minute: 45, added: 3 })).toBe("45+3' Goal Home FC");
   });
 
   it('says who comes on for whom', () => {

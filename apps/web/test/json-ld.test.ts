@@ -58,7 +58,7 @@ describe('matchJsonLd', () => {
   it('leaves out a missing venue and every player, and tells namesakes apart', () => {
     const player = { id: 'p1', name: 'Tendai Moyo' };
     const entry = { player, starter: true, shirtNumber: 9, position: 'FWD' };
-    const goal = { type: 'goal', labelKey: null, side: 'home', minute: 3 } as const;
+    const goal = { type: 'goal', labelKey: null, side: 'home', minute: 3, added: 0 } as const;
     const value = matchJsonLd(
       match({
         away: { ...team('a', 'Dynamos'), gender: 'WOMEN' },

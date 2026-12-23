@@ -37,7 +37,9 @@ export function Timeline({
           // Events carry no id, and never change order on a page.
           <li key={i} className="flex gap-3 py-2 first:pt-0 last:pb-0">
             <span className="w-10 shrink-0 text-right font-semibold tabular-nums">
-              {t('public.minute', { minute: event.minute })}
+              {event.added > 0
+                ? t('public.minuteAdded', { minute: event.minute, added: event.added })
+                : t('public.minute', { minute: event.minute })}
             </span>
             <span className="flex min-w-0 flex-col [overflow-wrap:anywhere]">
               <span>

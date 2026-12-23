@@ -1,6 +1,6 @@
 import { ConflictException } from '@nestjs/common';
-import type { FixtureStatus } from '@ss/db';
-import type { SportDefinition, SportRegistry } from '@ss/sport-engine';
+import type { FixtureStatus, Prisma } from '@ss/db';
+import type { MatchEventInput, SportDefinition, SportRegistry } from '@ss/sport-engine';
 import { isId, notFound, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, sportOfDivision } from '../competitions/common';
 import { requireSport } from '../sports/sport-registry.provider';
@@ -34,4 +34,22 @@ export async function sportDefinitionOfDivision(
   divisionId: string,
 ): Promise<SportDefinition> {
   return requireSport(registry, await sportOfDivision(db, divisionId));
+}
+
+/** A stored event as the sport engine reads it. */
+export function toEventInput(
+  e: Prisma.MatchEventGetPayload<object>,
+  homeTeamId: string,
+): MatchEventInput {
+  return {
+    id: e.id,
+    seq: e.seq,
+    type: e.type,
+    side: e.teamId === homeTeamId ? 'home' : 'away',
+    ...(e.playerId === null ? {} : { playerId: e.playerId }),
+    ...(e.secondaryPlayerId === null ? {} : { secondaryPlayerId: e.secondaryPlayerId }),
+    clockMs: e.clockMs,
+    ...(e.period === null ? {} : { period: e.period }),
+    ...(e.position === null ? {} : { position: e.position }),
+  };
 }

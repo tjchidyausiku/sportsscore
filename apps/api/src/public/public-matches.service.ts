@@ -1,6 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Prisma } from '@ss/db';
-import type { SportDefinition, SportRegistry, TableConfig } from '@ss/sport-engine';
+import {
+  periodOf,
+  type SportDefinition,
+  type SportRegistry,
+  type TableConfig,
+} from '@ss/sport-engine';
 import { isId, notFound } from '../club/common';
 import { DIVISION_NOT_FOUND, FIXTURE_NOT_FOUND, invalid } from '../competitions/common';
 import { startOfDay } from '../competitions/fixture-time';
@@ -52,6 +57,19 @@ function parseCursor(value: unknown): { kickoffAt: Date; id: string } | null {
   if (value === undefined) return null;
   if (typeof value !== 'string') throw invalid('fixtures.invalidCursor');
   return decodeCursor(value);
+}
+
+/**
+ * By period, then clock, then seq: stoppage time of one half comes before the next
+ * half's first minutes. `events` arrive by clock and seq, which the sort keeps.
+ */
+function inPlayOrder<T extends { period: number | null; clockMs: number }>(
+  events: T[],
+  sport: SportDefinition | undefined,
+): T[] {
+  if (!sport) return events;
+  const period = (e: T): number => e.period ?? periodOf(sport, e.clockMs);
+  return [...events].sort((a, b) => period(a) - period(b));
 }
 
 @Injectable()
@@ -163,7 +181,9 @@ export class PublicMatchesService {
     return {
       ...fixture,
       lineups: entries.length === 0 ? null : { home: lineup(homeTeamId), away: lineup(awayTeamId) },
-      timeline: events.map((e) => toPublicTimelineEvent(e, homeTeamId, sport, namePlayer)),
+      timeline: inPlayOrder(events, sport).map((e) =>
+        toPublicTimelineEvent(e, homeTeamId, sport, namePlayer),
+      ),
       pastMeetings,
     };
   }

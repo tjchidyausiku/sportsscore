@@ -74,6 +74,9 @@ model Organisation {
   fixtures            Fixture[]
   lineupEntries       LineupEntry[]
   matchEvents         MatchEvent[]
+  matchStates         MatchState[]
+  scoringOps          ScoringOp[]
+  matchSignOffs       MatchSignOff[]
   playerMatchStats    PlayerMatchStat[]
   standingsSnapshots  StandingsSnapshot[]
   standingAdjustments StandingAdjustment[]
@@ -406,6 +409,9 @@ model Fixture {
   lineupEntries    LineupEntry[]
   matchEvents      MatchEvent[]
   playerMatchStats PlayerMatchStat[]
+  matchState       MatchState?
+  scoringOps       ScoringOp[]
+  matchSignOffs    MatchSignOff[]
 
   // DB check homeTeamId <> awayTeamId is added by raw SQL in the migration.
   @@unique([organisationId, id])
@@ -447,6 +453,8 @@ model MatchEvent {
   fixtureId         String
   fixture           Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
   seq               Int
+  /// The scoring phone's id for the event; null when it was logged on the web.
+  clientId          String?
   type              String
   teamId            String
   team              Team         @relation(fields: [organisationId, teamId], references: [organisationId, id], onDelete: NoAction)
@@ -455,6 +463,10 @@ model MatchEvent {
   secondaryPlayerId String?
   secondaryPlayer   Player?      @relation("MatchEventSecondaryPlayer", fields: [organisationId, secondaryPlayerId], references: [organisationId, id], onDelete: NoAction)
   clockMs           Int
+  /// Counts from 1; periods after the sport's count are extra time.
+  period            Int?
+  /// The new position, for an action that changes it.
+  position          String?
   data              Json         @default("{}")
   voidedAt          DateTime?    @db.Timestamptz(3)
   createdById       String?
@@ -463,10 +475,83 @@ model MatchEvent {
 
   @@unique([organisationId, id])
   @@unique([fixtureId, seq])
+  @@unique([fixtureId, clientId])
   @@index([organisationId])
   @@index([organisationId, playerId])
   @@index([organisationId, secondaryPlayerId])
   @@index([organisationId, teamId])
+}
+
+/// How a match being scored stands, one row per fixture, created by the first write.
+model MatchState {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  fixtureId      String       @unique
+  fixture        Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
+  /// 0 until the match starts.
+  period         Int          @default(0)
+  running        Boolean      @default(false)
+  /// Tells a break between periods from a pause within one.
+  periodEnded    Boolean      @default(false)
+  /// Time played in the period up to anchorAt.
+  elapsedMs      Int          @default(0)
+  anchorAt       DateTime     @default(now()) @db.Timestamptz(3)
+  /// The score the events make, not the official result.
+  homeScore      Int          @default(0)
+  awayScore      Int          @default(0)
+  revision       Int          @default(0)
+  /// Who is scoring the match now.
+  deviceId       String?
+  scorerUserId   String?
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([organisationId, fixtureId])
+}
+
+/// An operation from a scoring phone that was answered, so that it happens once.
+model ScoringOp {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  fixtureId      String
+  fixture        Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
+  opId           String
+  kind           String
+  /// null when the operation was applied.
+  errorKey       String?
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([fixtureId, opId])
+  @@index([organisationId])
+}
+
+enum SignOffRole {
+  HOME_CAPTAIN
+  AWAY_CAPTAIN
+  REFEREE
+}
+
+/// A captain's or the referee's agreement to the match. Any later change removes it.
+model MatchSignOff {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  fixtureId      String
+  fixture        Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
+  role           SignOffRole
+  name           String
+  signedAt       DateTime     @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([fixtureId, role])
+  @@index([organisationId])
 }
 
 model PlayerMatchStat {

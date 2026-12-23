@@ -135,6 +135,8 @@ export interface PublicTimelineEvent {
   side: 'home' | 'away';
   /** Starts at 1. */
   minute: number;
+  /** Stoppage time: minute 45, added 3 reads 45+3. */
+  added: number;
   /** null when nobody was recorded or the player may not be named. */
   player: PublicPlayer | null;
   secondaryPlayer: PublicPlayer | null;

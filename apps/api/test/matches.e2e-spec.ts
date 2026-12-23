@@ -40,6 +40,9 @@ interface EventBody {
   secondaryPlayerId: string | null;
   clockMs: number;
   voided: boolean;
+  period: number | null;
+  position: string | null;
+  clientId: string | null;
 }
 interface LineupBody {
   fixtureId: string;
@@ -1172,6 +1175,178 @@ describe('Lineups, match events, results and the standings queue', () => {
     });
   });
 
+  // ------------------------------------------------------------ match state
+
+  describe('periods, positions and match state', () => {
+    const state = (fixtureId: string) => db.matchState.findUnique({ where: { fixtureId } });
+    const signOffs = (fixtureId: string) => db.matchSignOff.count({ where: { fixtureId } });
+    const sign = async (fixtureId: string) => {
+      await db.matchSignOff.create({
+        data: {
+          organisationId: orgId,
+          fixtureId,
+          role: 'REFEREE',
+          name: 'R Moyo',
+          signedAt: new Date(),
+        },
+      });
+    };
+    const voidEvent = (fixtureId: string, eventId: string) =>
+      http()
+        .post(`${base()}/fixtures/${fixtureId}/events/${eventId}/void`)
+        .set(...as(owner));
+    const goalAt = (m: Match, extra: object) =>
+      logEvent(m.fixtureId, {
+        type: 'goal',
+        teamId: m.homeId,
+        playerId: m.p1,
+        clockMs: 1000,
+        ...extra,
+      });
+
+    it('stores the period and position of an event and shows its client id', async () => {
+      const m = await mkMatch();
+      const created = (await goalAt(m, { period: 2, position: 'FWD' }).expect(201))
+        .body as EventBody;
+      expect(created).toMatchObject({ period: 2, position: 'FWD', clientId: null });
+      const bare = (await goalAt(m, {}).expect(201)).body as EventBody;
+      expect(bare).toMatchObject({ period: null, position: null, clientId: null });
+      await goalAt(m, { clientId: 'phone-1' }).expect(400);
+    });
+
+    it('period 5 in football is refused with results.invalidPeriod only past extra time', async () => {
+      const m = await mkMatch();
+      // Football has extra time: 2 periods, then up to 10 more.
+      await goalAt(m, { period: 5 }).expect(201);
+      await goalAt(m, { period: 12 }).expect(201);
+      for (const period of [0, -1, 13, 1000000]) {
+        const res = await goalAt(m, { period }).expect(400);
+        expect(res.body).toMatchObject({ message: 'results.invalidPeriod' });
+      }
+      await goalAt(m, { period: 1.5 }).expect(400);
+      expect(await db.matchEvent.count({ where: { fixtureId: m.fixtureId } })).toBe(2);
+    });
+
+    it('an unknown position is refused with players.invalidPosition', async () => {
+      const m = await mkMatch();
+      for (const position of ['GS', 'constructor', '']) {
+        const res = await goalAt(m, { position }).expect(400);
+        expect(res.body).toMatchObject({ message: 'players.invalidPosition' });
+      }
+      expect(await db.matchEvent.count({ where: { fixtureId: m.fixtureId } })).toBe(0);
+    });
+
+    it('a position change needs a position, and from-events applies it', async () => {
+      const m = await mkMatch('netball');
+      await putLineup(m.fixtureId, m.homeId, [
+        { playerId: m.p1, starter: true, position: 'WA' },
+      ]).expect(200);
+      const move = { type: 'positionChange', teamId: m.homeId, playerId: m.p1, clockMs: 1000 };
+      const res = await logEvent(m.fixtureId, move).expect(400);
+      expect(res.body).toMatchObject({ message: 'results.positionRequired' });
+      await logEvent(m.fixtureId, { ...move, position: 'GS' }).expect(201);
+      await goalAt(m, { clockMs: 2000 }).expect(201);
+      const done = await fromEvents(m.fixtureId).expect(200);
+      expect((done.body as FixtureBody).homeResult).toMatchObject({ score: 1 });
+    });
+
+    it('from-events uses the periods that were played, then stops and releases the match', async () => {
+      const m = await mkMatch();
+      await eventFlow(m);
+      await db.matchState.update({
+        where: { fixtureId: m.fixtureId },
+        data: { period: 4, running: true, deviceId: 'device-1', scorerUserId: owner.user.id },
+      });
+      const before = await state(m.fixtureId);
+      await fromEvents(m.fixtureId).expect(200);
+      const stats = await db.playerMatchStat.findMany({ where: { fixtureId: m.fixtureId } });
+      expect(stats.find((s) => s.playerId === m.q1)?.minutesPlayed).toBe(120);
+      expect(await state(m.fixtureId)).toMatchObject({
+        period: 4,
+        running: false,
+        deviceId: null,
+        scorerUserId: null,
+        homeScore: 2,
+        awayScore: 0,
+        revision: (before?.revision ?? 0) + 1,
+      });
+    });
+
+    it('logging raises the revision, and voiding a goal lowers the live score', async () => {
+      const m = await mkMatch();
+      expect(await state(m.fixtureId)).toBeNull();
+      await lineupFootball(m);
+      expect(await state(m.fixtureId)).toMatchObject({ revision: 2, period: 0, homeScore: 0 });
+      const scored = (await goal(m, 'home', m.p1, 1000).expect(201)).body as EventBody;
+      await goal(m, 'away', m.q1, 2000).expect(201);
+      expect(await state(m.fixtureId)).toMatchObject({
+        revision: 4,
+        homeScore: 1,
+        awayScore: 1,
+        running: false,
+        periodEnded: false,
+        elapsedMs: 0,
+      });
+      await voidEvent(m.fixtureId, scored.id).expect(200);
+      expect(await state(m.fixtureId)).toMatchObject({ revision: 5, homeScore: 0, awayScore: 1 });
+      // Voiding again changes nothing, so it says nothing.
+      await voidEvent(m.fixtureId, scored.id).expect(200);
+      expect((await state(m.fixtureId))?.revision).toBe(5);
+    });
+
+    it('entering and clearing a result by hand, and a status move, raise the revision', async () => {
+      const m = await mkMatch();
+      await putResult(m.fixtureId, { home: { score: 3 }, away: { score: 0 } }).expect(200);
+      // The live score is what the events say.
+      expect(await state(m.fixtureId)).toMatchObject({ revision: 1, homeScore: 0 });
+      await clearResult(m.fixtureId).expect(200);
+      expect((await state(m.fixtureId))?.revision).toBe(2);
+
+      const other = await mkMatch();
+      const patch = (body: object) =>
+        http()
+          .patch(`${base()}/fixtures/${other.fixtureId}`)
+          .set(...as(owner))
+          .send(body)
+          .expect(200);
+      await patch({ kickoffTime: '16:00' });
+      expect(await state(other.fixtureId)).toBeNull();
+      await patch({ status: 'POSTPONED' });
+      expect((await state(other.fixtureId))?.revision).toBe(1);
+    });
+
+    it('correcting an event of a finished match clears its sign-offs', async () => {
+      const m = await mkMatch();
+      const events = await eventFlow(m);
+      await fromEvents(m.fixtureId).expect(200);
+      await sign(m.fixtureId);
+      await voidEvent(m.fixtureId, (events[2] as EventBody).id).expect(200);
+      expect(await signOffs(m.fixtureId)).toBe(0);
+    });
+
+    it.each([
+      ['a new event', (m: Match) => goal(m, 'home', m.p1, 1000).expect(201)],
+      [
+        'a lineup change',
+        (m: Match) =>
+          putLineup(m.fixtureId, m.homeId, [{ playerId: m.p1, starter: true }]).expect(200),
+      ],
+      ['finishing from events', (m: Match) => fromEvents(m.fixtureId).expect(200)],
+      [
+        'a result by hand',
+        (m: Match) =>
+          putResult(m.fixtureId, { home: { score: 1 }, away: { score: 0 } }).expect(200),
+      ],
+      ['clearing the result', (m: Match) => clearResult(m.fixtureId).expect(200)],
+    ])('%s clears the sign-offs', async (_what, change) => {
+      const m = await mkMatch();
+      await putResult(m.fixtureId, { home: { score: 1 }, away: { score: 0 } }).expect(200);
+      await sign(m.fixtureId);
+      await change(m);
+      expect(await signOffs(m.fixtureId)).toBe(0);
+    });
+  });
+
   // -------------------------------------------------------------- standings
 
   describe('standings', () => {
@@ -1656,6 +1831,21 @@ describe('Lineups, match events, results and the standings queue', () => {
     });
     afterAll(async () => {
       await extApp.close();
+    });
+
+    it('refuses extra time in a sport without it (400 results.invalidPeriod)', async () => {
+      const m = await mkMatch();
+      // The fixture's competition becomes one of the new sport: one period, no extra time.
+      await db.competition.update({
+        where: { id: m.competitionId },
+        data: { sport: 'tugofwar' },
+      });
+      const res = await extHttp()
+        .post(`/v1/orgs/${orgId}/fixtures/${m.fixtureId}/events`)
+        .set(...as(owner))
+        .send({ type: 'pull', teamId: m.homeId, playerId: m.p1, clockMs: 1, period: 2 })
+        .expect(400);
+      expect(res.body).toMatchObject({ message: 'results.invalidPeriod' });
     });
 
     it('accepts tugofwar teams, fixtures and results, queues a job and reports stale', async () => {

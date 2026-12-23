@@ -211,6 +211,7 @@ The fields of a fixture, and `lineups`, `timeline` and `pastMeetings`:
       "labelKey": "sports.football.action.goal",
       "side": "home",
       "minute": 13,
+      "added": 0,
       "player": { "id": "cmxzv135n001gksbzddy1clo8", "name": "Tariro Example" },
       "secondaryPlayer": null
     }
@@ -218,6 +219,9 @@ The fields of a fixture, and `lineups`, `timeline` and `pastMeetings`:
   "pastMeetings": []
 }
 ```
+
+`minute` starts at 1 and `added` is stoppage time: `"minute": 45, "added": 3`
+reads 45+3. The timeline is in the order things happened.
 
 `lineups` is `null` when neither side has one. `labelKey` is a translation key, not
 text, and may be `null`. `pastMeetings` holds up to 5 earlier results between the

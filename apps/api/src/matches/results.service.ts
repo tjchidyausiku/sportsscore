@@ -5,7 +5,6 @@ import {
   reduceMatch,
   sideResultSchema,
   type LineupInput,
-  type MatchEventInput,
   type SideResult,
   type SportDefinition,
   type SportRegistry,
@@ -15,7 +14,13 @@ import { audit, notFound, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, invalid, lockFixture } from '../competitions/common';
 import { readFixtureView, type FixtureView } from '../competitions/fixtures.service';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
-import { assertPlayable, divisionOfFixture, sportDefinitionOfDivision } from './common';
+import {
+  assertPlayable,
+  divisionOfFixture,
+  sportDefinitionOfDivision,
+  toEventInput,
+} from './common';
+import { clearSignOffs, MatchStateService } from './match-state.service';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from './results-version';
 import { StandingsQueueService } from './standings-queue.service';
 
@@ -73,6 +78,7 @@ export class ResultsService {
   constructor(
     @Inject(SPORT_REGISTRY) private readonly registry: SportRegistry,
     private readonly queue: StandingsQueueService,
+    private readonly states: MatchStateService,
   ) {}
 
   /** Enters the final score by hand (replacing any earlier result and the player stats). */
@@ -92,6 +98,8 @@ export class ResultsService {
           resultEnteredAt: new Date(),
         },
       });
+      await clearSignOffs(tx, fixtureId);
+      await this.states.touchState(tx, ctx, fixtureId);
       await audit(tx, ctx, 'result.set', 'Fixture', fixtureId, {
         source: 'MANUAL',
         version,
@@ -104,70 +112,98 @@ export class ResultsService {
   /** Reduces the lineups and the non-voided events into the result and player stats. */
   async fromEvents(ctx: ClubCtx, fixtureId: string): Promise<FixtureView> {
     const divisionId = await divisionOfFixture(ctx.db, fixtureId);
-    const sport = await sportDefinitionOfDivision(ctx.db, this.registry, divisionId);
-    return this.commit(ctx, fixtureId, divisionId, async (tx, version, fixture) => {
-      const [lineupRows, eventRows] = await Promise.all([
-        tx.lineupEntry.findMany({ where: { fixtureId } }),
-        tx.matchEvent.findMany({ where: { fixtureId, voidedAt: null }, orderBy: { seq: 'asc' } }),
-      ]);
-      const sideOf = (teamId: string): 'home' | 'away' =>
-        teamId === fixture.homeTeamId ? 'home' : 'away';
-      const lineups: { home: LineupInput[]; away: LineupInput[] } = { home: [], away: [] };
-      for (const r of lineupRows) {
-        lineups[sideOf(r.teamId)].push({
-          playerId: r.playerId,
-          starter: r.starter,
-          ...(r.position === null ? {} : { position: r.position }),
-        });
-      }
-      const events: MatchEventInput[] = eventRows.map((e) => ({
-        id: e.id,
-        seq: e.seq,
-        type: e.type,
-        side: sideOf(e.teamId),
-        ...(e.playerId === null ? {} : { playerId: e.playerId }),
-        ...(e.secondaryPlayerId === null ? {} : { secondaryPlayerId: e.secondaryPlayerId }),
-        clockMs: e.clockMs,
-      }));
-      let summary: ReturnType<typeof reduceMatch>;
-      try {
-        summary = reduceMatch(sport, { lineups, events });
-      } catch (err) {
-        if (err instanceof MatchError) throw new BadRequestException({ message: err.key });
-        throw err;
-      }
-      const sides = checkSides(sport, { home: summary.home, away: summary.away });
-      await tx.playerMatchStat.deleteMany({ where: { fixtureId } });
-      if (summary.players.length > 0) {
-        await tx.playerMatchStat.createMany({
-          data: summary.players.map((p): Prisma.PlayerMatchStatCreateManyInput => ({
-            organisationId: ctx.orgId,
-            fixtureId,
-            playerId: p.playerId,
-            teamId: p.side === 'home' ? fixture.homeTeamId : fixture.awayTeamId,
-            position: p.position ?? null,
-            minutesPlayed: p.minutesPlayed,
-            stats: { ...p.stats },
-          })),
-        });
-      }
-      await tx.fixture.update({
-        where: { id: fixtureId },
-        data: {
-          status: 'COMPLETED',
-          homeResult: json(sides.home),
-          awayResult: json(sides.away),
-          resultSource: 'EVENTS',
-          resultEnteredAt: new Date(),
-        },
+    return this.commit(ctx, fixtureId, divisionId, (tx, version) =>
+      this.finishIn(tx, ctx, fixtureId, version),
+    );
+  }
+
+  /**
+   * `fromEvents` inside the caller's transaction, which must have raised the
+   * division's version (`bumpDivisions`, before any fixture lock) and must queue
+   * the standings job after it commits.
+   */
+  async finishIn(tx: TenantTx, ctx: ClubCtx, fixtureId: string, version: number): Promise<void> {
+    await lockFixture(tx, fixtureId);
+    const fixture = await tx.fixture.findUnique({
+      where: { id: fixtureId },
+      select: {
+        status: true,
+        divisionId: true,
+        homeTeamId: true,
+        awayTeamId: true,
+        homeResult: true,
+        awayResult: true,
+      },
+    });
+    if (!fixture) throw notFound(FIXTURE_NOT_FOUND);
+    assertPlayable(fixture.status);
+    const sport = await sportDefinitionOfDivision(tx, this.registry, fixture.divisionId);
+    const state = await tx.matchState.findUnique({
+      where: { fixtureId },
+      select: { period: true },
+    });
+    const [lineupRows, eventRows] = await Promise.all([
+      tx.lineupEntry.findMany({ where: { fixtureId } }),
+      tx.matchEvent.findMany({ where: { fixtureId, voidedAt: null }, orderBy: { seq: 'asc' } }),
+    ]);
+    const lineups: { home: LineupInput[]; away: LineupInput[] } = { home: [], away: [] };
+    for (const r of lineupRows) {
+      lineups[r.teamId === fixture.homeTeamId ? 'home' : 'away'].push({
+        playerId: r.playerId,
+        starter: r.starter,
+        ...(r.position === null ? {} : { position: r.position }),
       });
-      await audit(tx, ctx, 'result.fromEvents', 'Fixture', fixtureId, {
-        source: 'EVENTS',
-        version,
-        events: events.length,
-        previous: storedSides(fixture.homeResult, fixture.awayResult),
-        next: newSides(sides),
+    }
+    const events = eventRows.map((e) => toEventInput(e, fixture.homeTeamId));
+    let summary: ReturnType<typeof reduceMatch>;
+    try {
+      summary = reduceMatch(sport, {
+        lineups,
+        events,
+        ...(state && state.period > 0 ? { periodsPlayed: state.period } : {}),
       });
+    } catch (err) {
+      if (err instanceof MatchError) throw new BadRequestException({ message: err.key });
+      throw err;
+    }
+    const sides = checkSides(sport, { home: summary.home, away: summary.away });
+    await tx.playerMatchStat.deleteMany({ where: { fixtureId } });
+    if (summary.players.length > 0) {
+      await tx.playerMatchStat.createMany({
+        data: summary.players.map((p): Prisma.PlayerMatchStatCreateManyInput => ({
+          organisationId: ctx.orgId,
+          fixtureId,
+          playerId: p.playerId,
+          teamId: p.side === 'home' ? fixture.homeTeamId : fixture.awayTeamId,
+          position: p.position ?? null,
+          minutesPlayed: p.minutesPlayed,
+          stats: { ...p.stats },
+        })),
+      });
+    }
+    await tx.fixture.update({
+      where: { id: fixtureId },
+      data: {
+        status: 'COMPLETED',
+        homeResult: json(sides.home),
+        awayResult: json(sides.away),
+        resultSource: 'EVENTS',
+        resultEnteredAt: new Date(),
+      },
+    });
+    await clearSignOffs(tx, fixtureId);
+    await this.states.touchState(tx, ctx, fixtureId);
+    // The match is over: the clock stops and no phone holds it.
+    await tx.matchState.update({
+      where: { fixtureId },
+      data: { running: false, deviceId: null, scorerUserId: null },
+    });
+    await audit(tx, ctx, 'result.fromEvents', 'Fixture', fixtureId, {
+      source: 'EVENTS',
+      version,
+      events: events.length,
+      previous: storedSides(fixture.homeResult, fixture.awayResult),
+      next: newSides(sides),
     });
   }
 
@@ -193,6 +229,8 @@ export class ResultsService {
             resultEnteredAt: null,
           },
         });
+        await clearSignOffs(tx, fixtureId);
+        await this.states.touchState(tx, ctx, fixtureId);
         await audit(tx, ctx, 'result.clear', 'Fixture', fixtureId, {
           version,
           previous: storedSides(fixture.homeResult, fixture.awayResult),

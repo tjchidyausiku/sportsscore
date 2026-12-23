@@ -73,6 +73,17 @@ export class LogEventDto {
   @Min(0)
   @Max(MAX_CLOCK_MS)
   clockMs!: number;
+
+  /** From 1; past the sport's periods is extra time. Checked by the service (results.invalidPeriod). */
+  @IsOptional()
+  @IsInt()
+  period?: number | null;
+
+  /** One of the sport's positions: checked by the service (players.invalidPosition). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  position?: string | null;
 }
 
 export class AdjustmentDto {

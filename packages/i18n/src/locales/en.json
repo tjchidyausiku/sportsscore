@@ -582,6 +582,7 @@
   "public.noLineup": "No lineup has been entered.",
   "public.substitutes": "Substitutes",
   "public.minute": "{minute}'",
+  "public.minuteAdded": "{minute}+{added}'",
   "public.event": "Event",
   "public.assist": "assist: {player}",
   "public.subOn": "on: {player}",

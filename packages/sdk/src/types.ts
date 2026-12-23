@@ -422,6 +422,10 @@ export interface LogEventInput {
   playerId?: string | null;
   secondaryPlayerId?: string | null;
   clockMs: number;
+  /** From 1; past the sport's periods is extra time. */
+  period?: number | null;
+  /** The new position, for an action that changes it. */
+  position?: string | null;
 }
 
 export interface EventView {
@@ -433,6 +437,10 @@ export interface EventView {
   playerId: string | null;
   secondaryPlayerId: string | null;
   clockMs: number;
+  period: number | null;
+  position: string | null;
+  /** The scoring phone's id for the event; null when it was logged on the web. */
+  clientId: string | null;
   voided: boolean;
   voidedAt: string | null;
   createdAt: string;

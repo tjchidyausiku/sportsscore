@@ -48,6 +48,10 @@ const SENTINELS = {
   'a member’s email': uniqueEmail('zqmember'),
   'a member’s name': 'Zqmembername',
   'another organisation’s team': 'Zqforeignteam',
+  'a scoring phone’s id for an event': 'Zqclientid',
+  'a scoring phone': 'Zqdeviceid',
+  'a scorer’s id': 'Zqscorerid',
+  'a sign-off name': 'Zqsignoffname',
 };
 
 /** The title of the published post: news routes must give it, or they were read empty. */
@@ -69,6 +73,9 @@ const PRIVATE_FIELDS = [
   'organisationId',
   'userId',
   'createdById',
+  'clientId',
+  'deviceId',
+  'scorerUserId',
   'passwordHash',
   'email',
   'reason',
@@ -289,6 +296,28 @@ describe('Privacy sweep of the public API', () => {
       });
     }
     await send('post', `/${orgId}/fixtures/${fixtureId}/result/from-events`, {});
+    // What only the scoring side knows. No route writes these yet.
+    const scored = { organisationId: orgId, fixtureId };
+    const first = await db.matchEvent.findFirstOrThrow({ where: scored, orderBy: { seq: 'asc' } });
+    await db.matchEvent.update({
+      where: { id: first.id },
+      data: { clientId: SENTINELS['a scoring phone’s id for an event'] },
+    });
+    await db.matchState.update({
+      where: { fixtureId },
+      data: {
+        deviceId: SENTINELS['a scoring phone'],
+        scorerUserId: SENTINELS['a scorer’s id'],
+      },
+    });
+    await db.matchSignOff.create({
+      data: {
+        ...scored,
+        role: 'REFEREE',
+        name: SENTINELS['a sign-off name'],
+        signedAt: new Date(),
+      },
+    });
     await add(`/${orgId}/divisions/${divisionId}/adjustments`, {
       teamId: away,
       column: 'PTS',
@@ -347,7 +376,14 @@ describe('Privacy sweep of the public API', () => {
     const pages = await Promise.all(paths.map((p) => raw(p, owner.accessToken)));
     expect(pages.map((p) => p.status)).toEqual(paths.map(() => 200));
     const inOrg = { where: { organisationId: orgId }, select: { name: true } };
-    const stored = [await db.season.findMany(inOrg), await db.division.findMany(inOrg)];
+    const all = { where: { organisationId: orgId } };
+    const stored = [
+      await db.season.findMany(inOrg),
+      await db.division.findMany(inOrg),
+      await db.matchEvent.findMany(all),
+      await db.matchState.findMany(all),
+      await db.matchSignOff.findMany(all),
+    ];
     const found = leaks(pages.map((p) => p.text).join('\n') + JSON.stringify(stored));
     expect(found).toEqual(expect.arrayContaining(Object.keys(SENTINELS)));
     expect(leaks(rawText({ 'x-name': 'zqchildfirst' }, ''))).toEqual(['a child’s first name']);

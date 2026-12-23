@@ -319,6 +319,7 @@ describe('Public API', () => {
         labelKey: string | null;
         side: string;
         minute: number;
+        added: number;
         player: Named | null;
         secondaryPlayer: Named | null;
       }[];
@@ -975,7 +976,7 @@ describe('Public API', () => {
         const adult = await addPlayer('Adult');
         await addEvent(id, { playerId: child, secondaryPlayerId: adult });
         await addEvent(id, { playerId: adult, secondaryPlayerId: child, teamId: away });
-        const goal = { type: 'goal', labelKey: 'sports.football.action.goal', minute: 1 };
+        const goal = { type: 'goal', labelKey: 'sports.football.action.goal', minute: 1, added: 0 };
         const named = { id: adult, name: 'Adult Moyo' };
         const body = await read<MatchBody>(`/fixtures/${id}`);
         expect(body.timeline).toEqual([
@@ -998,7 +999,28 @@ describe('Public API', () => {
         // Logged out of order: shown in clock order.
         for (const clockMs of [5_400_000, 0, 59_999, 60_000]) await addEvent(id, { clockMs });
         const { timeline } = await read<MatchBody>(`/fixtures/${id}`);
-        expect(timeline.map((e) => e.minute)).toEqual([1, 1, 2, 91]);
+        // An event without a period on the boundary ends the earlier one: 90+1.
+        expect(timeline.map((e) => [e.minute, e.added])).toEqual([
+          [1, 0],
+          [1, 0],
+          [2, 0],
+          [90, 1],
+        ]);
+      });
+
+      it('an event at 47:10 of period 1 is public as minute 45, added 3', async () => {
+        const id = await addFixture('2026-06-01T13:00:00Z', { status: 'LIVE' });
+        // The second half starts at 45:00, so by the clock alone this would be later.
+        await addEvent(id, { period: 2, clockMs: 2_730_000, type: 'yellowCard' });
+        await addEvent(id, { period: 1, clockMs: 2_830_000 });
+        // No period: resolved from the clock as the first half.
+        await addEvent(id, { clockMs: 60_000 });
+        const { timeline } = await read<MatchBody>(`/fixtures/${id}`);
+        expect(timeline.map((e) => [e.type, e.minute, e.added])).toEqual([
+          ['goal', 2, 0],
+          ['goal', 45, 3],
+          ['yellowCard', 46, 0],
+        ]);
       });
 
       it('an event type the sport no longer has is still shown, without a label', async () => {
@@ -1011,6 +1033,7 @@ describe('Public API', () => {
             labelKey: null,
             side: 'home',
             minute: 1,
+            added: 0,
             player: null,
             secondaryPlayer: null,
           },

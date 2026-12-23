@@ -11,8 +11,8 @@ Follow these rules for every new model and route.
 - A **tenant model** is any model whose rows belong to one organisation. Today:
   `Membership`, `Invitation`, `AuditLog`, and the competition models `Venue`,
   `Team`, `Player`, `Competition`, `Season`, `Division`, `DivisionEntry`,
-  `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `PlayerMatchStat`,
-  `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
+  `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `MatchState`,
+  `ScoringOp`, `MatchSignOff`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
   `SiteSettings`, `NewsPost`. `Organisation` itself is not one.
 - Every model with an `organisationId` field **must** be listed in
   `TENANT_MODELS` (`packages/db/src/index.ts`). The only way out is the

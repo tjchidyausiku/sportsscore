@@ -1,4 +1,5 @@
 import type { FixtureStatus, OrgType, Prisma, TeamGender } from '@ss/db';
+import { matchMinute } from '@ss/sport-engine';
 import type {
   SideResult,
   SportDefinition,
@@ -115,7 +116,10 @@ export interface PublicTimelineEvent {
   /** null when the sport no longer has this type of event. */
   labelKey: string | null;
   side: 'home' | 'away';
+  /** Starts at 1. */
   minute: number;
+  /** Stoppage time: minute 45, added 3 reads 45+3. */
+  added: number;
   player: PublicPlayer | null;
   secondaryPlayer: PublicPlayer | null;
 }
@@ -274,6 +278,7 @@ export const PUBLIC_EVENT_SELECT = {
   playerId: true,
   secondaryPlayerId: true,
   clockMs: true,
+  period: true,
 } as const satisfies Prisma.MatchEventSelect;
 
 /** `id` only orders posts and makes cursors: it is not part of a view. */
@@ -413,7 +418,10 @@ export function toPublicTimelineEvent(
     type: event.type,
     labelKey: sport?.actions.find((a) => a.key === event.type)?.labelKey ?? null,
     side: event.teamId === homeTeamId ? 'home' : 'away',
-    minute: Math.floor(event.clockMs / 60_000) + 1,
+    // Without the sport there are no periods to count stoppage time against.
+    ...(sport
+      ? matchMinute(sport, event)
+      : { minute: Math.floor(event.clockMs / 60_000) + 1, added: 0 }),
     player: namePlayer(event.playerId),
     secondaryPlayer: namePlayer(event.secondaryPlayerId),
   };

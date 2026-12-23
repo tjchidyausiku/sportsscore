@@ -32,6 +32,7 @@ import type {
 import { isSupportedDate, roundKickoff } from './fixture-time';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
 import { StandingsQueueService } from '../matches/standings-queue.service';
+import { MatchStateService } from '../matches/match-state.service';
 
 export interface FixtureView {
   id: string;
@@ -162,7 +163,10 @@ export async function readFixtureView(db: TenantTx, id: string): Promise<Fixture
 
 @Injectable()
 export class FixturesService {
-  constructor(private readonly queue: StandingsQueueService) {}
+  constructor(
+    private readonly queue: StandingsQueueService,
+    private readonly states: MatchStateService,
+  ) {}
 
   private readOne(db: TenantTx, id: string): Promise<FixtureView> {
     return readFixtureView(db, id);
@@ -433,6 +437,8 @@ export class FixturesService {
         if (changed.count === 0) {
           throw new ConflictException({ message: 'fixtures.statusChanged' });
         }
+        // The update holds the fixture's row lock.
+        await this.states.touchState(tx, ctx, id);
       } else {
         await tx.fixture.update({ where: { id }, data });
       }
