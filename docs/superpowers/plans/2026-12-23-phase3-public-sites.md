@@ -103,7 +103,7 @@ docs/public-api.md
 - `startSweep(run: () => Promise<number>, everyMs: number, log: (line: string) => void): { stop(): Promise<void> }` runs once at start, then on the interval. It never overlaps itself, and `stop` waits for a running sweep.
 
 - [ ] **Step 1: Failing tests.** Seed four divisions: no snapshot at version 0; snapshot 1 behind version 3; snapshot equal to version 3; no snapshot at version 2.
-  - `queues exactly the divisions whose table is missing or behind`: jobs are the first, second and fourth, with their current versions; returns 3
+  - `queues exactly the divisions whose table is missing or behind`: jobs are the first, second and fourth, with their current versions. The test database holds other rows, so assert on the seeded divisions only, and that the return value equals the number of enqueue calls
   - `pages through more divisions than one page`: with `pageSize` 2 all three are queued once
   - `queueing the same version twice makes one job`: against real Redis, two sweeps leave 3 jobs
   - `one failing enqueue does not stop the rest`
@@ -194,6 +194,7 @@ docs/public-api.md
 - `currentSeason(seasons, today: string)`: the season whose dates contain today in the org's timezone; else the next to start; else the last to end. Exactly one season per competition is `current`.
 - SDK: `createPublicClient({ baseUrl, fetch?, headers? })` → `client.site(slug)` with `.get()` and `.competitions()`. Later tasks add to it. It never sends credentials.
 - Rate limit: `PUBLIC_RATE_LIMIT` per minute per client in Redis (`<QUEUE_PREFIX>:rl:<client>:<minute>`, expiring), then 429 `rate.limited` with `Retry-After`. IPv6 clients are counted per /64. A request whose `x-internal-token` equals `INTERNAL_API_TOKEN` (constant-time comparison) is not counted. If Redis is down, requests are allowed.
+- The rate limit also covers `GET /v1/public/media/:key` (Task 3), which keeps its own cache header.
 - CORS: `/v1/public/*` answers `Access-Control-Allow-Origin: *` without credentials; every other route keeps `WEB_ORIGIN` only.
 
 - [ ] **Step 1: Failing tests** in `public.e2e-spec.ts`:
@@ -204,7 +205,7 @@ docs/public-api.md
   - `any website may read public data, but not the rest of the API`
   - `only GET exists under /v1/public`: enumerate the router
   - `every route outside public, auth, health, sports and media needs a token`: enumerate the router
-- [ ] **Step 2: The privacy sweep** in `public-sweep.e2e-spec.ts`. Seed one published org through the API with sentinel values: a player DOB, a hidden player's name, an under-18's name, an adjustment reason, a draft news title, an archived competition's name, a member's email and a second org's team name. `PUBLIC_ROUTES` lists every public route with real ids. Assert each returns 200 and contains no sentinel, and that the list equals the router's public routes, so a route cannot be forgotten.
+- [ ] **Step 2: The privacy sweep** in `public-sweep.e2e-spec.ts`. Seed one published org through the API with sentinel values: a player DOB, a hidden player's name, an under-18's name, an adjustment reason, a draft news title, an archived competition's name, a member's email and a second org's team name. Seed the draft post with Prisma, since the news API arrives in Task 7. `PUBLIC_ROUTES` lists every public route with real ids. Assert each returns 200 and contains no sentinel, and that the list equals the router's public routes, so a route cannot be forgotten.
 - [ ] **Step 3: Run** `pnpm --filter @ss/api test:e2e -- public`. Expected: FAIL.
 - [ ] **Step 4: Implement.** The guard reads `Organisation` by slug with its `siteSettings` (allowed: `Organisation` is not a tenant model) and then uses only `prisma.forOrg(orgId)`.
 - [ ] **Step 5: Run** `pnpm --filter @ss/api test && pnpm --filter @ss/api test:e2e && pnpm --filter @ss/sdk test`. Expected: PASS.
@@ -253,7 +254,7 @@ docs/public-api.md
   - `a table shows its columns and point changes without the reason`; `a division with no table yet returns tables null`
   - `a child's goal shows in the timeline without a name`; `voided events are left out`; `the minute is clock time rounded down plus one`
   - `a hidden player is missing from the squad and unnamed in the lineup`
-  - `past meetings are the last 5 completed matches between the two teams, either way round, before this kickoff`
+  - `past meetings are the last 5 completed matches between the two teams, either way round, before this kickoff`, never from an archived competition
   - Extend `PUBLIC_ROUTES` in the sweep with every route here
 - [ ] **Step 3: Run** `pnpm --filter @ss/api test && pnpm --filter @ss/api test:e2e -- public`. Expected: FAIL.
 - [ ] **Step 4: Implement.** Reach "not archived" through to-one filters (`division.season.competition.archivedAt: null`), which the scoped client allows. Load names for all players of a response in one query. Reuse the Phase 2 cursor by exporting `encodeCursor` and `decodeCursor`; `results` compares in the opposite direction.
@@ -337,7 +338,7 @@ docs/public-api.md
 
 **Interfaces (Produces):**
 - `parseHost(host: string | null, cfg: { webHost: string; siteDomain: string }): { kind: 'app' } | { kind: 'site'; slug: string } | { kind: 'none' }`
-- `siteApi(slug: string)`: the public client with `INTERNAL_API_TOKEN` and `next: { revalidate: PUBLIC_CACHE_SECONDS }`; `loadSite(slug)`: cached per request, `notFound()` on 404.
+- `siteApi(slug: string)`: the public client with `INTERNAL_API_TOKEN`, `cache: 'no-store'`, and a small in-process cache of successful answers that expires hard after `PUBLIC_CACHE_SECONDS` (at most 500 entries, one request in flight per key). Do not use Next's `revalidate`: it serves the old answer once more after expiry and never stores a 404, so an unpublished site could stay visible; `loadSite(slug)`: cached per request, `notFound()` on 404.
 - `themeVars(primaryColor: string | null): Record<'--brand' | '--brand-text', string>`; an invalid or missing colour gives `#047857` with `#ffffff`.
 - `FixtureList({ fixtures, timezone, t })`, `StandingsTable({ standings, view, compact?, t })`: server components also used by widgets.
 
@@ -352,7 +353,8 @@ docs/public-api.md
 | `a.b.sportsscore.app`, `-x.sportsscore.app`, `xn--a.sportsscore.app` | none |
 | `harare.sportsscore.app.evil.com`, `evilsportsscore.app` | app |
 
-  Also with `webHost` and `siteDomain` both `localhost:3000`: `localhost:3000` → app, `harare.localhost:3000` → site.
+  Ports are ignored in every comparison. Also with `webHost` and `siteDomain` both `localhost:3000`: `localhost:3000` → app, `harare.localhost:3000` → site.
+  Also in this step, `apps/web/test/public-api.test.ts` with fake timers: an expired answer is never returned, a 404 after expiry is raised, errors are not cached, and two sites never share an entry.
 - [ ] **Step 2: Failing Playwright tests:**
   - `a published site shows its name, logo, colours, next and latest matches, table and news`
   - `an unpublished or unknown address shows a plain not-found page with status 404`
@@ -364,7 +366,7 @@ docs/public-api.md
   - Middleware decides by host first. On a site host it rewrites `/x` to `/site/<slug>/x` and `/embed/x` to `/embed/<slug>/x`, skips all session work, and leaves `/media/*` and `/embed.js` alone. `none` answers 404.
   - The matcher must now include paths with a dot (`calendar.ics`, `sitemap.xml`, `robots.txt`), except `/_next/`. On the main host, those keep today's behaviour.
   - Use only the `Host` header. Session cookies stay host-only: no `Domain` attribute.
-  - `next.config.ts` adds `allowedDevOrigins: ['*.localhost']` and sends `Content-Security-Policy: frame-ancestors 'none'` and `X-Content-Type-Options: nosniff` everywhere except `/embed`.
+  - `next.config.ts` adds `allowedDevOrigins: ['*.localhost']` and sends `X-Content-Type-Options: nosniff` everywhere and `Content-Security-Policy: frame-ancestors 'none'` everywhere except `/embed`.
   - Home page: next 5 matches, latest 5 results, the top of the first current division's table, 3 news posts, about and contact. Empty sections are left out.
 - [ ] **Step 5: Run** the same commands and the full `pnpm --filter @ss/web test:e2e`. Expected: PASS.
 - [ ] **Step 6: Commit** `feat(web): public sites on their own addresses`
@@ -384,7 +386,7 @@ docs/public-api.md
 - [ ] **Step 1: Failing tests:**
   - `jsonLd({ n: '</script><script>alert(1)</script>' })` contains no `<` and parses back to the same value
   - `fixtures and results can be filtered by division, and paged, without JavaScript`
-  - `tables switch between competitions, seasons and home or away`; a point change shows as "3 points deducted" next to the team
+  - `tables switch between competitions, seasons and home or away`; a point change shows as "3 points deducted" or "3 points added" next to the team, and a change to another column as its amount and column name
   - `a team page shows its squad only when names are on`; `offers a calendar link` (both `https` and `webcal`)
   - `a match page shows score, venue with a map link, lineups, timeline and past meetings, and leaves out what it lacks`
   - `a match with no result after kickoff says the result is awaited`; `postponed and cancelled are obvious in lists`
