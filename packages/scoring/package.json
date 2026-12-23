@@ -1,0 +1,33 @@
+{
+  "name": "@ss/scoring",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Offline scoring: the match store, its projection, the match clock and sync",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
+    "lint": "eslint . --ext .ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ss/sdk": "workspace:*",
+    "@ss/sport-engine": "workspace:*"
+  },
+  "devDependencies": {
+    "@ss/sports": "workspace:*",
+    "@types/node": "^22.10.0",
+    "vitest": "^2.1.8"
+  }
+}

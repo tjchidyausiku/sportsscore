@@ -1,0 +1,374 @@
+import {
+  SIGN_OFF_ROLES,
+  type FixtureStatus,
+  type LineupEntryInput,
+  type ScoringOp,
+  type ScoringState,
+} from '@ss/sdk';
+import {
+  liveScore,
+  MatchError,
+  matchMinute,
+  onField,
+  periodOf,
+  periodWindow,
+  reduceMatch,
+  type LineupInput,
+  type MatchEventInput,
+  type MatchSummary,
+  type SportDefinition,
+} from '@ss/sport-engine';
+import { elapsedAt } from './clock';
+import type { ClockState, LocalEvent, LocalMatch, StoredPack } from './types';
+
+type Side = 'home' | 'away';
+type Op<Kind extends ScoringOp['kind']> = Extract<ScoringOp, { kind: Kind }>;
+
+/** The limits of the API: beyond them it refuses the operation. */
+const MAX_EXTRA_PERIODS = 10;
+const MAX_CLOCK_MS = 24 * 60 * 60 * 1000;
+const MAX_SIDE_VALUE = 99_999;
+const MAX_NAME = 80;
+
+/** An event of the match, from the server or still waiting to be sent. */
+interface MatchEvent {
+  opId: string | null;
+  eventId: string | null;
+  seq: number;
+  type: string;
+  side: Side;
+  playerId: string | null;
+  secondaryPlayerId: string | null;
+  position: string | null;
+  period: number | null;
+  clockMs: number;
+  voided: boolean;
+  sent: boolean;
+}
+
+/** The match while operations are applied to it. Each one gives a new match or, refused, the same. */
+interface Match {
+  status: FixtureStatus;
+  resultSource: ScoringState['resultSource'];
+  clock: ClockState;
+  lineups: Record<Side, LineupEntryInput[]>;
+  events: MatchEvent[];
+  signOffs: ScoringState['signOffs'];
+}
+
+/** What stays the same for a whole projection. */
+interface Context {
+  def: SportDefinition;
+  teams: Record<Side, string>;
+  /** Add it to the phone's time to get the server's. */
+  serverAheadMs: number;
+}
+
+const isMs = (n: number): boolean => Number.isInteger(n) && n >= 0 && n <= MAX_CLOCK_MS;
+
+/** Postponed and cancelled matches take lineups only. */
+const isPlayable = (status: FixtureStatus): boolean =>
+  status !== 'POSTPONED' && status !== 'CANCELLED';
+
+function isPeriod(def: SportDefinition, period: number): boolean {
+  if (period > def.periods.count + MAX_EXTRA_PERIODS) return false;
+  try {
+    periodWindow(def, period);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const isPosition = (def: SportDefinition, key: string): boolean =>
+  def.positions.some((p) => p.key === key);
+
+const sideOf = ({ teams }: Context, teamId: string): Side | null =>
+  teamId === teams.home ? 'home' : teamId === teams.away ? 'away' : null;
+
+function toInput(e: MatchEvent): MatchEventInput {
+  return {
+    id: e.eventId ?? e.opId ?? '',
+    seq: e.seq,
+    type: e.type,
+    side: e.side,
+    ...(e.playerId === null ? {} : { playerId: e.playerId }),
+    ...(e.secondaryPlayerId === null ? {} : { secondaryPlayerId: e.secondaryPlayerId }),
+    clockMs: e.clockMs,
+    ...(e.period === null ? {} : { period: e.period }),
+    ...(e.position === null ? {} : { position: e.position }),
+    voided: e.voided,
+  };
+}
+
+function toLineups(lineups: Match['lineups']): Record<Side, LineupInput[]> {
+  const side = (entries: LineupEntryInput[]) =>
+    entries.map(({ playerId, starter, position }) => ({
+      playerId,
+      starter,
+      ...(position == null ? {} : { position }),
+    }));
+  return { home: side(lineups.home), away: side(lineups.away) };
+}
+
+/** The result the events make, or the key of the rule that stops it. */
+function resultOf(def: SportDefinition, m: Match): { summary?: MatchSummary; error?: string } {
+  let summary: MatchSummary;
+  try {
+    summary = reduceMatch(def, {
+      lineups: toLineups(m.lineups),
+      events: m.events.map(toInput),
+      ...(m.clock.period > 0 ? { periodsPlayed: m.clock.period } : {}),
+    });
+  } catch (err) {
+    return { error: err instanceof MatchError ? err.key : 'results.invalid' };
+  }
+  const { home, away } = summary;
+  if ([home, away].some((s) => Object.values(s).some((n) => n < 0 || n > MAX_SIDE_VALUE))) {
+    return { summary, error: 'results.invalid' };
+  }
+  if (!def.allowsDraw && home.score === away.score) {
+    return { summary, error: 'results.drawNotAllowed' };
+  }
+  return { summary };
+}
+
+/** The key of what stops a finish, in the order in which the server looks. */
+function finishProblem(def: SportDefinition, m: Match): string | null {
+  if (m.status === 'ABANDONED') return 'scoring.finished';
+  if (m.resultSource === 'MANUAL') return 'scoring.resultEntered';
+  if (!isPlayable(m.status)) return 'fixtures.notPlayable';
+  return resultOf(def, m).error ?? null;
+}
+
+function setLineup(ctx: Context, m: Match, op: Op<'lineup'>): Match {
+  const side = sideOf(ctx, op.teamId);
+  if (side === null || !Array.isArray(op.entries)) return m;
+  const players = new Set(op.entries.map((e) => e.playerId));
+  const others = m.lineups[side === 'home' ? 'away' : 'home'];
+  if (
+    players.size !== op.entries.length ||
+    others.some((e) => players.has(e.playerId)) ||
+    op.entries.some((e) => e.position != null && !isPosition(ctx.def, e.position))
+  ) {
+    return m;
+  }
+  const entries = op.entries
+    .map(({ playerId, starter, shirtNumber, position }) => ({
+      playerId,
+      starter,
+      shirtNumber: shirtNumber ?? null,
+      position: position ?? null,
+    }))
+    // The server's order: starters first, then by shirt number, those without one last.
+    .sort(
+      (a, b) =>
+        Number(b.starter) - Number(a.starter) ||
+        (a.shirtNumber ?? Number.MAX_VALUE) - (b.shirtNumber ?? Number.MAX_VALUE) ||
+        (a.playerId < b.playerId ? -1 : 1),
+    );
+  return { ...m, lineups: { ...m.lineups, [side]: entries }, signOffs: [] };
+}
+
+function setClock({ def }: Context, m: Match, op: Op<'clock'>): Match {
+  const { period, running, periodEnded, elapsedMs } = op;
+  if (!isPlayable(m.status) || m.status === 'COMPLETED' || m.status === 'ABANDONED') return m;
+  if (!isPeriod(def, period) || !isMs(elapsedMs) || (running && periodEnded)) return m;
+  // A match at a break has started; a stopped clock that was only set has not.
+  const starts = m.status === 'SCHEDULED' && (running || periodEnded);
+  return {
+    ...m,
+    status: starts ? 'LIVE' : m.status,
+    clock: { period, running, periodEnded, elapsedMs, anchorAt: op.at },
+  };
+}
+
+function logEvent(ctx: Context, m: Match, op: Op<'event'>): Match {
+  const { def } = ctx;
+  // It reached the server, but the answer was lost: showing it again would count it twice.
+  if (m.events.some((e) => e.opId === op.opId)) return m;
+  const side = sideOf(ctx, op.teamId);
+  const action = def.actions.find((a) => a.key === op.type);
+  if (!isPlayable(m.status) || side === null || !action) return m;
+  if ((action.requiresPlayer || action.substitution) && !op.playerId) return m;
+  if (action.substitution && !op.secondaryPlayerId) return m;
+  if (!isPeriod(def, op.period) || !isMs(op.clockMs)) return m;
+  if (op.position === undefined ? action.setsPosition : !isPosition(def, op.position)) return m;
+  const event: MatchEvent = {
+    opId: op.opId,
+    eventId: null,
+    seq: m.events.reduce((max, e) => Math.max(max, e.seq), 0) + 1,
+    type: op.type,
+    side,
+    playerId: op.playerId ?? null,
+    secondaryPlayerId: op.secondaryPlayerId ?? null,
+    position: op.position ?? null,
+    period: op.period,
+    clockMs: op.clockMs,
+    voided: false,
+    sent: false,
+  };
+  return {
+    ...m,
+    status: m.status === 'SCHEDULED' ? 'LIVE' : m.status,
+    events: [...m.events, event],
+    signOffs: [],
+  };
+}
+
+function voidEvent(m: Match, op: Op<'void'>): Match {
+  const target = m.events.find((e) =>
+    op.eventId === undefined
+      ? op.eventOpId !== undefined && e.opId === op.eventOpId
+      : e.eventId === op.eventId,
+  );
+  if (!isPlayable(m.status) || !target || target.voided) return m;
+  const events = m.events.map((e) => (e === target ? { ...e, voided: true } : e));
+  return { ...m, events, signOffs: [] };
+}
+
+function finish({ def }: Context, m: Match, op: Op<'finish'>): Match {
+  if (finishProblem(def, m) !== null) return m;
+  const elapsedMs = elapsedAt(m.clock, op.at);
+  return {
+    ...m,
+    status: 'COMPLETED',
+    resultSource: 'EVENTS',
+    clock: { ...m.clock, running: false, elapsedMs, anchorAt: op.at },
+    signOffs: [],
+  };
+}
+
+function signOff({ serverAheadMs }: Context, m: Match, op: Op<'signOff'>): Match {
+  const name = String(op.name ?? '').trim();
+  if (m.status !== 'COMPLETED' || !SIGN_OFF_ROLES.includes(op.role)) return m;
+  if (name === '' || name.length > MAX_NAME) return m;
+  const signed = {
+    role: op.role,
+    name,
+    signedAt: new Date(op.at + serverAheadMs).toISOString(),
+  };
+  const signOffs = [...m.signOffs.filter((s) => s.role !== op.role), signed].sort(
+    (a, b) => SIGN_OFF_ROLES.indexOf(a.role) - SIGN_OFF_ROLES.indexOf(b.role),
+  );
+  return { ...m, signOffs };
+}
+
+function apply(ctx: Context, m: Match, op: ScoringOp): Match {
+  switch (op.kind) {
+    case 'lineup':
+      return setLineup(ctx, m, op);
+    case 'clock':
+      return setClock(ctx, m, op);
+    case 'event':
+      return logEvent(ctx, m, op);
+    case 'void':
+      return voidEvent(m, op);
+    case 'finish':
+      return finish(ctx, m, op);
+    case 'signOff':
+      return signOff(ctx, m, op);
+    default:
+      return m;
+  }
+}
+
+function toLocalEvent(def: SportDefinition, e: MatchEvent): LocalEvent {
+  const { opId, eventId, type, side, playerId, secondaryPlayerId, clockMs, sent } = e;
+  // Events from before phones scored have no period.
+  const period = e.period !== null && isPeriod(def, e.period) ? e.period : periodOf(def, clockMs);
+  return {
+    opId,
+    eventId,
+    type,
+    side,
+    playerId,
+    secondaryPlayerId,
+    period,
+    clockMs,
+    ...matchMinute(def, { period, clockMs }),
+    sent,
+  };
+}
+
+/**
+ * The match as it will be once the server has everything: its last state with the pending
+ * operations applied in order, by the server's own rules. One that the server would refuse has
+ * no effect here either.
+ *
+ * Pass every pending operation of the match, whoever logged it (`store.pending(fixtureId)`):
+ * a goal must not disappear because someone else signed in on the phone.
+ */
+export function project(
+  def: SportDefinition,
+  pack: StoredPack,
+  pending: readonly ScoringOp[],
+): LocalMatch {
+  const { fixture, state, receivedAt } = pack;
+  const serverAheadMs = Date.parse(state.serverNow) - receivedAt;
+  const ctx: Context = {
+    def,
+    teams: { home: fixture.home.id, away: fixture.away.id },
+    serverAheadMs,
+  };
+  const start: Match = {
+    status: state.status,
+    resultSource: state.resultSource,
+    clock: {
+      period: state.period,
+      running: state.running,
+      periodEnded: state.periodEnded,
+      elapsedMs: state.elapsedMs,
+      anchorAt: Date.parse(state.anchorAt) - serverAheadMs,
+    },
+    lineups: state.lineups,
+    events: state.events.map((e) => ({
+      opId: e.clientId,
+      eventId: e.id,
+      seq: e.seq,
+      type: e.type,
+      side: e.teamId === fixture.home.id ? 'home' : 'away',
+      playerId: e.playerId,
+      secondaryPlayerId: e.secondaryPlayerId,
+      position: e.position,
+      period: e.period,
+      clockMs: e.clockMs,
+      voided: e.voided,
+      sent: true,
+    })),
+    signOffs: state.signOffs,
+  };
+  const m = pending.reduce((match, op) => apply(ctx, match, op), start);
+
+  const inputs = m.events.map(toInput);
+  const finished = m.status === 'COMPLETED' && m.resultSource === 'EVENTS';
+  return {
+    status: m.status,
+    clock: m.clock,
+    score: typedScore(pack, m) ?? liveScore(def, inputs),
+    lineups: m.lineups,
+    onField: onField(def, { lineups: toLineups(m.lineups), events: inputs }),
+    timeline: m.events
+      .filter((e) => !e.voided)
+      .map((e) => ({ seq: e.seq, event: toLocalEvent(def, e) }))
+      .sort(
+        (a, b) =>
+          a.event.period - b.event.period || a.event.clockMs - b.event.clockMs || a.seq - b.seq,
+      )
+      .map(({ event }) => event),
+    summary: finished ? (resultOf(def, m).summary ?? null) : null,
+    problem: finishProblem(def, m),
+    signOffs: m.signOffs,
+  };
+}
+
+/**
+ * The result an admin typed. The state's own score is always that of the events, so it comes
+ * from the fixture; null until the phone has fetched that (`syncMatch` does).
+ */
+function typedScore({ fixture }: StoredPack, m: Match): LocalMatch['score'] | null {
+  const { homeResult, awayResult, resultSource } = fixture;
+  if (m.resultSource !== 'MANUAL' || resultSource !== 'MANUAL') return null;
+  if (!homeResult || !awayResult) return null;
+  return { home: homeResult.score, away: awayResult.score };
+}

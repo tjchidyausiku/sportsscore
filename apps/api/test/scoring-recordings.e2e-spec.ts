@@ -1,0 +1,227 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { INestApplication } from '@nestjs/common';
+import { PrismaClient } from '@ss/db';
+import request from 'supertest';
+import { createApp } from '../src/app';
+import { loadConfig } from '../src/config';
+import { bearer, registerUser, uniqueSlug, type RegisteredUser } from './helpers';
+
+/**
+ * `@ss/scoring` shows a match on a phone before the server has seen it, so both must agree.
+ * Neither can import the other. Instead both are held to the same recorded matches: this
+ * test replays each recording's operations through the real route and compares the answers;
+ * the package's tests compare its projection with those same answers.
+ *
+ * After a deliberate change of the server's behaviour, record again:
+ *   UPDATE_RECORDINGS=1 pnpm --filter @ss/api test:e2e -- scoring-recordings
+ *
+ * The squads and the `sentAt` and `ops` of the batches are written by hand. All else is recorded.
+ */
+const DIR = join(__dirname, '../../../packages/scoring/test/recordings');
+const SPORTS = ['football', 'rugby', 'netball', 'basketball'];
+const UPDATE = process.env.UPDATE_RECORDINGS === '1';
+
+/** Kick-off, in the recording's own time. */
+const KICKOFF = Date.UTC(2027, 3, 3, 13, 0, 0);
+/** Times that depend on when the test runs, and that the recording holds relative to kick-off. */
+const MOMENTS = ['serverNow', 'anchorAt', 'voidedAt', 'signedAt'];
+
+type Side = 'home' | 'away';
+interface RecordedPlayer {
+  playerId: string;
+  name: string;
+  shirtNumber: number;
+  position: string;
+}
+interface Batch {
+  /** The phone's time, as every `at`. */
+  sentAt: number;
+  ops: ({ at: number } & Record<string, unknown>)[];
+}
+interface Recording {
+  sport: string;
+  /** How far the phone's clock is ahead of the server's. */
+  phoneAheadMs: number;
+  pack: { squads: Record<Side, RecordedPlayer[]> };
+  batches: Batch[];
+}
+
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+
+function mapJson(value: Json, change: (value: Json, key: string) => Json, key = ''): Json {
+  if (Array.isArray(value)) return value.map((v) => mapJson(v, change, key));
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapJson(v, change, k)]));
+  }
+  return change(value, key);
+}
+
+/** JSON with whatever fits on a line kept on one, so that a recording can be read. */
+function print(value: Json, indent = ''): string {
+  const flat = JSON.stringify(value);
+  if (typeof value !== 'object' || value === null || flat.length <= 360) {
+    return flat;
+  }
+  const inner = `${indent}  `;
+  const [open, close, items] = Array.isArray(value)
+    ? ['[', ']', value.map((v) => print(v, inner))]
+    : ['{', '}', Object.entries(value).map(([k, v]) => `${JSON.stringify(k)}: ${print(v, inner)}`)];
+  return `${open}\n${items.map((item) => inner + item).join(',\n')}\n${indent}${close}`;
+}
+
+describe('Scoring: the recorded matches', () => {
+  jest.setTimeout(60000);
+  let app: INestApplication;
+  let db: PrismaClient;
+  let user: RegisteredUser;
+  let kickoff: number;
+
+  beforeAll(async () => {
+    app = await createApp(loadConfig());
+    db = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+    user = await registerUser(app, undefined, 'Scorer');
+    // The server's date is set by hand, so that its answers do not depend on how fast it is.
+    // The matches lie in the past: the access token must still be valid.
+    kickoff = Date.now() - 6 * 3_600_000;
+    jest.useFakeTimers({
+      now: kickoff,
+      doNotFake: [
+        'hrtime',
+        'nextTick',
+        'performance',
+        'queueMicrotask',
+        'setImmediate',
+        'clearImmediate',
+        'setInterval',
+        'clearInterval',
+        'setTimeout',
+        'clearTimeout',
+      ],
+    });
+  });
+
+  afterAll(async () => {
+    jest.useRealTimers();
+    await db.$disconnect();
+    await app.close();
+  });
+
+  async function call(method: 'get' | 'post' | 'put', path: string, body?: object): Promise<Json> {
+    const http = request(app.getHttpServer());
+    const res = await http[method](`/v1/orgs${path}`)
+      .set(...bearer(user.accessToken))
+      .send(body);
+    if (res.status >= 300) throw new Error(`${path}: ${res.status} ${JSON.stringify(res.body)}`);
+    return res.body as Json;
+  }
+  const create = async (path: string, body: object) =>
+    ((await call('post', path, body)) as { id: string }).id;
+
+  async function record(input: Recording): Promise<Json> {
+    const { sport, phoneAheadMs, pack, batches } = input;
+    jest.setSystemTime(kickoff - 3_600_000);
+    const org = await create('', {
+      type: 'LEAGUE',
+      name: 'League',
+      slug: uniqueSlug('rec'),
+      countryCode: 'ZW',
+    });
+    const competitionId = await create(`/${org}/competitions`, { name: 'Cup', sport });
+    const seasonId = await create(`/${org}/competitions/${competitionId}/seasons`, {
+      name: '2027',
+      startsOn: '2027-03-01',
+      endsOn: '2027-11-30',
+    });
+    const divisionId = await create(`/${org}/seasons/${seasonId}/divisions`, { name: 'First' });
+    /** The recording's name for each id of this run, and back. */
+    const names = new Map<string, string>([
+      [seasonId, 'season'],
+      [divisionId, 'division'],
+    ]);
+    const ids = new Map<string, string>();
+    const name = (id: string, as: string) => {
+      names.set(id, as);
+      ids.set(as, id);
+      return id;
+    };
+    const teamIds: string[] = [];
+    for (const side of ['home', 'away'] as const) {
+      const team = { name: side === 'home' ? 'Home' : 'Away', sport, gender: 'WOMEN' };
+      teamIds.push(name(await create(`/${org}/teams`, team), side));
+    }
+    await call('put', `/${org}/divisions/${divisionId}/teams`, { teamIds });
+    for (const side of ['home', 'away'] as const) {
+      const members = [];
+      for (const { playerId, name: shown, shirtNumber, position } of pack.squads[side]) {
+        const [firstName, lastName] = shown.split(' ');
+        const player = { firstName, lastName, gender: 'FEMALE' };
+        const id = name(await create(`/${org}/players`, player), playerId);
+        members.push({ playerId: id, shirtNumber, position });
+      }
+      await call('put', `/${org}/seasons/${seasonId}/teams/${ids.get(side)}/squad`, { members });
+    }
+    const fixtureId = await create(`/${org}/divisions/${divisionId}/fixtures`, {
+      round: 1,
+      homeTeamId: ids.get('home'),
+      awayTeamId: ids.get('away'),
+      kickoffDate: '2027-04-03',
+      kickoffTime: '15:00',
+    });
+    names.set(fixtureId, 'fixture');
+
+    const toRun = (value: Json) =>
+      mapJson(value, (v) => (typeof v === 'string' ? (ids.get(v) ?? v) : v));
+    const toRecording = (value: Json) =>
+      mapJson(value, (v, key) => {
+        if (typeof v !== 'string') return v;
+        // The database sets this one, with the real time.
+        if (key === 'createdAt') return new Date(KICKOFF).toISOString();
+        if (MOMENTS.includes(key)) {
+          return new Date(Date.parse(v) - kickoff + KICKOFF).toISOString();
+        }
+        return names.get(v) ?? v;
+      });
+
+    const path = `/${org}/scoring/fixtures/${fixtureId}`;
+    const recordedPack = toRecording(await call('get', path));
+    const recorded: Json[] = [];
+    for (const { sentAt, ops } of batches) {
+      jest.setSystemTime(sentAt - phoneAheadMs - KICKOFF + kickoff);
+      const phone = (at: number) => at - KICKOFF + kickoff;
+      const answer = (await call('post', `${path}/sync`, {
+        deviceId: 'phone',
+        sentAt: phone(sentAt),
+        ops: ops.map((op) => ({ ...(toRun(op as Json) as object), at: phone(op.at) })),
+      })) as { results: Json; state: { events: { id: string; seq: number }[] } & Json };
+      for (const e of answer.state.events) names.set(e.id, `event-${e.seq}`);
+      recorded.push({ sentAt, ops: ops as Json, ...(toRecording(answer) as object) } as Json);
+    }
+
+    const fixture = await db.fixture.findUniqueOrThrow({ where: { id: fixtureId } });
+    const stats = await db.playerMatchStat.findMany({ where: { fixtureId } });
+    const players = stats
+      .map(({ playerId, position, minutesPlayed, stats }) => ({
+        playerId: names.get(playerId) as string,
+        position,
+        minutesPlayed,
+        stats: stats as Json,
+      }))
+      .sort((a, b) => (a.playerId < b.playerId ? -1 : 1));
+    return {
+      sport,
+      phoneAheadMs,
+      pack: recordedPack,
+      batches: recorded,
+      result: { home: fixture.homeResult as Json, away: fixture.awayResult as Json, players },
+    };
+  }
+
+  it.each(SPORTS)('%s: the server still answers as recorded', async (sport) => {
+    const file = join(DIR, `${sport}.json`);
+    const recording = JSON.parse(readFileSync(file, 'utf8')) as Recording;
+    const now = await record(recording);
+    if (UPDATE) writeFileSync(file, `${print(now)}\n`);
+    else expect(now).toEqual(recording);
+  });
+});
