@@ -44,10 +44,7 @@ export function createScoringSync(deps: {
   const { session, baseUrl, deviceId } = deps;
   const userId = () => session.state().user?.id ?? null;
 
-  /**
-   * Signing out deletes the squads. An answer that comes later must not bring them back, and
-   * `syncMatch` saves one too.
-   */
+  /** Signing out deletes the squads. An answer that comes later must not bring them back. */
   const store: ScoringStore = {
     ...deps.store,
     savePack: async (user, ...rest) => {

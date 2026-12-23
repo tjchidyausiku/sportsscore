@@ -1,5 +1,7 @@
+import type { Translator } from '@ss/i18n';
 import { useRef } from 'react';
 import { PixelRatio, Text as NativeText, View, type TextStyle } from 'react-native';
+import { useI18n } from '@/i18n';
 import { palettes } from '@/theme';
 import { TeamBadge } from '@/ui';
 
@@ -39,11 +41,33 @@ function nameSize(name: string, score: number): number {
   );
 }
 
+/** So many characters of the scoring times fit on their two lines. */
+const TIMES = 80;
+
+/** The scoring times, or as many as fit and how many more there are. */
+function timesLine(times: string[], t: Translator): string {
+  const all = times.join('  ');
+  if (all.length <= TIMES) return all;
+  for (let shown = times.length - 1; shown > 0; shown--) {
+    const more = t('mobile.share.moreTimes', { count: times.length - shown });
+    const text = [...times.slice(0, shown), more].join('  ');
+    if (text.length <= TIMES) return text;
+  }
+  return all;
+}
+
 /**
  * The picture of a result. It looks the same on every phone: its size is in pixels, and it
  * follows neither the phone's size of text nor its dark mode.
  */
-export function ResultCard({ card, onSettled }: { card: ResultCardData; onSettled?: () => void }) {
+export function ResultCard(props: {
+  card: ResultCardData;
+  /** Otherwise the picture says that it is not, wherever it ends up. */
+  official: boolean;
+  onSettled?: () => void;
+}) {
+  const { card, official, onSettled } = props;
+  const { t } = useI18n();
   const c = palettes.light;
   const px = (n: number) => n / PixelRatio.get();
   const settled = useRef(new Set<string>());
@@ -79,7 +103,7 @@ export function ResultCard({ card, onSettled }: { card: ResultCardData; onSettle
         {line(score, 150, { lines: 1, fontWeight: '800', fontVariant: ['tabular-nums'] })}
       </View>
       {card.scoringTimes[side].length > 0 &&
-        line(card.scoringTimes[side].join('  '), 34, { color: c.muted })}
+        line(timesLine(card.scoringTimes[side], t), 34, { color: c.muted })}
     </View>
   );
   return (
@@ -88,6 +112,13 @@ export function ResultCard({ card, onSettled }: { card: ResultCardData; onSettle
         {line(card.competition, 52, { color: c.onBrand, fontWeight: '700' })}
         {line([card.date, card.venue].filter(Boolean).join(' · '), 36, { color: c.onBrand })}
       </View>
+      {!official && (
+        <View
+          style={{ paddingHorizontal: px(72), paddingVertical: px(24), backgroundColor: c.text }}
+        >
+          {line(t('mobile.share.notOfficial'), 44, { color: c.background, fontWeight: '700' })}
+        </View>
+      )}
       <View style={{ flex: 1, justifyContent: 'space-evenly', paddingHorizontal: px(72) }}>
         {team('home', card.homeScore)}
         <View style={{ height: px(3), backgroundColor: c.line }} />

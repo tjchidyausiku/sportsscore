@@ -2,13 +2,29 @@
   "sport": "netball",
   "phoneAheadMs": 10800000,
   "pack": {
-    "fixture": {"id":"fixture","divisionId":"division","round":1,"home":{"id":"home","name":"Home"},"away":{"id":"away","name":"Away"},"venue":null,"kickoffAt":"2027-04-03T13:00:00.000Z","status":"SCHEDULED","homeResult":null,"awayResult":null,"resultSource":null,"sport":"netball","competitionName":"Cup","divisionName":"First","seasonId":"season"},
+    "fixture": {
+      "id": "fixture",
+      "divisionId": "division",
+      "round": 1,
+      "home": {"id":"home","name":"Home","logoUrl":null},
+      "away": {"id":"away","name":"Away","logoUrl":null},
+      "venue": null,
+      "kickoffAt": "2027-04-03T13:00:00.000Z",
+      "status": "SCHEDULED",
+      "homeResult": null,
+      "awayResult": null,
+      "resultSource": null,
+      "sport": "netball",
+      "competitionName": "Cup",
+      "divisionName": "First",
+      "seasonId": "season"
+    },
     "timezone": "Africa/Harare",
     "squads": {
       "home": [{"playerId":"home-1","name":"Home 1","shirtNumber":1,"position":"GS"},{"playerId":"home-2","name":"Home 2","shirtNumber":2,"position":"GA"},{"playerId":"home-3","name":"Home 3","shirtNumber":3,"position":"WA"},{"playerId":"home-4","name":"Home 4","shirtNumber":4,"position":"WD"}],
       "away": [{"playerId":"away-1","name":"Away 1","shirtNumber":1,"position":"GS"},{"playerId":"away-2","name":"Away 2","shirtNumber":2,"position":"GK"}]
     },
-    "state": {"revision":0,"status":"SCHEDULED","period":0,"running":false,"periodEnded":false,"elapsedMs":0,"serverNow":"2027-04-03T12:00:00.000Z","anchorAt":"2027-04-03T12:00:00.000Z","homeScore":0,"awayScore":0,"resultSource":null,"holder":null,"lineups":{"home":[],"away":[]},"events":[],"signOffs":[]}
+    "state": {"revision":0,"status":"SCHEDULED","period":0,"running":false,"periodEnded":false,"elapsedMs":0,"serverNow":"2027-04-03T12:00:00.000Z","anchorAt":"2027-04-03T12:00:00.000Z","homeScore":0,"awayScore":0,"resultSource":null,"officialScore":null,"holder":null,"lineups":{"home":[],"away":[]},"events":[],"signOffs":[]}
   },
   "batches": [
     {
@@ -39,6 +55,7 @@
         "homeScore": 1,
         "awayScore": 1,
         "resultSource": null,
+        "officialScore": null,
         "holder": {"deviceId":"phone","name":"Scorer"},
         "lineups": {
           "home": [{"playerId":"home-1","starter":true,"shirtNumber":1,"position":"GS"},{"playerId":"home-2","starter":true,"shirtNumber":2,"position":"GA"},{"playerId":"home-3","starter":true,"shirtNumber":3,"position":"WA"},{"playerId":"home-4","starter":false,"shirtNumber":4,"position":"WD"}],
@@ -83,6 +100,7 @@
         "homeScore": 2,
         "awayScore": 1,
         "resultSource": null,
+        "officialScore": null,
         "holder": {"deviceId":"phone","name":"Scorer"},
         "lineups": {
           "home": [{"playerId":"home-1","starter":true,"shirtNumber":1,"position":"GS"},{"playerId":"home-2","starter":true,"shirtNumber":2,"position":"GA"},{"playerId":"home-3","starter":true,"shirtNumber":3,"position":"WA"},{"playerId":"home-4","starter":false,"shirtNumber":4,"position":"WD"}],
@@ -132,6 +150,7 @@
         "homeScore": 4,
         "awayScore": 1,
         "resultSource": null,
+        "officialScore": null,
         "holder": {"deviceId":"phone","name":"Scorer"},
         "lineups": {
           "home": [{"playerId":"home-1","starter":true,"shirtNumber":1,"position":"GS"},{"playerId":"home-2","starter":true,"shirtNumber":2,"position":"GA"},{"playerId":"home-3","starter":true,"shirtNumber":3,"position":"WA"},{"playerId":"home-4","starter":false,"shirtNumber":4,"position":"WD"}],
@@ -166,6 +185,7 @@
         "homeScore": 3,
         "awayScore": 1,
         "resultSource": "EVENTS",
+        "officialScore": {"home":3,"away":1},
         "holder": null,
         "lineups": {
           "home": [{"playerId":"home-1","starter":true,"shirtNumber":1,"position":"GS"},{"playerId":"home-2","starter":true,"shirtNumber":2,"position":"GA"},{"playerId":"home-3","starter":true,"shirtNumber":3,"position":"WA"},{"playerId":"home-4","starter":false,"shirtNumber":4,"position":"WD"}],

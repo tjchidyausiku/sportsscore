@@ -81,6 +81,7 @@ function viewOf(
   }
   return {
     match,
+    official: state.official,
     pack,
     def,
     closure: closureOf(match, mayScore),

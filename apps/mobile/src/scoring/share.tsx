@@ -2,6 +2,9 @@ import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { useCallback, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { PixelRatio, Platform, View } from 'react-native';
 import { captureRef, releaseCapture } from 'react-native-view-shot';
+import { useKeyValue } from '@/AppProvider';
+import type { KeyValue } from '@/db/key-value';
+import { rememberPicture } from './pictures';
 import { CARD, ResultCard, type ResultCardData } from './ResultCard';
 
 /** So long the picture waits for the crests; letters stand in for one that is not there. */
@@ -10,6 +13,7 @@ export const LOGO_MS = 4000;
 /** A picture to be made. */
 interface Job {
   card: ResultCardData;
+  official: boolean;
   done: (uri: string) => void;
   fail: (err: unknown) => void;
 }
@@ -18,19 +22,25 @@ interface Job {
 let draw: ((job: Job) => void) | null = null;
 
 /**
- * Makes a picture of the result and opens the phone's share sheet with it. Resolves when that
- * is closed. Rejects when the picture could not be made or shared. The file is deleted either
- * way.
+ * Makes a picture of the result and opens the phone's share sheet with it. Without `official`
+ * the picture says that the result is not. Calls `onOpen` when it hands over to the share
+ * sheet, and resolves when that is closed, which not every phone reports. Rejects when the
+ * picture could not be made or shared. The file is deleted either way, or by `deletePictures`.
  */
-export async function shareResult(card: ResultCardData): Promise<void> {
+export async function shareResult(
+  card: ResultCardData,
+  official: boolean,
+  onOpen: () => void,
+): Promise<void> {
   if (!(await isAvailableAsync())) throw new Error('This phone cannot share files');
   const file = await new Promise<string>((done, fail) => {
-    if (draw) draw({ card, done, fail });
+    if (draw) draw({ card, official, done, fail });
     else fail(new Error('shareResult needs a ShareStage'));
   });
   try {
     // iOS gives a path, Android an address.
     const url = file.startsWith('file://') ? file : `file://${file}`;
+    onOpen();
     await shareAsync(url, { mimeType: 'image/png', UTI: 'public.png' });
   } finally {
     releaseCapture(file);
@@ -41,6 +51,7 @@ export async function shareResult(card: ResultCardData): Promise<void> {
 export function ShareStage() {
   const [job, setJob] = useState<Job | null>(null);
   const busy = useRef(false);
+  const kv = useKeyValue();
   useEffect(() => {
     draw = (next) => {
       if (busy.current) return next.fail(new Error('Another picture is being made'));
@@ -55,10 +66,10 @@ export function ShareStage() {
     busy.current = false;
     setJob(null);
   }, []);
-  return job && <Shot job={job} onEnd={end} />;
+  return job && <Shot job={job} kv={kv} onEnd={end} />;
 }
 
-function Shot({ job, onEnd }: { job: Job; onEnd: () => void }) {
+function Shot({ job, kv, onEnd }: { job: Job; kv: KeyValue; onEnd: () => void }) {
   const view = useRef<ComponentRef<typeof View>>(null);
   const [ready, setReady] = useState(false);
   const settled = useCallback(() => setReady(true), []);
@@ -71,11 +82,17 @@ function Shot({ job, onEnd }: { job: Job; onEnd: () => void }) {
     // By the second frame the phone has drawn what React has rendered.
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
-        void take(view).then(job.done, job.fail).finally(onEnd);
+        void take(view)
+          .then(async (file) => {
+            await rememberPicture(kv, file);
+            job.done(file);
+          })
+          .catch(job.fail)
+          .finally(onEnd);
       });
     });
     return () => cancelAnimationFrame(frame);
-  }, [ready, job, onEnd]);
+  }, [ready, job, kv, onEnd]);
   return (
     <View
       accessibilityElementsHidden
@@ -85,7 +102,7 @@ function Shot({ job, onEnd }: { job: Job; onEnd: () => void }) {
     >
       {/* Without `collapsable` Android leaves out a view that draws nothing itself. */}
       <View ref={view} testID="result-picture" collapsable={false}>
-        <ResultCard card={job.card} onSettled={settled} />
+        <ResultCard card={job.card} official={job.official} onSettled={settled} />
       </View>
     </View>
   );

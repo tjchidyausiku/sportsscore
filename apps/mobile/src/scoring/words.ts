@@ -25,9 +25,11 @@ const REASONS = new Set([
   'results.positionCannotScore',
   'results.positionRequired',
   'results.unknownAction',
+  'scoring.eventRemoved',
   'scoring.finished',
   'scoring.invalid',
   'scoring.notFinished',
+  'scoring.otherScore',
   'scoring.resultEntered',
 ]);
 

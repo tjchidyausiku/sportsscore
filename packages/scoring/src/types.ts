@@ -87,7 +87,9 @@ export interface ScoringStore {
   pending(fixtureId: string, userId?: string): Promise<ScoringOp[]>;
   /**
    * Takes in the server's answer, all of it or nothing: answered operations leave the queue,
-   * rejected ones become problems, and the state is kept unless a newer one is there already.
+   * rejected ones become problems, an accepted
+   * finish takes the place of those refused before it, and the state is kept unless a newer
+   * one is there already.
    * `state` is null when the server refused the request itself and gave none.
    */
   settle(
@@ -153,6 +155,11 @@ export interface LocalMatch {
   clock: ClockState;
   /** The result an admin typed, if there is one; otherwise what the events make. */
   score: { home: number; away: number };
+  /**
+   * The score of the official result, once everything passed to `project` has arrived; null
+   * while there is none. It differs from `score` when actions came after the finish.
+   */
+  official: ScoringState['officialScore'];
   lineups: { home: LineupEntryInput[]; away: LineupEntryInput[] };
   onField: ReturnType<typeof onField>;
   /** Without voided events, by period, clock and order of logging. */

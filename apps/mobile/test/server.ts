@@ -1,4 +1,14 @@
-import type { Me, OrgWithRoles, Role, ScoringFixture, ScoringOp, ScoringPack } from '@ss/sdk';
+import type {
+  EventRef,
+  Me,
+  OrgWithRoles,
+  Role,
+  ScoringFixture,
+  ScoringOp,
+  ScoringPack,
+} from '@ss/sdk';
+import { liveScore } from '@ss/sport-engine';
+import { SPORTS } from '@ss/sports';
 import { network, secure } from './fakes';
 
 /** A server that behaves: tests change single answers with `network.on`. */
@@ -54,8 +64,8 @@ export function fixture(
     competitionName: 'League Cup',
     seasonId: 's1',
     round: 1,
-    home: { id: `${id}-h`, name: home },
-    away: { id: `${id}-a`, name: away },
+    home: { id: `${id}-h`, name: home, logoUrl: null },
+    away: { id: `${id}-a`, name: away, logoUrl: null },
     venue: { id: 'v1', name: 'Rufaro' },
     kickoffAt,
     status: 'SCHEDULED',
@@ -88,6 +98,7 @@ export function pack(of: ScoringFixture): ScoringPack {
       homeScore: 0,
       awayScore: 0,
       resultSource: null,
+      officialScore: null,
       holder: null,
       lineups: { home: [], away: [] },
       events: [],
@@ -157,6 +168,20 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       position: position ?? null,
     }));
   }
+  /** What the actions make. */
+  const score = () => {
+    const def = SPORTS.get(of.sport);
+    if (!def) throw new Error(of.sport);
+    const events = state.events.filter((e) => !e.voided);
+    return liveScore(
+      def,
+      events.map((e) => ({ ...e, side: e.teamId === of.home.id ? 'home' : 'away' })) as never,
+    );
+  };
+  const eventOf = (ref: EventRef) =>
+    state.events.find((e) => (ref.eventId ? e.id === ref.eventId : e.clientId === ref.eventOpId));
+  /** The events that were voided by the phone itself, and not twice. */
+  const ours = new Set<string>();
   const server = {
     pack: start,
     state,
@@ -167,6 +192,7 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     /** An admin types the result on the website. */
     typeResult(homeScore: number, awayScore: number): void {
       Object.assign(state, { status: 'COMPLETED', resultSource: 'MANUAL', signOffs: [] });
+      state.officialScore = { home: homeScore, away: awayScore };
       state.revision += 1;
       const result = { homeResult: { score: homeScore }, awayResult: { score: awayScore } };
       start.fixture = { ...of, ...result, status: 'COMPLETED', resultSource: 'MANUAL' };
@@ -205,10 +231,16 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
           createdAt: new Date().toISOString(),
         });
       } else if (op.kind === 'void') {
-        const event = state.events.find((e) => e.clientId === op.eventOpId || e.id === op.eventId);
-        if (event) event.voided = true;
+        const event = eventOf(op);
+        if (event) {
+          if (event.voided) ours.delete(event.id);
+          else ours.add(event.id);
+          event.voided = true;
+        }
       } else if (op.kind === 'finish') {
         Object.assign(state, { status: 'COMPLETED', resultSource: 'EVENTS', running: false });
+        const { home, away } = score();
+        state.officialScore = { home, away };
       } else {
         const { role, name } = op;
         const signedAt = new Date(op.at).toISOString();
@@ -222,17 +254,25 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
   };
   const broken = (op: ScoringOp): string | null => {
     if (op.kind === 'finish' && state.resultSource === 'MANUAL') return 'scoring.resultEntered';
-    if (op.kind === 'signOff' && state.status !== 'COMPLETED') return 'scoring.notFinished';
+    if (op.kind === 'signOff') {
+      if (state.status !== 'COMPLETED') return 'scoring.notFinished';
+      const { home, away } = state.officialScore ?? {};
+      if (op.homeScore !== home || op.awayScore !== away) return 'scoring.otherScore';
+    }
+    if (op.kind === 'event' && op.replaces) {
+      const replaced = eventOf(op.replaces);
+      if (replaced && !ours.has(replaced.id)) return 'scoring.eventRemoved';
+    }
     return null;
   };
   network.on('GET /orgs/*/scoring/fixtures/*', () => ({ status: 200, body: server.answer() }));
   network.on('POST /orgs/*/scoring/fixtures/*/sync', ({ body }) => {
     const results = (body as { ops: ScoringOp[] }).ops.map((op) => {
-      const error = server.refuse(op) ?? broken(op);
-      if (error !== null) return { opId: op.opId, outcome: 'rejected', error };
       if (server.applied.some((a) => a.opId === op.opId)) {
         return { opId: op.opId, outcome: 'duplicate' };
       }
+      const error = server.refuse(op) ?? broken(op);
+      if (error !== null) return { opId: op.opId, outcome: 'rejected', error };
       server.apply(op);
       return { opId: op.opId, outcome: 'applied' };
     });

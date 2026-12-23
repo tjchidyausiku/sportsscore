@@ -116,6 +116,8 @@ async function upgrade(db: SqlDb): Promise<void> {
   }
 }
 
+const kindOf = (row: { op: string }) => (JSON.parse(row.op) as ScoringOp).kind;
+
 const toStoredPack = (row: MatchRow): StoredPack => ({
   ...(JSON.parse(row.info) as Omit<ScoringPack, 'state'>),
   state: JSON.parse(row.state) as ScoringState,
@@ -200,6 +202,24 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
     );
   }
 
+  /** If this accepted operation is a finish, those refused before it no longer matter. */
+  async function dropRefusedFinishes(fixtureId: string, opId: string): Promise<void> {
+    const accepted = await db.getFirstAsync<{ seq: number; op: string }>(
+      'SELECT seq, op FROM ops WHERE op_id = ? AND fixture_id = ?',
+      [opId, fixtureId],
+    );
+    if (!accepted || kindOf(accepted) !== 'finish') return;
+    const refused = await db.getAllAsync<{ seq: number; op: string }>(
+      'SELECT seq, op FROM problems WHERE fixture_id = ? AND seq < ?',
+      [fixtureId, accepted.seq],
+    );
+    for (const row of refused) {
+      if (kindOf(row) === 'finish') {
+        await db.runAsync('DELETE FROM problems WHERE seq = ?', [row.seq]);
+      }
+    }
+  }
+
   /** Call it in a transaction. */
   async function settleOne(fixtureId: string, result: SyncOpResult, at: number): Promise<void> {
     const { opId, outcome, error } = result;
@@ -212,6 +232,8 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
       );
     } else if (outcome !== 'applied' && outcome !== 'duplicate') {
       return;
+    } else {
+      await dropRefusedFinishes(fixtureId, opId);
     }
     await db.runAsync('DELETE FROM ops WHERE op_id = ? AND fixture_id = ?', [opId, fixtureId]);
   }

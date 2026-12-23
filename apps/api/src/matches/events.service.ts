@@ -76,6 +76,19 @@ export function checkPeriod(sport: SportDefinition, period: number): void {
   }
 }
 
+/** The phone whose last void it was that voided the event; null when it was another's. */
+function voidedBy({ data }: Pick<EventRow, 'data'>): string | null {
+  const by = (data as { voidedBy?: unknown } | null)?.voidedBy;
+  return typeof by === 'string' ? by : null;
+}
+
+/**
+ * Whether a phone may log an event again, corrected: only when its own void removed it. What
+ * someone else removed in the meantime must not come back.
+ */
+export const mayReplace = (event: Pick<EventRow, 'data'>, deviceId: string): boolean =>
+  voidedBy(event) === deviceId;
+
 @Injectable()
 export class EventsService {
   constructor(
@@ -197,12 +210,16 @@ export class EventsService {
     return event;
   }
 
-  /** `void` inside the caller's transaction. */
+  /**
+   * `void` inside the caller's transaction. `deviceId`: the scoring phone that asks for it,
+   * which may then log the event again: see `mayReplace`.
+   */
   async voidEventIn(
     tx: TenantTx,
     ctx: ClubCtx,
     fixtureId: string,
     eventId: string,
+    deviceId: string | null = null,
   ): Promise<EventView> {
     await lockFixture(tx, fixtureId);
     const fixture = await tx.fixture.findUnique({
@@ -214,10 +231,16 @@ export class EventsService {
     if (!isId(eventId)) throw notFound(EVENT_NOT_FOUND);
     const event = await tx.matchEvent.findFirst({ where: { id: eventId, fixtureId } });
     if (!event) throw notFound(EVENT_NOT_FOUND);
-    if (event.voidedAt !== null) return toEventView(event);
+    if (event.voidedAt !== null) {
+      // A second correction of the same event must not log it a second time.
+      if (deviceId !== null && voidedBy(event) === deviceId) {
+        await tx.matchEvent.update({ where: { id: eventId }, data: { data: {} } });
+      }
+      return toEventView(event);
+    }
     const voided = await tx.matchEvent.update({
       where: { id: eventId },
-      data: { voidedAt: new Date() },
+      data: { voidedAt: new Date(), data: deviceId === null ? {} : { voidedBy: deviceId } },
     });
     await clearSignOffs(tx, fixtureId);
     await this.states.touchState(tx, ctx, fixtureId);

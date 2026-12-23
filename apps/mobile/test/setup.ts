@@ -64,6 +64,7 @@ jest.mock('expo-sharing', () => {
     async shareAsync(uri: string) {
       const exists = camera.files.has(uri.replace('file://', ''));
       shareSheet.shared.push({ uri, exists });
+      await shareSheet.open;
       if (shareSheet.fail) throw new Error('No share sheet');
     },
   };

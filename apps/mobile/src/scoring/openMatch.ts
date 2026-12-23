@@ -24,6 +24,11 @@ export interface OpenMatchState {
   /** Null for a sport that this version of the app does not have. */
   def: SportDefinition | null;
   match: LocalMatch | null;
+  /**
+   * The score of the official result once everything of the signed-in user has arrived; null
+   * while there is none. What others have unsent on this phone is not in it.
+   */
+  official: LocalMatch['official'];
   /** The unsent operations of the signed-in user. */
   mine: readonly ScoringOp[];
   /** How many operations of other users of this phone are unsent. */
@@ -50,6 +55,7 @@ const NOTHING: OpenMatchState = {
   pack: null,
   def: null,
   match: null,
+  official: null,
   mine: [],
   others: 0,
   problems: [],
@@ -149,7 +155,8 @@ function createOpenMatch(deps: {
     const match = def && project(def, pack, pending);
     const next = { ...state, ...change };
     const others = pending.filter((op) => !next.mine.some((own) => own.opId === op.opId)).length;
-    set({ ...change, pack, def, match, others });
+    const own = others === 0 ? match : def && project(def, pack, next.mine);
+    set({ ...change, pack, def, match, official: own?.official ?? null, others });
     schedule();
   }
 

@@ -5,6 +5,7 @@ import { apiUrl } from './config';
 import { openKeyValue, type KeyValue } from './db/key-value';
 import type { LanguageChoice } from './i18n';
 import { createOpenMatches, mayScoreIn, type OpenMatches } from './scoring/openMatch';
+import { deletePictures } from './scoring/pictures';
 import { createScoringSync, type ScoringSync } from './scoring/sync';
 import { createSession, type Session } from './session/session';
 
@@ -27,6 +28,8 @@ export interface Booted {
 export async function boot(): Promise<Booted> {
   const store = await openStore(await openDatabaseAsync('scoring.db'), { newId: randomUUID });
   const kv = await openKeyValue(await openDatabaseAsync('app.db'));
+  // Nothing waits for it, and what fails is tried at the next start.
+  void deletePictures(kv).catch(() => {});
   let deviceId = await kv.get<string>('deviceId');
   if (deviceId === null) {
     deviceId = randomUUID();

@@ -4,7 +4,7 @@ import { useI18n } from '@/i18n';
 import { Banner, Button, ListRow, Sheet, SheetSteps, Text } from '@/ui';
 import { EventCorrection } from './EventEditor';
 import { isOurs } from './openMatch';
-import { eventInTheWay } from './rules';
+import { eventInTheWay, nextPeriod } from './rules';
 import { useOnce } from './useOnce';
 import type { MatchView } from './useMatch';
 import type { Words } from './words';
@@ -14,6 +14,8 @@ export interface FinishMatchProps {
   words: Words;
   /** It is what comes next. */
   main: boolean;
+  /** The match has a result already, which only a new finish changes. */
+  again?: boolean;
   /** Starts the next extra time; false when that failed. Null when none can start now. */
   extra: { start: () => Promise<boolean>; error: string | null } | null;
 }
@@ -26,7 +28,7 @@ export function FinishMatch(props: FinishMatchProps) {
     <>
       <Button
         kind={props.main ? 'primary' : 'secondary'}
-        label={t('mobile.finish.button')}
+        label={t(props.again ? 'mobile.finish.again' : 'mobile.finish.button')}
         onPress={() => setAsking(true)}
       />
       {asking && (
@@ -38,7 +40,8 @@ export function FinishMatch(props: FinishMatchProps) {
   );
 }
 
-function Finishing({ view, words, extra, onClose }: FinishMatchProps & { onClose: () => void }) {
+function Finishing(props: FinishMatchProps & { onClose: () => void }) {
+  const { view, words, again = false, extra, onClose } = props;
   const { match, pack, def, act, sync, mine } = view;
   const { t } = useI18n();
   const router = useRouter();
@@ -55,14 +58,26 @@ function Finishing({ view, words, extra, onClose }: FinishMatchProps & { onClose
       () => act({ kind: 'finish', at: Date.now() }),
       (err) => setError(words.failure(err)),
     );
-    if (saved === true) router.replace(`${page}/report`);
+    if (saved !== true) return;
+    // The report is what asked.
+    if (again) onClose();
+    else router.replace(`${page}/report`);
   }
 
+  const { clock } = match;
+  const lastPeriod = clock.period >= def.periods.count;
   if (match.problem === 'results.drawNotAllowed') {
+    const level = again
+      ? 'mobile.finish.levelAgain'
+      : extra
+        ? 'mobile.finish.levelExtra'
+        : lastPeriod && !clock.periodEnded && nextPeriod(def, clock.period) !== null
+          ? 'mobile.finish.levelEnd'
+          : 'mobile.finish.level';
     return (
       <Sheet title={t('mobile.finish.levelTitle')} onClose={onClose}>
         <Text kind="strong">{words.score}</Text>
-        <Text>{t(extra ? 'mobile.finish.levelExtra' : 'mobile.finish.level')}</Text>
+        <Text>{t(level)}</Text>
         {extra?.error && <Banner tone="error" text={extra.error} />}
         {extra && (
           <Button
@@ -111,12 +126,15 @@ function Finishing({ view, words, extra, onClose }: FinishMatchProps & { onClose
     );
   }
 
-  const { clock } = match;
-  const early = clock.period < def.periods.count || !clock.periodEnded;
+  // The clock of a match that is over says nothing about it.
+  const early = !again && (!lastPeriod || !clock.periodEnded);
+  const signed = match.signOffs.map(({ role }) => words.role(role)).join(', ');
   return (
-    <Sheet title={t('mobile.finish.title')} onClose={onClose}>
+    <Sheet title={t(again ? 'mobile.finish.againTitle' : 'mobile.finish.title')} onClose={onClose}>
       <Text kind="heading">{words.score}</Text>
-      <Text>{words.clock(clock)}</Text>
+      {!again && <Text>{words.clock(clock)}</Text>}
+      {again && <Text>{t('mobile.finish.againText')}</Text>}
+      {signed !== '' && <Banner tone="warning" text={t('mobile.finish.clears', { who: signed })} />}
       {early && <Banner tone="warning" text={t('mobile.finish.early')} />}
       {sync.waiting > 0 && (
         <Banner

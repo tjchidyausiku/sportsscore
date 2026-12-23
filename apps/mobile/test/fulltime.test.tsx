@@ -3,9 +3,10 @@ import { render } from '@testing-library/react-native';
 import { act, fireEvent, screen, within } from 'expo-router/testing-library';
 import { PixelRatio, Platform } from 'react-native';
 import { boot } from '@/boot';
+import { I18nProvider } from '@/i18n';
 import { ResultCard, type ResultCardData } from '@/scoring/ResultCard';
 import { LOGO_MS } from '@/scoring/share';
-import { camera, disk, network, shareSheet } from './fakes';
+import { appState, camera, disk, network, shareSheet } from './fakes';
 import {
   advance,
   alerts,
@@ -83,6 +84,8 @@ function finished(signed = true): Server {
       at: NOW.getTime(),
       role: 'REFEREE',
       name: 'Tariro',
+      homeScore: 2,
+      awayScore: 1,
     });
   }
   server.applied.length = 0;
@@ -157,8 +160,47 @@ describe('finishing', () => {
     await press('Finish match');
     expect(text(/someone else logged on this phone/)).toBeOnTheScreen();
     await press('Yes, finish');
-    expect(screen.queryByText('This is the official result.')).toBeNull();
-    expect(text(/^Not official yet/)).toBeOnTheScreen();
+    // It is official, but without that goal.
+    expect(
+      text(/^The official result is Dynamos 2, CAPS 1. 1 action that someone else logged/),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(/^Not official yet/)).toBeNull();
+    // What is on screen cannot be signed, and the picture says what it is.
+    expect(screen.queryByRole('button', { name: 'Sign off' })).toBeNull();
+    await share(true);
+    expect(shown).toMatch(/Dynamos.*3.*CAPS/);
+    expect(shown).toMatch(/Not official yet/);
+  });
+
+  it('nobody signs a score that the official result will not have', async () => {
+    played();
+    await start();
+    const { store } = await boot();
+    await store.add('u2', FOOTBALL.id, {
+      kind: 'event',
+      type: 'goal',
+      teamId: FOOTBALL.home.id,
+      playerId: 'h9',
+      period: 2,
+      clockMs: 81 * MINUTE,
+    });
+    await screen.unmount();
+    await open();
+    network.down = true;
+    await press('Finish match');
+    await press('Yes, finish');
+    expect(text(/^Not official yet: 1 action is/)).toBeOnTheScreen();
+    expect(screen.getByLabelText('Dynamos 3, CAPS 1')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Sign off' })).toBeNull();
+  });
+
+  it('a level match offers extra time only once the period has ended', async () => {
+    const server = basketball({ ...running(5), period: 4 });
+    await start('/live', BASKETBALL);
+    server.applied.length = 0;
+    await press('Finish match');
+    expect(text(/^This sport needs a winner.*end this period/)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Start extra time' })).toBeNull();
   });
 
   it('a double tap finishes once', async () => {
@@ -348,19 +390,91 @@ describe('the report', () => {
     expect(shown).not.toMatch(/12'/);
   });
 
-  it('does not show or share another score while the typed one is unknown', async () => {
+  it('says that actions arrived after the result, and finishes again', async () => {
+    const server = finished();
+    log(server, 'goal', 'a4', 2, 85);
+    server.applied.length = 0;
+    await start('/report');
+    expect(
+      text('The official result is Dynamos 2, CAPS 1. Actions arrived later.'),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText('This is the official result.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sign off' })).toBeNull();
+    await press('Finish again');
+    expect(text('Finish the match again?')).toBeOnTheScreen();
+    expect(screen.getAllByText('Dynamos 2, CAPS 2').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/^The clock says/)).toBeNull();
+    expect(server.applied).toEqual([]);
+    await press('Yes, finish');
+    expect(kinds(server.applied)).toEqual(['finish']);
+    expect(text('This is the official result.')).toBeOnTheScreen();
+    expect(screen.queryByText('Finish the match again?')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Finish again' })).toBeNull();
+    expect(button('Sign off')).toBeOnTheScreen();
+  });
+
+  it('warns that finishing again clears the sign-offs', async () => {
+    const server = finished(false);
+    log(server, 'goal', 'a4', 2, 85);
+    // What an older server left: signed before that goal.
+    server.state.signOffs = [{ role: 'REFEREE', name: 'Tariro', signedAt: NOW.toISOString() }];
+    await start('/report');
+    await press('Finish again');
+    expect(text(/^Referee signed off already. That is cleared/)).toBeOnTheScreen();
+  });
+
+  it('a refused finish of a finished match can be made again', async () => {
+    const server = finished(false);
+    log(server, 'goal', 'a4', 2, 85);
+    server.applied.length = 0;
+    server.refuse = (op) => (op.kind === 'finish' ? 'results.playerNotInLineup' : null);
+    await start('/report');
+    await press('Finish again');
+    await press('Yes, finish');
+    expect(alerts().join()).toMatch(/^Not official: the server did not accept/);
+    expect(screen.queryByRole('button', { name: 'Sign off' })).toBeNull();
+    server.refuse = () => null;
+    await press('Finish again');
+    await press('Yes, finish');
+    expect(alerts()).toEqual([]);
+    expect(text('This is the official result.')).toBeOnTheScreen();
+  });
+
+  it('someone who only sets lineups cannot finish again', async () => {
+    serve({ orgs: [org('o1', 'Harare League', ['TEAM_MANAGER'])], fixtures: [FOOTBALL] });
+    const server = finished(false);
+    log(server, 'goal', 'a4', 2, 85);
+    await start('/report');
+    expect(text(/Actions arrived later/)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Finish again' })).toBeNull();
+  });
+
+  it('a refused finish is history once the match is official, whoever finished it', async () => {
     const server = played();
+    server.refuse = (op) => (op.kind === 'finish' ? 'results.playerNotInLineup' : null);
     await start();
-    network.down = true;
     await press('Finish match');
     await press('Yes, finish');
-    server.typeResult(3, 2);
-    network.down = false;
-    network.on('GET /orgs/*/scoring/fixtures/*', { status: 503 });
-    await advance(15_000);
-    expect(text(/^This phone has not received the score that the admin entered/)).toBeOnTheScreen();
-    expect(screen.queryByRole('button', { name: 'Share result picture' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Sign off' })).toBeNull();
+    expect(alerts().join()).toMatch(/^Not official: the server/);
+    // An admin puts it right on the website.
+    server.apply({ kind: 'finish', opId: 'web', at: 0 });
+    await screen.unmount();
+    await open('/report');
+    expect(text('This is the official result.')).toBeOnTheScreen();
+    expect(screen.queryByText(/^Not official/)).toBeNull();
+    expect(button('Sign off')).toBeOnTheScreen();
+  });
+
+  it('a level score after the end is corrected, not played on', async () => {
+    const server = basketball(ended(4, 10));
+    log(server, 'twoPointer', 'h4', 1, 2);
+    server.apply({ kind: 'finish', opId: 'f', at: 0 });
+    log(server, 'twoPointer', 'a6', 2, 12);
+    await start('/report', BASKETBALL);
+    expect(alerts().join()).toMatch(/^The actions were changed after the end/);
+    await press('Finish again');
+    expect(text(/^This sport needs a winner.*Correct the actions/)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Start extra time' })).toBeNull();
   });
 
   it('of a match that is not finished says so, and gives no minutes', async () => {
@@ -414,6 +528,32 @@ describe('signing off', () => {
     expect(kinds(server.applied)).toEqual(['finish', 'signOff']);
   });
 
+  it('carries the score that was signed, and a sign-off of another one is refused in words', async () => {
+    const server = finished(false);
+    await start('/sign-off');
+    network.down = true;
+    await sign('Referee', 'Tariro');
+    expect(await pending()).toMatchObject([{ kind: 'signOff', homeScore: 2, awayScore: 1 }]);
+    // Meanwhile an admin entered another result.
+    server.typeResult(3, 2);
+    network.down = false;
+    await advance(15_000);
+    expect(server.state.signOffs).toEqual([]);
+    await screen.unmount();
+    await open('/report');
+    expect(text('Nobody has signed off yet.')).toBeOnTheScreen();
+    await press(/^Needs attention/);
+    expect(text(/^The official result is not the score that was signed/)).toBeOnTheScreen();
+  });
+
+  it('is closed while the score on screen is not the official one', async () => {
+    const server = finished(false);
+    log(server, 'goal', 'a4', 2, 85);
+    await start('/sign-off');
+    expect(text(/^The score on this phone is not the official result/)).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Name')).toBeNull();
+  });
+
   it('asks for who and a name that can be saved', async () => {
     finished(false);
     await start('/sign-off');
@@ -455,13 +595,13 @@ describe('after full time', () => {
     await start();
     network.down = true;
     await press(/^Edit: Goal, 9 Banda/);
+    await press('Remove');
+    await press('Yes, remove it');
     expect(text(/^Referee signed this result off. A correction clears that/)).toBeOnTheScreen();
     await press('Cancel');
     expect(await pending()).toEqual([]);
-    await press(/^Edit: Goal, 9 Banda/);
-    await press('Correct anyway');
-    await press('Remove');
     await press('Yes, remove it');
+    await press('Correct anyway');
     expect(kinds(await pending())).toEqual(['void', 'finish']);
     network.down = false;
     await advance(15_000);
@@ -471,6 +611,49 @@ describe('after full time', () => {
     await open('/report');
     expect(text('Nobody has signed off yet.')).toBeOnTheScreen();
     expect(screen.getByLabelText('Dynamos 1, CAPS 1')).toBeOnTheScreen();
+  });
+
+  it('warns of a sign-off that arrived while the correction was made, and keeps the answers', async () => {
+    const server = finished(false);
+    await start();
+    await press(/^Edit: Goal, 9 Banda/);
+    await press(/^Player: 9 Banda/);
+    await press(/^1 Zuva/);
+    server.state.signOffs = [{ role: 'REFEREE', name: 'Tariro', signedAt: NOW.toISOString() }];
+    server.state.revision += 1;
+    await act(async () => appState.change('background'));
+    await act(async () => appState.change('active'));
+    await advance(100);
+    await press('Save changes');
+    expect(text(/^Referee signed this result off/)).toBeOnTheScreen();
+    expect(server.applied).toEqual([]);
+    await press('Cancel');
+    expect(button(/^Player: 1 Zuva/)).toBeOnTheScreen();
+    await press('Save changes');
+    await press('Correct anyway');
+    expect(server.applied).toMatchObject([
+      { kind: 'void' },
+      { kind: 'event', playerId: 'h1', replaces: { eventOpId: expect.any(String) } },
+      { kind: 'finish' },
+    ]);
+  });
+
+  it('a correction of what an admin removed meanwhile does not bring it back', async () => {
+    const server = finished(false);
+    await start();
+    network.down = true;
+    await press(/^Edit: Goal, 9 Banda/);
+    await press(/^Player: 9 Banda/);
+    await press(/^1 Zuva/);
+    await press('Save changes');
+    for (const event of server.state.events) if (event.playerId === 'h9') event.voided = true;
+    server.state.revision += 1;
+    network.down = false;
+    await advance(15_000);
+    expect(server.state.officialScore).toEqual({ home: 1, away: 1 });
+    expect(screen.getByLabelText('Dynamos 1, CAPS 1')).toBeOnTheScreen();
+    await press(/^Needs attention/);
+    expect(text(/^Someone else had already removed this action/)).toBeOnTheScreen();
   });
 
   it('asks nothing when nobody signed, and still finishes again', async () => {
@@ -498,16 +681,18 @@ describe('after full time', () => {
     const server = finished();
     await start();
     await press('CAPS: Goal');
-    expect(text(/^Referee signed this result off/)).toBeOnTheScreen();
-    await press('Correct anyway');
     await press(/^4 Sibanda/);
+    expect(text(/^Referee signed this result off/)).toBeOnTheScreen();
+    expect(server.applied).toEqual([]);
+    await press('Correct anyway');
     expect(kinds(server.applied)).toEqual(['event', 'finish']);
   });
 
   it('so does one without a player', async () => {
     const server = football({ ...ended(2, 40) }, RUGBY);
     server.apply({ kind: 'finish', opId: 'f', at: 0 });
-    server.apply({ kind: 'signOff', opId: 's', at: 0, role: 'HOME_CAPTAIN', name: 'Banda' });
+    const captain = { role: 'HOME_CAPTAIN', name: 'Banda', homeScore: 0, awayScore: 0 } as const;
+    server.apply({ kind: 'signOff', opId: 's', at: 0, ...captain });
     server.applied.length = 0;
     await start('/live', RUGBY);
     await press('Sables: Penalty Try');
@@ -593,11 +778,12 @@ describe('after full time', () => {
 
 /** What was in the picture when it was taken. */
 let shown = '';
-async function share(): Promise<void> {
+async function share(anyway = false): Promise<void> {
   shown = '';
   let taken = () => {};
   camera.busy = new Promise((resolve) => (taken = resolve));
   await press('Share result picture');
+  if (anyway) await press('Share anyway');
   await advance(200);
   const card = picture();
   shown = card ? textOf(card as never) : '';
@@ -617,6 +803,13 @@ const CARD: ResultCardData = {
   scoringTimes: { home: ["12'", "80'"], away: ["45+2'"] },
 };
 
+const card = (data: ResultCardData) =>
+  render(
+    <I18nProvider initial="en" onChoice={async () => {}}>
+      <ResultCard card={data} official />
+    </I18nProvider>,
+  );
+
 describe('the result picture', () => {
   it("the result picture shows no player's name", async () => {
     const server = finished();
@@ -634,8 +827,8 @@ describe('the result picture', () => {
 
   it('has no field that could hold one', () => {
     // @ts-expect-error A player's name must never get in.
-    const card: ResultCardData = { ...CARD, scorers: ['Banda'] };
-    expect(card).toBeTruthy();
+    const named: ResultCardData = { ...CARD, scorers: ['Banda'] };
+    expect(named).toBeTruthy();
   });
 
   it('is exactly 1080 by 1350 on every phone, and deleted after sharing', async () => {
@@ -665,7 +858,7 @@ describe('the result picture', () => {
   });
 
   it('does not follow the size of text on the phone', async () => {
-    await render(<ResultCard card={CARD} />);
+    await card(CARD);
     const texts = screen.container.queryAll((e) => e.type === 'Text');
     expect(texts.length).toBeGreaterThan(5);
     for (const { props } of texts) expect(props.allowFontScaling).toBe(false);
@@ -674,7 +867,7 @@ describe('the result picture', () => {
   it('the picture works without logos and with names of 40 characters', async () => {
     const long = 'Zimbabwe Saints Football Academy Juniors';
     expect(long).toHaveLength(40);
-    await render(<ResultCard card={{ ...CARD, home: { name: long, logoUrl: null } }} />);
+    await card({ ...CARD, home: { name: long, logoUrl: null } });
     expect(screen.getByText('ZS', { includeHiddenElements: true })).toBeTruthy();
     const size = (name: string) =>
       Object.assign({}, ...[screen.getByText(name).props.style].flat(3)).fontSize as number;
@@ -693,7 +886,7 @@ describe('the result picture', () => {
     await start('/report');
     await press('Share result picture');
     expect(camera.asked).toEqual([]);
-    const card = () => within(picture() as never);
+    const drawn = () => within(picture() as never);
     const images = () =>
       (picture() as never as typeof screen.container).queryAll((e) => e.type === 'Image');
     const [home, away] = images();
@@ -701,14 +894,14 @@ describe('the result picture', () => {
     await fireEvent(home, 'load');
     await advance(100);
     expect(camera.asked).toEqual([]);
-    expect(card().queryByText('D', { includeHiddenElements: true })).toBeNull();
+    expect(drawn().queryByText('D', { includeHiddenElements: true })).toBeNull();
     let taken = () => {};
     camera.busy = new Promise((resolve) => (taken = resolve));
     // The other never comes.
     await advance(LOGO_MS);
     await advance(100);
     expect(camera.asked).toHaveLength(1);
-    expect(card().getByText('C', { includeHiddenElements: true })).toBeTruthy();
+    expect(drawn().getByText('C', { includeHiddenElements: true })).toBeTruthy();
     await act(async () => taken());
     await advance(100);
     // Without a connection it fails at once, and nothing waits.
@@ -731,16 +924,93 @@ describe('the result picture', () => {
     expect(shown).not.toMatch(/\d'/);
   });
 
-  it('asks before a result is shared that is not official', async () => {
-    played(running(20));
-    await start('/report');
+  it('is not offered before the match is finished', async () => {
+    for (const state of [running(20), { ...FULL, status: 'ABANDONED' as const }]) {
+      played(state);
+      await start('/report');
+      expect(screen.queryByRole('button', { name: 'Share result picture' })).toBeNull();
+      await screen.unmount();
+    }
+  });
+
+  it('says itself that a result is not official yet, after a question', async () => {
+    played();
+    await start();
+    network.down = true;
+    await press('Finish match');
+    await press('Yes, finish');
     await press('Share result picture');
     expect(camera.asked).toEqual([]);
-    expect(text(/The picture does not say so/)).toBeOnTheScreen();
-    await press('Share anyway');
+    expect(text(/^This is not the official result/)).toBeOnTheScreen();
+    await press('Cancel');
+    await share(true);
+    expect(shown).toMatch(/Not official yet/);
+    expect(shareSheet.shared).toHaveLength(1);
+    expect(screen.queryByText(/^This is not the official result/)).toBeNull();
+    network.down = false;
+    await advance(15_000);
+    await share();
+    expect(shown).toMatch(/Dynamos/);
+    expect(shown).not.toMatch(/Not official/);
+  });
+
+  it('a double tap shares once and keeps showing that it works', async () => {
+    finished();
+    await start('/report');
+    let taken = () => {};
+    camera.busy = new Promise((resolve) => (taken = resolve));
+    await twice('Share result picture');
+    await advance(200);
+    expect(button('Share result picture').props.accessibilityState).toMatchObject({ busy: true });
+    await act(async () => taken());
     await advance(100);
     expect(shareSheet.shared).toHaveLength(1);
-    expect(screen.queryByText(/The picture does not say so/)).toBeNull();
+    expect(button('Share result picture').props.accessibilityState).not.toMatchObject({
+      busy: true,
+    });
+  });
+
+  it('can be closed and shared again when the share sheet never answers', async () => {
+    played();
+    await start();
+    network.down = true;
+    await press('Finish match');
+    await press('Yes, finish');
+    let close = () => {};
+    shareSheet.open = new Promise((resolve) => (close = resolve));
+    await share(true);
+    expect(shareSheet.shared).toHaveLength(1);
+    await press('Cancel');
+    expect(screen.queryByText(/^This is not the official result/)).toBeNull();
+    await share(true);
+    expect(shareSheet.shared).toHaveLength(2);
+    // The first answers after all: that is not about the question on screen.
+    await press('Cancel');
+    await press('Share result picture');
+    await act(async () => close());
+    await advance(100);
+    expect(text(/^This is not the official result/)).toBeOnTheScreen();
+  });
+
+  it('a picture that was left behind is deleted when the app starts', async () => {
+    finished();
+    await start('/report');
+    shareSheet.open = new Promise(() => {});
+    await share();
+    expect(camera.files.size).toBe(1);
+    await screen.unmount();
+    await open('/report');
+    expect(camera.files.size).toBe(0);
+  });
+
+  it('says how many times did not fit', async () => {
+    const times = Array.from({ length: 30 }, (_, i) => `${i + 10}'`);
+    await card({ ...CARD, scoringTimes: { home: times, away: ["45+2'"] } });
+    const line = text(/^10'/).props.children as string;
+    const [, more = ''] = /\+(\d+) more$/.exec(line) ?? [];
+    expect(line.length).toBeLessThanOrEqual(80);
+    expect(line.match(/'/g)).toHaveLength(30 - Number(more));
+    expect(text("45+2'")).toBeOnTheScreen();
   });
 
   it('says so when it cannot be shared, and tries again', async () => {

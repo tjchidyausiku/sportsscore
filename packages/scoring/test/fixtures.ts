@@ -30,6 +30,7 @@ export function stateOf(fields: Partial<ScoringState> = {}): ScoringState {
     homeScore: 0,
     awayScore: 0,
     resultSource: null,
+    officialScore: null,
     holder: null,
     lineups: {
       home: [
@@ -55,8 +56,8 @@ export function packOf(
       id,
       divisionId: 'division',
       round: 1,
-      home: { id: 'home', name: 'Home' },
-      away: { id: 'away', name: 'Away' },
+      home: { id: 'home', name: 'Home', logoUrl: null },
+      away: { id: 'away', name: 'Away', logoUrl: null },
       venue: null,
       kickoffAt: iso(SERVER_NOW),
       status: 'LIVE',

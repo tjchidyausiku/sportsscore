@@ -58,6 +58,7 @@ describe("the projection equals the server's state after syncing", () => {
     status: m.status,
     clock: m.clock,
     score: m.score,
+    official: m.official,
     lineups: m.lineups,
     onField: m.onField,
     timeline: m.timeline.map(({ eventId: _, sent: __, ...rest }) => rest),
@@ -84,10 +85,10 @@ describe("the projection equals the server's state after syncing", () => {
           // And against the server's own words, not only our reading of them.
           const { state } = server;
           expect(projected.status, where).toBe(state.status);
-          const { homeResult, awayResult } = server.fixture;
+          expect(projected.official, where).toEqual(state.officialScore);
           expect(projected.score, where).toEqual(
             state.resultSource === 'MANUAL'
-              ? { home: homeResult?.score, away: awayResult?.score }
+              ? state.officialScore
               : { home: state.homeScore, away: state.awayScore },
           );
           expect(projected.lineups, where).toEqual(state.lineups);
@@ -264,6 +265,30 @@ describe('project: events', () => {
     expect(m.score).toEqual({ home: 0, away: 0 });
   });
 
+  it('a correction does not bring back an event that someone else removed', () => {
+    const removed = eventOf(1, { voided: true, clientId: 'mine' });
+    const pack = stored('match', { events: [removed] });
+    for (const event of [{ eventOpId: 'mine' }, { eventId: 'event-1' }]) {
+      const removal = op({ kind: 'void', ...event });
+      const again = op(goal(2, { replaces: event }));
+      expect(project(football, pack, [removal, again]).timeline).toEqual([]);
+      // Its void was answered already: this phone's own, as far as it knows.
+      expect(project(football, pack, [again]).timeline).toHaveLength(1);
+      // Nobody had removed it.
+      const there = stored('match', { events: [{ ...removed, voided: false }] });
+      expect(project(football, there, [removal, again]).timeline).toHaveLength(1);
+      expect(project(football, there, [again]).timeline).toHaveLength(1);
+      // Two corrections of one event leave one event.
+      const twice = [
+        removal,
+        again,
+        op({ kind: 'void', ...event }),
+        op(goal(3, { replaces: event })),
+      ];
+      expect(project(football, there, twice).timeline).toHaveLength(1);
+    }
+  });
+
   it('knows who is on the field', () => {
     const m = project(football, stored(), [
       op(goal(60, { type: 'substitution', secondaryPlayerId: 'h3' })),
@@ -359,6 +384,7 @@ describe('project: events', () => {
 
 describe('project: the finish', () => {
   const finish = op({ kind: 'finish' });
+  const signed00 = { kind: 'signOff', homeScore: 0, awayScore: 0 } as const;
 
   it('a level basketball match gives problem results.drawNotAllowed instead of a finish', () => {
     const m = project(basketball, stored('match', {}, { sport: 'basketball' }), [finish]);
@@ -389,9 +415,9 @@ describe('project: the finish', () => {
   });
 
   it('sign-offs are kept until the next change of the match', () => {
-    const signed = op({ kind: 'signOff', role: 'REFEREE', name: ' R One ' });
-    const captain = op({ kind: 'signOff', role: 'HOME_CAPTAIN', name: 'C One' });
-    const again = op({ kind: 'signOff', role: 'REFEREE', name: 'R Two' });
+    const signed = op({ ...signed00, role: 'REFEREE', name: ' R One ' });
+    const captain = op({ ...signed00, role: 'HOME_CAPTAIN', name: 'C One' });
+    const again = op({ ...signed00, role: 'REFEREE', name: 'R Two' });
     const names = (...ops: ScoringOp[]) =>
       project(football, stored(), [finish, ...ops]).signOffs.map((s) => s.name);
     expect(names(signed, captain)).toEqual(['C One', 'R One']);
@@ -415,32 +441,52 @@ describe('project: the finish', () => {
       { role: 'REFEREE', name: 'R\ud800One' },
       { role: 'REFEREE', name: 'R One', at: undefined },
       { role: 'REFEREE', name: 'R One', at: Number.NaN },
+      { role: 'REFEREE', name: 'R One', homeScore: 1 },
+      { role: 'REFEREE', name: 'R One', awayScore: undefined },
     ];
     // A whole emoji is fine.
-    const fine = op({ kind: 'signOff', role: 'REFEREE', name: 'R \u{1f600}' });
+    const fine = op({ ...signed00, role: 'REFEREE', name: 'R \u{1f600}' });
     expect(project(football, stored(), [finish, fine]).signOffs).toHaveLength(1);
     for (const fields of odd) {
-      const signed = { ...op({ kind: 'signOff' } as NewOp), ...fields } as ScoringOp;
+      const signed = { ...op(signed00 as NewOp), ...fields } as ScoringOp;
       expect(project(football, stored(), [finish, signed]).signOffs).toEqual([]);
     }
   });
 
   it('a typed result is shown as typed, and a finish does not replace it', () => {
-    const typed = { homeResult: { score: 5 }, awayResult: { score: 4 }, resultSource: 'MANUAL' };
-    const pack = stored(
-      'match',
-      { status: 'COMPLETED', resultSource: 'MANUAL', homeScore: 1, events: [eventOf(1)] },
-      typed,
-    );
+    const official = { home: 5, away: 4 };
+    const pack = stored('match', {
+      status: 'COMPLETED',
+      resultSource: 'MANUAL',
+      homeScore: 1,
+      officialScore: official,
+      events: [eventOf(1)],
+    });
     for (const pending of [[], [op(goal()), finish]]) {
-      const m = project(football, pack, pending);
-      expect(m).toMatchObject({
+      expect(project(football, pack, pending)).toMatchObject({
         status: 'COMPLETED',
-        score: { home: 5, away: 4 },
+        score: official,
+        official,
         summary: null,
         problem: 'scoring.resultEntered',
       });
     }
+  });
+
+  it('the official score follows a finish, not what is logged after it', () => {
+    expect(project(football, stored(), [op(goal())]).official).toBeNull();
+    const late = project(football, stored(), [op(goal()), finish, op(goal(2))]);
+    expect(late).toMatchObject({ score: { home: 2 }, official: { home: 1, away: 0 } });
+    // And only the official one can be signed.
+    const sign = (homeScore: number) =>
+      project(football, stored(), [
+        op(goal()),
+        finish,
+        op(goal(2)),
+        op({ ...signed00, homeScore, role: 'REFEREE', name: 'R One' }),
+      ]).signOffs;
+    expect(sign(1)).toHaveLength(1);
+    expect(sign(2)).toEqual([]);
   });
 
   it('a finish does not complete an abandoned match', () => {

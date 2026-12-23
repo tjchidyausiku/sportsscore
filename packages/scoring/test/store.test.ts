@@ -192,6 +192,28 @@ describe('settle', () => {
     expect(await store.problems('match')).toEqual([]);
   });
 
+  it('an accepted finish drops the refused ones before it, and nothing else', async () => {
+    const { store, time } = await newStore();
+    for (const id of ['match', 'other']) {
+      await store.savePack('u1', 'org', packOf(id), time.quick());
+    }
+    const [early, wrong, good, late] = await store.addAll('u1', 'match', [
+      { kind: 'finish' },
+      goal(),
+      { kind: 'finish' },
+      { kind: 'finish' },
+    ]);
+    const elsewhere = await store.add('u1', 'other', { kind: 'finish' });
+    if (!early || !wrong || !good || !late) throw new Error('not saved');
+    await store.settle('other', rejected(elsewhere), null, time.quick());
+    await store.settle('match', [...rejected(early), ...rejected(wrong)], null, time.quick());
+    await store.settle('match', rejected(late), null, time.quick());
+    expect(opIds(await store.problems('match'))).toEqual(opIds([early, wrong, late]));
+    await store.settle('match', applied(good), stateOf(), time.quick());
+    expect(opIds(await store.problems('match'))).toEqual(opIds([wrong, late]));
+    expect(await store.problems('other')).toHaveLength(1);
+  });
+
   it('saves the state and removes the operations together, or neither', async () => {
     const { store, db, time } = await newStore();
     await store.savePack('u1', 'org', packOf(), time.quick());

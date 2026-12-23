@@ -1,10 +1,4 @@
-import {
-  ApiError,
-  type EventView,
-  type ScoringPack,
-  type SyncInput,
-  type SyncResult,
-} from '@ss/sdk';
+import { ApiError, type EventView, type SyncInput, type SyncResult } from '@ss/sdk';
 import { football } from '@ss/sports';
 import { describe, expect, it } from 'vitest';
 import { project, syncMatch, type StoredPack, type SyncOutcome } from '../src';
@@ -22,6 +16,13 @@ import {
 
 type Answer = SyncInput & { orgId: string; fixtureId: string };
 
+/** A result of 5-4 that an admin typed. */
+const TYPED = {
+  status: 'COMPLETED',
+  resultSource: 'MANUAL',
+  officialScore: { home: 5, away: 4 },
+} as const;
+
 /** Answers each operation once and remembers it, as the API does. */
 class FakeServer {
   readonly requests: Answer[] = [];
@@ -37,7 +38,6 @@ class FakeServer {
   heldBy: string | null = null;
   typed = false;
   revision = 1;
-  packs = 0;
 
   readonly scoring = {
     sync: async (orgId: string, fixtureId: string, input: SyncInput): Promise<SyncResult> => {
@@ -68,14 +68,6 @@ class FakeServer {
       await this.afterApply?.();
       return answer;
     },
-    pack: async (): Promise<ScoringPack> => {
-      this.packs += 1;
-      return packOf('match', this.state(), {
-        homeResult: { score: 5 },
-        awayResult: { score: 4 },
-        resultSource: 'MANUAL',
-      });
-    },
   };
 
   private state() {
@@ -84,7 +76,7 @@ class FakeServer {
       serverNow: iso(SERVER_NOW),
       events: [...this.events],
       homeScore: this.events.length,
-      ...(this.typed ? { status: 'COMPLETED', resultSource: 'MANUAL' } : {}),
+      ...(this.typed ? TYPED : {}),
     });
   }
 }
@@ -371,43 +363,15 @@ describe('syncMatch', () => {
     });
   });
 
-  it('fetches a result that an admin typed meanwhile, so that it can be shown', async () => {
+  it('shows a result that an admin typed meanwhile, without another request', async () => {
     const { server, sync, add, store, score } = await setUp();
     await add();
     const finish = await store.add('u1', 'match', { kind: 'finish' });
     server.rejects.set(finish.opId, 'scoring.resultEntered');
     server.typed = true;
     expect(await sync()).toBe('synced');
-    expect(server.packs).toBe(1);
+    expect(server.requests).toHaveLength(1);
     expect(await score()).toEqual({ home: 5, away: 4 });
-  });
-
-  it('fetches it once, at the end of the run', async () => {
-    const { server, sync, add } = await setUp();
-    for (let i = 0; i < 230; i++) await add();
-    server.typed = true;
-    const sentBefore: number[] = [];
-    const { pack } = server.scoring;
-    server.scoring.pack = () => {
-      sentBefore.push(server.requests.length);
-      return pack();
-    };
-    expect(await sync()).toBe('synced');
-    expect(sentBefore).toEqual([3]);
-  });
-
-  it('what is added while it is fetched still goes out', async () => {
-    const { store, server, sync, add } = await setUp();
-    await add(1);
-    server.typed = true;
-    const { pack } = server.scoring;
-    server.scoring.pack = async () => {
-      await add(2);
-      return pack();
-    };
-    expect(await sync()).toBe('synced');
-    expect(await store.pending('match')).toEqual([]);
-    expect(server.packs).toBe(1);
   });
 
   it("an answer that is handled late does not set the match's clock back", async () => {

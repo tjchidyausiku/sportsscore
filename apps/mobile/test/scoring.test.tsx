@@ -1150,7 +1150,11 @@ describe('a match that is over or off', () => {
   it.each([
     ['ABANDONED', {}, /^This match was abandoned/],
     ['COMPLETED', { resultSource: 'EVENTS' }, /^This match is finished/],
-    ['COMPLETED', { resultSource: 'MANUAL' }, /^An admin entered the result/],
+    [
+      'COMPLETED',
+      { resultSource: 'MANUAL', officialScore: { home: 3, away: 2 } },
+      /^An admin entered the result/,
+    ],
   ] as const)('%s %j says so, and the clock is closed', async (status, more, text) => {
     const server = football({ ...running(), running: false, status, ...more });
     server.pack.fixture = {

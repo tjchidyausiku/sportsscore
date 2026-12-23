@@ -18,7 +18,7 @@ import {
   type Moment,
   type Side,
 } from './rules';
-import { ClearSignOffs, SignedOff } from './SignedOff';
+import { useSignOffGuard } from './SignedOff';
 import { useOnce } from './useOnce';
 import type { MatchView } from './useMatch';
 import type { Words } from './words';
@@ -46,6 +46,7 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
   /** The one that could not be saved, and why. */
   const [failed, setFailed] = useState<{ flow: Flow; text: string } | null>(null);
   const once = useOnce();
+  const clearing = useSignOffGuard(view, words);
   const started = match.clock.period > 0;
 
   const close = () => {
@@ -84,15 +85,14 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
     if (once.justDone(`${side} ${action.key}`)) return;
     const next = { action, side, moment: momentOf(def, match.clock, Date.now()) };
     // A second tap may come before the screen has changed. The time is that of the first.
-    // An action without a player has only the question about the sign-offs.
-    if (needsPlayer(action) || match.signOffs.length > 0) setFlow((now) => now ?? next);
-    else void save(next);
+    if (needsPlayer(action)) setFlow((now) => now ?? next);
+    else clearing.guard(() => void save(next));
   }
 
   function pick(playerId: string): void {
     if (!flow || flow.playerId !== undefined) return;
     if (flow.action.substitution || flow.action.setsPosition) setFlow({ ...flow, playerId });
-    else void save(flow, { playerId });
+    else clearing.guard(() => void save(flow, { playerId }));
   }
 
   function question(asked: Flow) {
@@ -137,7 +137,9 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
                     holder &&
                     t('mobile.live.positionNow', { player: words.player(side, holder.playerId) })
                   }
-                  onPress={() => void save(asked, { playerId, position: key })}
+                  onPress={() =>
+                    clearing.guard(() => void save(asked, { playerId, position: key }))
+                  }
                 />
               );
             })}
@@ -150,7 +152,9 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
           title={t('mobile.live.whoComesOn', { player: words.player(side, playerId) })}
           players={partners(action, players, playerId)}
           words={words}
-          onPick={(secondaryPlayerId) => void save(asked, { playerId, secondaryPlayerId })}
+          onPick={(secondaryPlayerId) =>
+            clearing.guard(() => void save(asked, { playerId, secondaryPlayerId }))
+          }
           empty={{ text: t('mobile.live.emptyBench', { team }), action: lineups }}
           error={error}
           onCancel={close}
@@ -216,22 +220,8 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
           </View>
         ))}
       </View>
-      {flow && (
-        <SheetSteps>
-          {needsPlayer(flow.action) ? (
-            <SignedOff view={view} words={words} onCancel={close}>
-              {question(flow)}
-            </SignedOff>
-          ) : (
-            <ClearSignOffs
-              view={view}
-              words={words}
-              error={failed?.flow === flow ? failed.text : null}
-              onYes={() => void save(flow)}
-              onCancel={close}
-            />
-          )}
-        </SheetSteps>
+      {(clearing.question || flow) && (
+        <SheetSteps>{clearing.question ?? (flow && question(flow))}</SheetSteps>
       )}
     </View>
   );

@@ -1,5 +1,6 @@
 import {
   SIGN_OFF_ROLES,
+  type EventRef,
   type FixtureStatus,
   type LineupEntryInput,
   type ScoringOp,
@@ -53,6 +54,8 @@ interface MatchEvent {
   period: number | null;
   clockMs: number;
   voided: boolean;
+  /** A void found it voided already, so its correction must not bring it back. */
+  gone?: boolean;
   sent: boolean;
 }
 
@@ -60,6 +63,7 @@ interface MatchEvent {
 interface Match {
   status: FixtureStatus;
   resultSource: ScoringState['resultSource'];
+  official: ScoringState['officialScore'];
   clock: ClockState;
   lineups: Record<Side, LineupEntryInput[]>;
   events: MatchEvent[];
@@ -203,6 +207,8 @@ function logEvent(ctx: Context, m: Match, op: Op<'event'>): Match {
   const { def } = ctx;
   // It reached the server, but the answer was lost: showing it again would count it twice.
   if (m.events.some((e) => e.opId === op.opId)) return m;
+  const replaced = op.replaces && findEvent(m, op.replaces);
+  if (replaced && (!replaced.voided || replaced.gone)) return m;
   const side = sideOf(ctx, op.teamId);
   const action = def.actions.find((a) => a.key === op.type);
   if (!isPlayable(m.status) || side === null || !action) return m;
@@ -233,24 +239,28 @@ function logEvent(ctx: Context, m: Match, op: Op<'event'>): Match {
   };
 }
 
+const findEvent = (m: Match, { eventId, eventOpId }: EventRef): MatchEvent | undefined =>
+  m.events.find((e) => (eventId === undefined ? e.opId === eventOpId : e.eventId === eventId));
+
 function voidEvent(m: Match, op: Op<'void'>): Match {
   // Exactly one of them.
   if ((op.eventId === undefined) === (op.eventOpId === undefined)) return m;
-  const target = m.events.find((e) =>
-    op.eventId === undefined ? e.opId === op.eventOpId : e.eventId === op.eventId,
-  );
-  if (!isPlayable(m.status) || !target || target.voided) return m;
-  const events = m.events.map((e) => (e === target ? { ...e, voided: true } : e));
-  return { ...m, events, signOffs: [] };
+  const target = findEvent(m, op);
+  if (!isPlayable(m.status) || !target) return m;
+  const change = target.voided ? { gone: true } : { voided: true };
+  const events = m.events.map((e) => (e === target ? { ...e, ...change } : e));
+  return { ...m, events, signOffs: target.voided ? m.signOffs : [] };
 }
 
 function finish({ def }: Context, m: Match, op: Op<'finish'>): Match {
   if (finishProblem(def, m) !== null) return m;
+  const { summary } = resultOf(def, m);
   const elapsedMs = elapsedAt(m.clock, op.at);
   return {
     ...m,
     status: 'COMPLETED',
     resultSource: 'EVENTS',
+    official: summary ? { home: summary.home.score, away: summary.away.score } : null,
     clock: { ...m.clock, running: false, elapsedMs, anchorAt: op.at },
     signOffs: [],
   };
@@ -266,6 +276,7 @@ function signOff({ serverAheadMs }: Context, m: Match, op: Op<'signOff'>): Match
   const name = String(op.name ?? '').trim();
   if (m.status !== 'COMPLETED' || !SIGN_OFF_ROLES.includes(op.role)) return m;
   if (!isSignOffName(name)) return m;
+  if (m.official?.home !== op.homeScore || m.official.away !== op.awayScore) return m;
   const signed = {
     role: op.role,
     name,
@@ -340,6 +351,7 @@ export function project(
   const start: Match = {
     status: state.status,
     resultSource: state.resultSource,
+    official: state.officialScore,
     clock: {
       period: state.period,
       running: state.running,
@@ -371,7 +383,9 @@ export function project(
   return {
     status: m.status,
     clock: m.clock,
-    score: typedScore(pack, m) ?? liveScore(def, inputs),
+    // The result that an admin typed need not be what the events make.
+    score: (m.resultSource === 'MANUAL' && m.official) || liveScore(def, inputs),
+    official: m.official,
     lineups: m.lineups,
     onField: onField(def, { lineups: toLineups(m.lineups), events: inputs }),
     timeline: m.events
@@ -382,15 +396,4 @@ export function project(
     problem: finishProblem(def, m),
     signOffs: m.signOffs,
   };
-}
-
-/**
- * The result an admin typed. The state's own score is always that of the events, so it comes
- * from the fixture; null until the phone has fetched that (`syncMatch` does).
- */
-function typedScore({ fixture }: StoredPack, m: Match): LocalMatch['score'] | null {
-  const { homeResult, awayResult, resultSource } = fixture;
-  if (m.resultSource !== 'MANUAL' || resultSource !== 'MANUAL') return null;
-  if (!homeResult || !awayResult) return null;
-  return { home: homeResult.score, away: awayResult.score };
 }

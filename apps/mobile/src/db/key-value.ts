@@ -13,9 +13,10 @@ export interface KeyValue {
  * - `language`: the choice in Settings.
  * - `profile`: who is signed in, and their organisations.
  * - `matches`: the last match list.
+ * - `pictures`: the files of the result pictures made since the app started.
  * - `expired`: whose session ended without them asking, and what was unsent then.
  */
-export type Key = 'deviceId' | 'language' | 'profile' | 'matches' | 'expired';
+export type Key = 'deviceId' | 'language' | 'profile' | 'matches' | 'pictures' | 'expired';
 
 export async function openKeyValue(db: SqlDb): Promise<KeyValue> {
   await db.execAsync(

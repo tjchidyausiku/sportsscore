@@ -1,4 +1,5 @@
 import type { ClockState, LocalEvent, LocalMatch, NewOp, StoredPack } from '@ss/scoring';
+import type { EventRef } from '@ss/sdk';
 import { clockAt, MAX_EXTRA_PERIODS } from '@ss/scoring';
 import {
   MatchError,
@@ -178,11 +179,10 @@ export function eventInTheWay(def: SportDefinition, match: LocalMatch): LocalEve
   return match.timeline.find((_, i, all) => fails(all.slice(0, i + 1))) ?? null;
 }
 
-function voidOf({ opId, eventId }: LocalEvent): NewOp {
-  return opId !== null
-    ? { kind: 'void', eventOpId: opId }
-    : { kind: 'void', eventId: eventId ?? undefined };
-}
+const refOf = ({ opId, eventId }: LocalEvent): EventRef =>
+  opId !== null ? { eventOpId: opId } : { eventId: eventId ?? undefined };
+
+const voidOf = (event: LocalEvent): NewOp => ({ kind: 'void', ...refOf(event) });
 
 /** The same event in the match as it is now; null when it was voided. */
 export const findEvent = (
@@ -216,6 +216,8 @@ export function correctionOf(
     position: position ?? undefined,
     period,
     clockMs,
+    // The server refuses it when someone else had removed the event already.
+    replaces: refOf(event),
   };
   return [voidOf(event), again];
 }

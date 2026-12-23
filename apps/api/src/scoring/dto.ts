@@ -2,7 +2,7 @@ import { SignOffRole } from '@ss/db';
 import { IsOptional, IsString, Matches } from 'class-validator';
 import { z } from 'zod';
 import { NO_CONTROL_CHARS } from '../club/common';
-import { MAX_CLOCK_MS, MAX_LINEUP } from '../matches/dto';
+import { MAX_CLOCK_MS, MAX_LINEUP, MAX_SIDE_VALUE } from '../matches/dto';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_FORMAT = { message: '$property must be a date as YYYY-MM-DD' };
@@ -27,6 +27,9 @@ export class ScoringFixturesQuery {
 const phoneTime = z.number().int().min(0).max(MAX_PHONE_TIME);
 const id = z.string().max(64);
 const playedMs = z.number().int().min(0).max(MAX_CLOCK_MS);
+const score = z.number().int().min(0).max(MAX_SIDE_VALUE);
+/** An event of a phone by the id that phone gave it, or one logged on the web by its own. */
+const eventRef = { eventOpId: z.string().uuid().optional(), eventId: id.optional() };
 const base = { opId: z.string().uuid(), at: phoneTime };
 
 const lineupEntry = z
@@ -69,14 +72,14 @@ const operation = z
         position: id.optional(),
         period: z.number().int(),
         clockMs: playedMs,
+        replaces: z.object(eventRef).strict().optional(),
       })
       .strict(),
     z
       .object({
         ...base,
         kind: z.literal('void'),
-        eventOpId: z.string().uuid().optional(),
-        eventId: id.optional(),
+        ...eventRef,
       })
       .strict(),
     z.object({ ...base, kind: z.literal('finish') }).strict(),
@@ -86,6 +89,8 @@ const operation = z
         kind: z.literal('signOff'),
         role: z.nativeEnum(SignOffRole),
         name: z.string().trim().min(1).max(80).regex(NO_CONTROL_CHARS),
+        homeScore: score,
+        awayScore: score,
       })
       .strict(),
   ])
@@ -93,7 +98,8 @@ const operation = z
     if (op.kind === 'clock' && op.running && op.periodEnded) {
       ctx.addIssue({ code: 'custom', message: 'a period that ended has no running clock' });
     }
-    if (op.kind === 'void' && (op.eventOpId === undefined) === (op.eventId === undefined)) {
+    const event = op.kind === 'void' ? op : op.kind === 'event' ? op.replaces : undefined;
+    if (event && (event.eventOpId === undefined) === (event.eventId === undefined)) {
       ctx.addIssue({ code: 'custom', message: 'exactly one of eventOpId and eventId' });
     }
   });

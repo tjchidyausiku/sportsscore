@@ -115,6 +115,8 @@ export const camera = {
 export const shareSheet = {
   available: true,
   fail: false,
+  /** It is on screen until this is done. */
+  open: Promise.resolve(),
   /** What was shared, and whether the file was still there. */
   shared: [] as { uri: string; exists: boolean }[],
 };
@@ -197,7 +199,7 @@ export function resetFakes(): void {
   Object.assign(camera, { busy: Promise.resolve(), fail: false });
   camera.asked.length = 0;
   camera.files.clear();
-  Object.assign(shareSheet, { available: true, fail: false });
+  Object.assign(shareSheet, { available: true, fail: false, open: Promise.resolve() });
   shareSheet.shared.length = 0;
   network.routes.clear();
   network.requests.length = 0;

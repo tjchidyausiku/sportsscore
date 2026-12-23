@@ -1,10 +1,4 @@
-import {
-  ApiError,
-  type ApiClient,
-  type ScoringOp,
-  type ScoringPack,
-  type SyncResult,
-} from '@ss/sdk';
+import { ApiError, type ApiClient, type ScoringOp, type SyncResult } from '@ss/sdk';
 import type { RequestTimes, ScoringStore, SyncOutcome } from './types';
 
 /** The most operations the API takes at once. */
@@ -13,7 +7,7 @@ const MAX_BATCH = 100;
 export interface SyncMatchInput {
   store: ScoringStore;
   /** The signed-in user's client. It must be `userId`'s. */
-  api: { scoring: Pick<ApiClient['scoring'], 'sync' | 'pack'> };
+  api: { scoring: Pick<ApiClient['scoring'], 'sync'> };
   deviceId: string;
   fixtureId: string;
   userId: string;
@@ -28,11 +22,6 @@ interface Run {
   promise: Promise<SyncOutcome>;
   /** The next request takes the match over. */
   takeOver: boolean;
-  /**
-   * The last answer said that an admin typed the result, which only the pack holds. It is
-   * fetched once, when everything has been sent.
-   */
-  typedResult: 'none' | 'toFetch' | 'fetched';
 }
 
 /** The runs going on, by match. */
@@ -43,8 +32,7 @@ const running = new WeakMap<ScoringStore, Map<string, Run>>();
  * any time: there is one run at a time per match, and a call during a run joins it.
  *
  * It only sends, and makes no request when nothing waits. For the latest state of a match,
- * fetch its pack and save that. The one exception: when an answer says that an admin typed the
- * result, it fetches the pack itself, once, after everything was sent.
+ * fetch its pack and save that.
  *
  * Rejects only when the phone's own database fails. Nothing is lost then either.
  */
@@ -62,7 +50,7 @@ export function syncMatch(input: SyncMatchInput): Promise<SyncOutcome> {
     current.takeOver ||= takeOver;
     return current.promise;
   }
-  const run: Run = { userId, takeOver, typedResult: 'none', promise: Promise.resolve('synced') };
+  const run: Run = { userId, takeOver, promise: Promise.resolve('synced') };
   runs.set(fixtureId, run);
   // `send` removes the run itself, as soon as it finds nothing waiting. Any later, and a call
   // could join a run that no longer looks for new operations. No operation falls in between:
@@ -78,13 +66,7 @@ async function send(input: SyncMatchInput, run: Run, end: () => void): Promise<S
   try {
     for (;;) {
       const waiting = await store.pending(fixtureId, userId);
-      if (waiting.length === 0) {
-        if (run.typedResult !== 'toFetch') return 'synced';
-        run.typedResult = 'fetched';
-        await fetchTypedResult(input);
-        // Something may have been logged meanwhile.
-        continue;
-      }
+      if (waiting.length === 0) return 'synced';
       const batch = waiting.slice(0, single > 0 ? 1 : MAX_BATCH);
       const answer = await request(input, run, batch);
       if (answer === 'malformed') {
@@ -149,9 +131,6 @@ async function request(
   const answeredAt = times();
   if (!answersSome(result, ops)) return 'offline';
   await store.settle(fixtureId, result.results, result.state, answeredAt);
-  if (run.typedResult !== 'fetched') {
-    run.typedResult = result.state.resultSource === 'MANUAL' ? 'toFetch' : 'none';
-  }
   return 'settled';
 }
 
@@ -196,20 +175,4 @@ function answersSome(result: SyncResult | undefined, ops: ScoringOp[]): boolean 
   return result.results.some(
     (r) => sent.has(r.opId) && ['applied', 'duplicate', 'rejected'].includes(r.outcome),
   );
-}
-
-async function fetchTypedResult(input: SyncMatchInput): Promise<void> {
-  const { store, api, fixtureId, userId, now } = input;
-  const orgId = (await store.pack(fixtureId))?.orgId;
-  if (orgId === undefined) return;
-  const sentAt = Math.floor(now());
-  let pack: ScoringPack;
-  try {
-    pack = await api.scoring.pack(orgId, fixtureId);
-  } catch {
-    // Everything was sent; the app shows the typed score when it next fetches the match.
-    return;
-  }
-  const times = { sentAt, receivedAt: Math.floor(now()) };
-  if (pack?.state) await store.savePack(userId, orgId, pack, times);
 }

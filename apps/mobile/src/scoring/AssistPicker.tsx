@@ -4,6 +4,7 @@ import { useI18n } from '@/i18n';
 import { EventGone } from './EventGone';
 import { PlayerPicker } from './PlayerPicker';
 import { fieldAt, findEvent, partners, playersOf } from './rules';
+import { useSignOffGuard } from './SignedOff';
 import { useOnce } from './useOnce';
 import type { MatchView } from './useMatch';
 import type { Words } from './words';
@@ -19,6 +20,7 @@ export function AssistPicker(props: {
   const { match, pack, def, correct } = view;
   const { t } = useI18n();
   const once = useOnce();
+  const { guard, question } = useSignOffGuard(view, words);
   const [error, setError] = useState<string | null>(null);
   const goal = findEvent(match, props.goal);
   const action = def.actions.find((a) => a.key === goal?.type);
@@ -36,6 +38,7 @@ export function AssistPicker(props: {
     );
     if (saved === true && found) onClose();
   }
+  if (question) return question;
   return (
     <PlayerPicker
       title={t('mobile.live.assistBy')}
@@ -46,7 +49,7 @@ export function AssistPicker(props: {
         goal.playerId,
       )}
       words={words}
-      onPick={(playerId) => void pick(playerId)}
+      onPick={(playerId) => guard(() => void pick(playerId))}
       none={{ label: t('mobile.edit.noAssist'), onPress: onClose }}
       empty={{ text: t('mobile.live.emptyField', { team: words.team(goal.side) }) }}
       error={error}

@@ -21,11 +21,10 @@ import {
   sportDefinitionOfDivision,
   toEventInput,
 } from './common';
+import { MAX_SIDE_VALUE } from './dto';
 import { clearSignOffs, MatchStateService } from './match-state.service';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from './results-version';
 import { StandingsQueueService } from './standings-queue.service';
-
-const MAX_SIDE_VALUE = 99_999;
 
 /** The ways a result can be wrong, as the API's error keys. */
 const INVALID = 'results.invalid';

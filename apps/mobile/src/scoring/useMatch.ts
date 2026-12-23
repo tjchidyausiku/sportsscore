@@ -27,6 +27,11 @@ export interface SyncView {
 
 export interface MatchView {
   match: LocalMatch;
+  /**
+   * The score of the official result once everything of the signed-in user has arrived; null
+   * while there is none.
+   */
+  official: LocalMatch['official'];
   pack: StoredPack;
   def: SportDefinition;
   /** Why the match takes less than everything; null when it is open. */

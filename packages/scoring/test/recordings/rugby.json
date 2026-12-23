@@ -2,13 +2,29 @@
   "sport": "rugby",
   "phoneAheadMs": 10800000,
   "pack": {
-    "fixture": {"id":"fixture","divisionId":"division","round":1,"home":{"id":"home","name":"Home"},"away":{"id":"away","name":"Away"},"venue":null,"kickoffAt":"2027-04-03T13:00:00.000Z","status":"SCHEDULED","homeResult":null,"awayResult":null,"resultSource":null,"sport":"rugby","competitionName":"Cup","divisionName":"First","seasonId":"season"},
+    "fixture": {
+      "id": "fixture",
+      "divisionId": "division",
+      "round": 1,
+      "home": {"id":"home","name":"Home","logoUrl":null},
+      "away": {"id":"away","name":"Away","logoUrl":null},
+      "venue": null,
+      "kickoffAt": "2027-04-03T13:00:00.000Z",
+      "status": "SCHEDULED",
+      "homeResult": null,
+      "awayResult": null,
+      "resultSource": null,
+      "sport": "rugby",
+      "competitionName": "Cup",
+      "divisionName": "First",
+      "seasonId": "season"
+    },
     "timezone": "Africa/Harare",
     "squads": {
       "home": [{"playerId":"home-1","name":"Home 1","shirtNumber":1,"position":"PROP"},{"playerId":"home-2","name":"Home 2","shirtNumber":2,"position":"FLYHALF"},{"playerId":"home-3","name":"Home 3","shirtNumber":3,"position":"WING"}],
       "away": [{"playerId":"away-1","name":"Away 1","shirtNumber":1,"position":"HOOKER"},{"playerId":"away-2","name":"Away 2","shirtNumber":2,"position":"FULLBACK"}]
     },
-    "state": {"revision":0,"status":"SCHEDULED","period":0,"running":false,"periodEnded":false,"elapsedMs":0,"serverNow":"2027-04-03T12:00:00.000Z","anchorAt":"2027-04-03T12:00:00.000Z","homeScore":0,"awayScore":0,"resultSource":null,"holder":null,"lineups":{"home":[],"away":[]},"events":[],"signOffs":[]}
+    "state": {"revision":0,"status":"SCHEDULED","period":0,"running":false,"periodEnded":false,"elapsedMs":0,"serverNow":"2027-04-03T12:00:00.000Z","anchorAt":"2027-04-03T12:00:00.000Z","homeScore":0,"awayScore":0,"resultSource":null,"officialScore":null,"holder":null,"lineups":{"home":[],"away":[]},"events":[],"signOffs":[]}
   },
   "batches": [
     {
@@ -31,6 +47,7 @@
         "homeScore": 5,
         "awayScore": 0,
         "resultSource": null,
+        "officialScore": null,
         "holder": {"deviceId":"phone","name":"Scorer"},
         "lineups": {"home":[{"playerId":"home-1","starter":true,"shirtNumber":1,"position":"PROP"},{"playerId":"home-2","starter":true,"shirtNumber":2,"position":"FLYHALF"}],"away":[]},
         "events": [{"id":"event-1","fixtureId":"fixture","seq":1,"type":"try","teamId":"home","playerId":"home-1","secondaryPlayerId":null,"clockMs":300000,"period":1,"position":null,"clientId":"00000000-0000-4000-8000-000000000003","voided":false,"voidedAt":null,"createdAt":"2027-04-03T13:00:00.000Z"}],
@@ -67,6 +84,7 @@
         "homeScore": 7,
         "awayScore": 7,
         "resultSource": null,
+        "officialScore": null,
         "holder": {"deviceId":"phone","name":"Scorer"},
         "lineups": {
           "home": [{"playerId":"home-1","starter":true,"shirtNumber":1,"position":"PROP"},{"playerId":"home-2","starter":true,"shirtNumber":2,"position":"FLYHALF"},{"playerId":"home-3","starter":false,"shirtNumber":3,"position":"WING"}],
@@ -90,7 +108,7 @@
         {"opId":"00000000-0000-4000-8000-000000000013","at":1806772800000,"kind":"event","type":"penaltyGoal","teamId":"home","playerId":"home-2","period":2,"clockMs":4080000},
         {"opId":"00000000-0000-4000-8000-000000000014","at":1806773550000,"kind":"clock","period":2,"running":false,"periodEnded":true,"elapsedMs":2430000},
         {"opId":"00000000-0000-4000-8000-000000000015","at":1806773580000,"kind":"finish"},
-        {"opId":"00000000-0000-4000-8000-000000000016","at":1806773640000,"kind":"signOff","role":"REFEREE","name":"Referee"}
+        {"opId":"00000000-0000-4000-8000-000000000016","at":1806773640000,"kind":"signOff","role":"REFEREE","name":"Referee","homeScore":10,"awayScore":7}
       ],
       "results": [
         {"opId":"00000000-0000-4000-8000-000000000010","outcome":"applied"},
@@ -113,6 +131,7 @@
         "homeScore": 10,
         "awayScore": 7,
         "resultSource": "EVENTS",
+        "officialScore": {"home":10,"away":7},
         "holder": null,
         "lineups": {
           "home": [{"playerId":"home-1","starter":true,"shirtNumber":1,"position":"PROP"},{"playerId":"home-2","starter":true,"shirtNumber":2,"position":"FLYHALF"},{"playerId":"home-3","starter":false,"shirtNumber":3,"position":"WING"}],

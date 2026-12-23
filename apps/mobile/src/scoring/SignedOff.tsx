@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useI18n } from '@/i18n';
 import { ConfirmSheet } from '@/ui';
 import type { MatchView } from './useMatch';
@@ -8,20 +8,18 @@ import type { Words } from './words';
 export function ClearSignOffs(props: {
   view: MatchView;
   words: Words;
-  /** Why the correction could not be saved. */
-  error?: string | null;
   onYes: () => void;
   onCancel: () => void;
 }) {
-  const { view, words, error, onYes, onCancel } = props;
+  const { view, words, onYes, onCancel } = props;
   const { t } = useI18n();
-  const who = view.match.signOffs.map(({ role }) => words.role(role)).join(', ');
+  // As they were when the question came up.
+  const [who] = useState(() => view.match.signOffs.map(({ role }) => words.role(role)).join(', '));
   return (
     <ConfirmSheet
       visible
       title={t('mobile.signOff.clearTitle')}
       text={t('mobile.signOff.clearText', { who })}
-      error={error}
       choices={[{ label: t('mobile.signOff.clearYes'), onPress: onYes }]}
       cancelLabel={t('common.cancel')}
       onCancel={onCancel}
@@ -29,17 +27,29 @@ export function ClearSignOffs(props: {
   );
 }
 
-/** Asks that first, when there are any, and then shows the correction. */
-export function SignedOff(props: {
-  view: MatchView;
-  words: Words;
-  onCancel: () => void;
-  children: ReactNode;
-}) {
-  const { view, words, onCancel, children } = props;
-  const [accepted, setAccepted] = useState(view.match.signOffs.length === 0);
-  if (accepted) return children;
-  return (
-    <ClearSignOffs view={view} words={words} onYes={() => setAccepted(true)} onCancel={onCancel} />
-  );
+/**
+ * Asks that at the moment something is saved: the match may have been signed since the scorer
+ * began. Show `question` instead of what asked, which keeps its answers.
+ */
+export function useSignOffGuard(view: MatchView, words: Words) {
+  const [save, setSave] = useState<(() => void) | null>(null);
+  return {
+    /** Calls `next` now, or once the scorer agrees that the sign-offs are cleared. */
+    guard(next: () => void): void {
+      if (view.match.signOffs.length === 0) return next();
+      // The first of two taps counts.
+      setSave((now) => now ?? next);
+    },
+    question: save && (
+      <ClearSignOffs
+        view={view}
+        words={words}
+        onYes={() => {
+          setSave(null);
+          save();
+        }}
+        onCancel={() => setSave(null)}
+      />
+    ),
+  };
 }

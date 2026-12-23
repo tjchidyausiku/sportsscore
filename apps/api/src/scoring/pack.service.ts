@@ -11,10 +11,14 @@ import {
 } from '../competitions/fixtures.service';
 import { divisionOfFixture } from '../matches/common';
 import { toEventView, type EventView } from '../matches/events.service';
-import { MatchStateService } from '../matches/match-state.service';
+import { MatchStateService, type Score } from '../matches/match-state.service';
 import type { ScoringFixturesQuery } from './dto';
 
+export type ScoringTeam = FixtureView['home'] & { logoUrl: string | null };
+
 export interface ScoringFixture extends FixtureView {
+  home: ScoringTeam;
+  away: ScoringTeam;
   competitionName: string;
   divisionName: string;
   seasonId: string;
@@ -49,6 +53,11 @@ export interface ScoringState {
   homeScore: number;
   awayScore: number;
   resultSource: ResultSource | null;
+  /**
+   * The score of the result; null while there is none. Actions that arrive after a finish
+   * change the score above, but the result only when the match is finished again.
+   */
+  officialScore: Score | null;
   holder: { deviceId: string; name: string } | null;
   lineups: { home: PackLineupEntry[]; away: PackLineupEntry[] };
   /** Voided ones included, in seq order. */
@@ -76,6 +85,12 @@ export async function scorerName(db: TenantTx, userId: string | null): Promise<s
   if (userId === null) return '';
   const user = await db.user.findUnique({ where: { id: userId }, select: { displayName: true } });
   return user?.displayName ?? '';
+}
+
+/** The score of a stored result; null when there is none. */
+export function scoreOfResult(home: unknown, away: unknown): Score | null {
+  const [h, a] = [home, away] as ({ score: number } | null)[];
+  return h && a ? { home: h.score, away: a.score } : null;
 }
 
 @Injectable()
@@ -133,6 +148,15 @@ export class PackService {
       where: { id: { in: [...new Set(divisions.map((d) => d.seasonId))] } },
       select: { id: true, competition: { select: { name: true } } },
     });
+    const teams = await db.team.findMany({
+      where: { id: { in: [...new Set(views.flatMap((v) => [v.home.id, v.away.id]))] } },
+      select: { id: true, logoUrl: true },
+    });
+    const logoUrl = new Map(teams.map((team) => [team.id, team.logoUrl]));
+    const withCrest = (team: FixtureView['home']): ScoringTeam => ({
+      ...team,
+      logoUrl: logoUrl.get(team.id) ?? null,
+    });
     const competitionName = new Map(seasons.map((s) => [s.id, s.competition.name]));
     const divisionById = new Map(divisions.map((d) => [d.id, d]));
     // A fixture deleted between the queries has no division any more.
@@ -143,6 +167,8 @@ export class PackService {
       return [
         {
           ...view,
+          home: withCrest(view.home),
+          away: withCrest(view.away),
           competitionName: name,
           divisionName: division.name,
           seasonId: division.seasonId,
@@ -245,6 +271,7 @@ export class PackService {
       homeScore: score.home,
       awayScore: score.away,
       resultSource: fixture.resultSource,
+      officialScore: scoreOfResult(fixture.homeResult, fixture.awayResult),
       holder,
       lineups: { home: lineupOf(fixture.home.id), away: lineupOf(fixture.away.id) },
       events: events.map(toEventView),

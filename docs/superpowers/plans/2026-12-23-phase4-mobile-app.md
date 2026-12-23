@@ -219,10 +219,11 @@ type ScoringOp = { opId: string; at: number } & ( // opId: UUID; at: epoch ms on
       position?: string;
       period: number;
       clockMs: number;
+      replaces?: { eventOpId?: string; eventId?: string }; // a correction: the voided event
     } // stored with clientId = opId
   | { kind: 'void'; eventOpId?: string; eventId?: string } // exactly one; eventId for web events
   | { kind: 'finish' }
-  | { kind: 'signOff'; role: SignOffRole; name: string }
+  | { kind: 'signOff'; role: SignOffRole; name: string; homeScore: number; awayScore: number }
 ); // name 1..80
 interface SyncInput {
   deviceId: string;
@@ -246,6 +247,7 @@ interface ScoringState {
   homeScore: number;
   awayScore: number;
   resultSource: 'MANUAL' | 'EVENTS' | null;
+  officialScore: { home: number; away: number } | null; // of the result; null while there is none
   holder: { deviceId: string; name: string } | null;
   lineups: { home: LineupEntryInput[]; away: LineupEntryInput[] };
   events: EventView[];
@@ -260,7 +262,9 @@ Rules:
 - The first phone to send anything but a lineup holds the match. Batches that are empty or hold only lineups (a team manager's) neither take the match nor are refused. Any other phone gets 409 `scoring.takenOver` with `details.holderName` before any operation runs, unless `takeOver` is true. The holder is released by `finish`.
 - `clock` sets a SCHEDULED fixture LIVE. `anchorAt` is the server's time minus how long ago the phone says it was (`sentAt - at`, never negative).
 - `finish` stops the clock and makes the result from events. It is rejected with `scoring.resultEntered` when an admin typed a result by hand. A repeated `finish` recalculates.
-- `signOff` before the match is COMPLETED is rejected with `scoring.notFinished`; the same role signing again replaces the name.
+- `signOff` before the match is COMPLETED is rejected with `scoring.notFinished`; the same role signing again replaces the name. It carries the score that was signed, and is rejected with `scoring.otherScore` when that is not the score of the official result.
+- An event with `replaces` is a correction: the void of the replaced event comes just before it. It is rejected with `scoring.eventRemoved` when that event was voided by anyone else, or was already corrected.
+- Actions that arrive after a finish change the live score, not the result: `officialScore` stays until the match is finished again.
 
 - [ ] **Step 1: Failing tests.**
   - `a whole match in one batch`: lineups, clock, 2 goals, half time, a void, finish → COMPLETED, right score, stats and one standings job
@@ -439,7 +443,7 @@ Behaviour:
 
 **Files:** Create `apps/mobile/app/scoring/[orgId]/[fixtureId]/{report,sign-off}.tsx`, `apps/mobile/src/scoring/{MatchReport,ResultCard,share}.tsx`
 
-**Interfaces (Produces):** `ResultCard({ card }: { card: ResultCardData })`, where `ResultCardData = { competition: string; home: { name; logoUrl }; away: { name; logoUrl }; homeScore: number; awayScore: number; date: string; venue: string | null; scoringTimes: { home: string[]; away: string[] } }`. The type has no field that could hold a player's name. `shareResult(card): Promise<void>` makes a 1080 × 1350 PNG and opens the share sheet.
+**Interfaces (Produces):** `ResultCard({ card, official }: { card: ResultCardData; official: boolean })`, where `ResultCardData = { competition: string; home: { name; logoUrl }; away: { name; logoUrl }; homeScore: number; awayScore: number; date: string; venue: string | null; scoringTimes: { home: string[]; away: string[] } }`. The type has no field that could hold a player's name. `shareResult(card, official, onOpen): Promise<void>` makes a 1080 × 1350 PNG and opens the share sheet. The picture of a result that is not official says so.
 
 - [ ] **Step 1: Failing component tests.**
   - `finishing asks first and shows the score`; `a level basketball match offers overtime instead`

@@ -16,7 +16,7 @@ import {
   type Correction,
   type Player,
 } from './rules';
-import { SignedOff } from './SignedOff';
+import { useSignOffGuard } from './SignedOff';
 import { useOnce } from './useOnce';
 import type { MatchView } from './useMatch';
 import type { Words } from './words';
@@ -34,9 +34,7 @@ export interface EventEditorProps {
 export function EventEditor(props: EventEditorProps) {
   return (
     <SheetSteps>
-      <SignedOff view={props.view} words={props.words} onCancel={props.onClose}>
-        <EventCorrection {...props} />
-      </SignedOff>
+      <EventCorrection {...props} />
     </SheetSteps>
   );
 }
@@ -53,6 +51,7 @@ function Correcting(props: EventEditorProps) {
   const { side } = event;
   const { t } = useI18n();
   const once = useOnce();
+  const { guard, question } = useSignOffGuard(view, words);
   const [type, setType] = useState(event.type);
   const [playerId, setPlayerId] = useState(event.playerId);
   const [secondId, setSecondId] = useState(event.secondaryPlayerId);
@@ -136,9 +135,10 @@ function Correcting(props: EventEditorProps) {
       );
     }
     setProblem(null);
-    void store({ type, playerId, secondaryPlayerId: secondId, position, ...at });
+    guard(() => void store({ type, playerId, secondaryPlayerId: secondId, position, ...at }));
   }
 
+  if (question) return question;
   if (asking === 'type') {
     return (
       <ChoiceSheet title={t('mobile.edit.type')} onCancel={close}>
@@ -208,7 +208,7 @@ function Correcting(props: EventEditorProps) {
           {
             label: t('mobile.edit.removeYes'),
             kind: 'danger',
-            onPress: () => void store(null),
+            onPress: () => guard(() => void store(null)),
           },
         ]}
         cancelLabel={t('common.cancel')}

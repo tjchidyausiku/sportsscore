@@ -16,7 +16,7 @@ import {
   EVENT_NOT_FOUND,
   sportDefinitionOfDivision,
 } from '../matches/common';
-import { checkPeriod, EventsService } from '../matches/events.service';
+import { checkPeriod, EventsService, mayReplace } from '../matches/events.service';
 import { LineupsService } from '../matches/lineups.service';
 import { MatchStateService } from '../matches/match-state.service';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
@@ -25,7 +25,7 @@ import { StandingsQueueService } from '../matches/standings-queue.service';
 import { RESULT_ROLES } from '../orgs/role-grants';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import { syncSchema, type ScoringOp, type SyncInput } from './dto';
-import { PackService, scorerName, type ScoringState } from './pack.service';
+import { PackService, scoreOfResult, scorerName, type ScoringState } from './pack.service';
 
 export interface OpResult {
   opId: string;
@@ -45,7 +45,11 @@ const TAKEN_OVER = 'scoring.takenOver';
 const FINISHED = 'scoring.finished';
 const NOT_FINISHED = 'scoring.notFinished';
 const RESULT_ENTERED = 'scoring.resultEntered';
+const EVENT_REMOVED = 'scoring.eventRemoved';
+const OTHER_SCORE = 'scoring.otherScore';
 const FORBIDDEN = 'orgs.forbidden';
+
+type EventRef = NonNullable<Extract<ScoringOp, { kind: 'event' }>['replaces']>;
 
 /** The answers that mean "this operation is wrong", whenever it is sent. */
 const REJECTING = [400, 403, 404, 409];
@@ -272,6 +276,7 @@ export class SyncService {
       case 'clock':
         return this.setClock(tx, batch, op);
       case 'event':
+        if (op.replaces) await this.assertReplaceable(tx, batch, op.replaces);
         await this.events.logEventIn(tx, ctx, fixtureId, {
           type: op.type,
           teamId: op.teamId,
@@ -284,7 +289,13 @@ export class SyncService {
         });
         return;
       case 'void':
-        await this.events.voidEventIn(tx, ctx, fixtureId, await this.eventToVoid(tx, batch, op));
+        await this.events.voidEventIn(
+          tx,
+          ctx,
+          fixtureId,
+          await this.eventToVoid(tx, batch, op),
+          batch.deviceId,
+        );
         return;
       case 'finish': {
         const { status, resultSource } = await this.fixtureOf(tx, fixtureId);
@@ -301,7 +312,7 @@ export class SyncService {
   private async fixtureOf(tx: TenantTx, fixtureId: string) {
     const fixture = await tx.fixture.findUnique({
       where: { id: fixtureId },
-      select: { status: true, resultSource: true },
+      select: { status: true, resultSource: true, homeResult: true, awayResult: true },
     });
     if (!fixture) throw notFound(FIXTURE_NOT_FOUND);
     return fixture;
@@ -352,14 +363,38 @@ export class SyncService {
     return event.id;
   }
 
+  /**
+   * A correction is a void and the event again. When someone else had voided that event, the
+   * void changed nothing, and the event must stay away. One that the server never had was
+   * refused when it was logged, so nobody removed it: its correction may be right.
+   */
+  private async assertReplaceable(
+    tx: TenantTx,
+    { fixtureId, deviceId }: Batch,
+    { eventId, eventOpId }: EventRef,
+  ): Promise<void> {
+    const event = await tx.matchEvent.findFirst({
+      where: { fixtureId, ...(eventId === undefined ? { clientId: eventOpId } : { id: eventId }) },
+      select: { data: true },
+    });
+    if (event && !mayReplace(event, deviceId)) {
+      throw new ConflictException({ message: EVENT_REMOVED });
+    }
+  }
+
   private async signOff(
     tx: TenantTx,
     batch: Batch,
     op: Extract<ScoringOp, { kind: 'signOff' }>,
   ): Promise<void> {
     const { ctx, fixtureId } = batch;
-    const { status } = await this.fixtureOf(tx, fixtureId);
+    const { status, homeResult, awayResult } = await this.fixtureOf(tx, fixtureId);
     if (status !== 'COMPLETED') throw new ConflictException({ message: NOT_FINISHED });
+    // The result, not the live score: actions may have arrived since.
+    const official = scoreOfResult(homeResult, awayResult);
+    if (official?.home !== op.homeScore || official.away !== op.awayScore) {
+      throw new ConflictException({ message: OTHER_SCORE });
+    }
     const signed = { name: op.name, signedAt: batch.serverTime(op.at) };
     await tx.matchSignOff.upsert({
       where: { fixtureId_role: { fixtureId, role: op.role } },

@@ -120,7 +120,9 @@ export function ClockControls({ view, words }: { view: MatchView; words: Words }
         view={view}
         words={words}
         main={regular && clock.periodEnded}
-        extra={regular && next !== null ? { error, start: () => start(next) } : null}
+        extra={
+          regular && clock.periodEnded && next !== null ? { error, start: () => start(next) } : null
+        }
       />
       <Button kind="secondary" label={t('mobile.clock.set')} onPress={() => setSetting(true)} />
       {ending && (

@@ -1,11 +1,12 @@
 import { localParts } from '@ss/core';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useI18n, writeFullDate } from '@/i18n';
+import { FinishMatch } from '@/scoring/FinishMatch';
 import { matchScreen } from '@/scoring/MatchGate';
 import { MatchNotices } from '@/scoring/MatchNotices';
 import { MatchReport } from '@/scoring/MatchReport';
-import { scoringTimes, standingOf } from '@/scoring/report';
+import { canSign, isOfficial, needsFinish, scoringTimes, standingOf } from '@/scoring/report';
 import type { ResultCardData } from '@/scoring/ResultCard';
 import { isTyped, takesActions } from '@/scoring/rules';
 import { shareResult } from '@/scoring/share';
@@ -26,25 +27,22 @@ function Report({ fixtureId }: { fixtureId: string }) {
   const { match, closure, pack } = view;
   const standing = standingOf(view);
   const page = `/scoring/${pack.orgId}/${fixtureId}` as const;
-  // Nobody signs or forwards a result that this phone does not know.
-  const known = standing.kind !== 'typed' || !standing.unknown;
   return (
     <Screen>
       <SyncBadge view={view} words={words} />
       <MatchNotices view={view} closed={false} />
       <MatchReport view={view} words={words} standing={standing} />
-      {match.status === 'COMPLETED' && closure !== 'role' && known && (
+      {needsFinish(standing, view) && (
+        <FinishMatch view={view} words={words} main again={closure === 'finished'} extra={null} />
+      )}
+      {canSign(standing, view) && (
         <Button
           label={t('mobile.signOff.button')}
           onPress={() => router.navigate(`${page}/sign-off`)}
         />
       )}
-      {known && (
-        <ShareButton
-          view={view}
-          words={words}
-          official={standing.kind === 'official' || standing.kind === 'typed'}
-        />
+      {match.status === 'COMPLETED' && (
+        <ShareButton view={view} words={words} official={isOfficial(standing, view)} />
       )}
       {takesActions(closure) && (
         <Button
@@ -65,17 +63,33 @@ function ShareButton(props: { view: MatchView; words: Words; official: boolean }
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
+  /** The attempt that the screen is about. An older one may still answer, or never. */
+  const attempt = useRef(0);
+
   async function share(): Promise<void> {
-    setBusy(true);
-    setFailed(false);
-    const done = await once(
-      'share',
-      () => shareResult(cardOf(view, words, (date) => writeFullDate(locale, date))),
-      () => setFailed(true),
-    );
-    setBusy(false);
-    // The share sheet of iOS closes together with the panel it stands on, so that stays until now.
-    if (done) setAsking(false);
+    const card = cardOf(view, words, (date) => writeFullDate(locale, date));
+    let own = 0;
+    const isCurrent = () => attempt.current === own;
+    await once('share', () => {
+      own = attempt.current += 1;
+      setBusy(true);
+      setFailed(false);
+      return new Promise<void>((opened) => {
+        // From then on it can be closed or shared again: not every phone says that it is done.
+        const free = () => {
+          opened();
+          if (isCurrent()) setBusy(false);
+        };
+        shareResult(card, official, free)
+          .then(
+            // The share sheet of iOS closes together with the panel it stands on, so that stays
+            // until now.
+            () => isCurrent() && setAsking(false),
+            () => isCurrent() && setFailed(true),
+          )
+          .finally(free);
+      });
+    });
   }
   const press = () => (official ? void share() : setAsking(true));
   const error = failed ? t('mobile.share.failed') : null;
@@ -99,6 +113,7 @@ function ShareButton(props: { view: MatchView; words: Words; official: boolean }
         choices={[{ label: t('mobile.share.askYes'), busy, onPress: () => void share() }]}
         cancelLabel={t('common.cancel')}
         onCancel={() => {
+          attempt.current += 1;
           setAsking(false);
           setFailed(false);
         }}
@@ -119,8 +134,8 @@ function cardOf(
   const typed = isTyped(match);
   return {
     competition: `${competitionName} · ${divisionName}`,
-    home: { name: home.name, logoUrl: home.logoUrl ?? null },
-    away: { name: away.name, logoUrl: away.logoUrl ?? null },
+    home: { name: home.name, logoUrl: home.logoUrl },
+    away: { name: away.name, logoUrl: away.logoUrl },
     homeScore: match.score.home,
     awayScore: match.score.away,
     date: writeDay(localParts(new Date(kickoffAt), timezone).date),

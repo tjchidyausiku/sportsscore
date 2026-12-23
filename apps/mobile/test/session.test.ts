@@ -406,31 +406,18 @@ describe('signing out during a sync', () => {
   const SYNC = 'POST /orgs/*/scoring/fixtures/*/sync';
   const PACK = 'GET /orgs/*/scoring/fixtures/*';
 
-  it('ends it, and its answer does not bring the squads back', async () => {
+  it('ends it, and an answer that comes late does not bring the squads back', async () => {
     const app = await signedIn();
-    await score(app, 1);
-    // An admin typed the result, so the sync fetches the whole match when it has sent all.
-    network.on(SYNC, (request) => {
-      const { ops } = request.body as { ops: { opId: string }[] };
-      return {
-        status: 200,
-        body: {
-          results: ops.map(({ opId }) => ({ opId, outcome: 'applied' })),
-          state: { ...pack(MATCH).state, resultSource: 'MANUAL' },
-        },
-      };
-    });
+    await score(app, 0);
     let answer = (): void => {};
     network.on(
       PACK,
       () => new Promise((r) => (answer = () => r({ status: 200, body: pack(MATCH) }))),
     );
-    let outcome: unknown;
-    void app.scoring.sync(MATCH.id).then((o) => (outcome = o));
+    void app.scoring.savePack('o1', MATCH.id).catch(() => {});
     await jest.advanceTimersByTimeAsync(0);
     expect(network.sent(PACK)).toHaveLength(1);
     await app.session.end();
-    expect(outcome).toBe('signedOut');
     answer();
     await jest.advanceTimersByTimeAsync(1000);
     expect(disk.dump()).not.toContain('Tino Banda');

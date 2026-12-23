@@ -37,15 +37,12 @@ export function MatchReport({ view, words, standing }: MatchReportProps) {
   const periods = scoreByPeriod(def, match);
   const total = (side: 'home' | 'away') => periods.reduce((sum, p) => sum + p[side], 0);
   const logged = { home: total('home'), away: total('away') };
-  const unknown = standing.kind === 'typed' && standing.unknown;
   const differs = logged.home !== match.score.home || logged.away !== match.score.away;
   return (
     <>
       <StandingBanner standing={standing} words={words} />
-      <TeamRows view={view} words={words} score={!unknown} />
-      {(unknown || differs) && (
-        <Text>{t('mobile.report.logged', { score: words.scoreOf(logged) })}</Text>
-      )}
+      <TeamRows view={view} words={words} score />
+      {differs && <Text>{t('mobile.report.logged', { score: words.scoreOf(logged) })}</Text>}
       <Section title={t('mobile.report.periods')} none={t('mobile.timeline.none')}>
         {periods.map(({ period, ...score }) => (
           <Fact
@@ -99,15 +96,10 @@ function StandingBanner({ standing, words }: { standing: Standing; words: Words 
     case 'official':
       return <Banner tone="info" text={t('mobile.report.official')} />;
     case 'typed':
-      return (
-        <>
-          {standing.refused ? (
-            <Banner tone="error" text={words.reason('scoring.resultEntered')} />
-          ) : (
-            <Banner tone="info" text={t('mobile.report.typed')} />
-          )}
-          {standing.unknown && <Banner tone="warning" text={t('mobile.report.typedUnknown')} />}
-        </>
+      return standing.refused ? (
+        <Banner tone="error" text={words.reason('scoring.resultEntered')} />
+      ) : (
+        <Banner tone="info" text={t('mobile.report.typed')} />
       );
     case 'abandoned':
       return <Banner tone="warning" text={t('mobile.report.abandoned')} />;
@@ -121,6 +113,22 @@ function StandingBanner({ standing, words }: { standing: Standing; words: Words 
       const { count } = standing;
       const text = count === 1 ? 'mobile.report.waiting.one' : 'mobile.report.waiting.many';
       return <Banner tone="warning" text={t(text, { count })} />;
+    }
+    case 'others': {
+      const { count, score } = standing;
+      const one = count === 1;
+      const text =
+        score === null
+          ? t(one ? 'mobile.report.othersFinish.one' : 'mobile.report.othersFinish.many', { count })
+          : t(one ? 'mobile.report.others.one' : 'mobile.report.others.many', {
+              count,
+              score: words.scoreOf(score),
+            });
+      return <Banner tone="warning" text={text} />;
+    }
+    case 'outdated': {
+      const score = words.scoreOf(standing.score);
+      return <Banner tone="warning" text={t('mobile.report.outdated', { score })} />;
     }
     case 'changed': {
       const reason = sentence(words.reason(standing.key));

@@ -36,6 +36,7 @@ interface StateBody {
   homeScore: number;
   awayScore: number;
   resultSource: string | null;
+  officialScore: { home: number; away: number } | null;
   holder: { deviceId: string; name: string } | null;
   lineups: { home: LineupEntryBody[]; away: LineupEntryBody[] };
   events: EventBody[];
@@ -185,7 +186,9 @@ describe('Scoring: fixtures, offline pack and sync', () => {
           ],
         })
       : op('lineup', { teamId: m.awayId, entries: [{ playerId: m.q1, starter: true }] });
-  const signOff = (role = 'REFEREE', name = 'R Moyo'): Op => op('signOff', { role, name });
+  /** `score`: what was signed. By default that of `wholeMatch`. */
+  const signOff = (role = 'REFEREE', name = 'R Moyo', [homeScore, awayScore] = [1, 0]): Op =>
+    op('signOff', { role, name, homeScore, awayScore });
 
   const send = (m: Match, ops: unknown[], extra: object = {}, u = scorer) =>
     http()
@@ -862,6 +865,139 @@ describe('Scoring: fixtures, offline pack and sync', () => {
     });
   });
 
+  describe('sync: the official score', () => {
+    const official = async (m: Match) => (await getPack(m)).state.officialScore;
+
+    it('comes with every state, and only a result changes it', async () => {
+      const m = await mkMatch();
+      const ops = wholeMatch(m);
+      expect((await sync(m, ops.slice(0, 4))).state.officialScore).toBeNull();
+      expect((await sync(m, ops.slice(4))).state.officialScore).toEqual({ home: 1, away: 0 });
+      // An action that arrives later is in the match, but not in the result.
+      const late = await sync(m, [goal(m)], { deviceId: 'phone-b' }, owner);
+      expect(late.state).toMatchObject({ homeScore: 2, officialScore: { home: 1, away: 0 } });
+      expect(await official(m)).toEqual({ home: 1, away: 0 });
+      const again = await sync(m, [op('finish')], { deviceId: 'phone-b' }, owner);
+      expect(again.state.officialScore).toEqual({ home: 2, away: 0 });
+      await typeResult(m);
+      expect((await sync(m, [])).state).toMatchObject({
+        homeScore: 2,
+        officialScore: { home: 5, away: 4 },
+      });
+      await http()
+        .delete(`/v1/orgs/${orgId}/fixtures/${m.fixtureId}/result`)
+        .set(...as(owner))
+        .expect(200);
+      expect(await official(m)).toBeNull();
+    });
+
+    it('a sign-off of a score that an admin has replaced is refused, each time it is sent', async () => {
+      const m = await mkMatch();
+      await sync(m, wholeMatch(m));
+      const signed = signOff();
+      await typeResult(m);
+      for (let i = 0; i < 2; i++) {
+        const body = await sync(m, [signed]);
+        expect(outcomes(body)).toEqual(['rejected scoring.otherScore']);
+        expect(body.state.signOffs).toEqual([]);
+      }
+      expect(outcomes(await sync(m, [signOff('REFEREE', 'R Moyo', [5, 4])]))).toEqual(['applied']);
+    });
+
+    it('a sign-off after a correction whose finish was refused is refused too', async () => {
+      const m = await mkMatch();
+      await sync(m, wholeMatch(m));
+      // Nobody of the lineup scored this one, so it cannot be finished with it.
+      const stranger = goal(m, { playerId: m.q1 });
+      const body = await sync(m, [
+        stranger,
+        op('finish'),
+        signOff('REFEREE', 'R Moyo', [2, 0]),
+        op('void', { eventOpId: stranger.opId }),
+        op('finish'),
+        signOff(),
+      ]);
+      expect(outcomes(body)).toEqual([
+        'applied',
+        'rejected results.playerNotInLineup',
+        'rejected scoring.otherScore',
+        'applied',
+        'applied',
+        'applied',
+      ]);
+      expect(body.state.signOffs).toHaveLength(1);
+    });
+  });
+
+  describe('sync: a correction of an event that was removed', () => {
+    const REMOVED = 'rejected scoring.eventRemoved';
+    /** What a phone sends for a correction. */
+    const correction = (m: Match, event: object, fields: object = {}): Op[] => [
+      op('void', event),
+      goal(m, { playerId: m.p2, replaces: event, ...fields }),
+    ];
+    const voidOnWeb = (m: Match, eventId: string) =>
+      http()
+        .post(`/v1/orgs/${orgId}/fixtures/${m.fixtureId}/events/${eventId}/void`)
+        .set(...as(owner));
+    const started = async () => {
+      const m = await mkMatch();
+      const first = goal(m);
+      const { state } = await sync(m, [lineup(m), clock(), first]);
+      return { m, first, eventId: state.events[0]?.id ?? '' };
+    };
+
+    it('does not bring it back when an admin removed it, also when it is sent again', async () => {
+      const { m, first, eventId } = await started();
+      expect((await voidOnWeb(m, eventId)).status).toBeLessThan(300);
+      const ops = [...correction(m, { eventOpId: first.opId }), op('finish')];
+      const body = await sync(m, ops);
+      expect(outcomes(body)).toEqual(['applied', REMOVED, 'applied']);
+      expect(body.state).toMatchObject({ homeScore: 0, officialScore: { home: 0, away: 0 } });
+      expect(outcomes(await sync(m, ops))).toEqual(['duplicate', REMOVED, 'duplicate']);
+    });
+
+    it('nor when another phone removed or corrected it', async () => {
+      const { m, first, eventId } = await started();
+      const other = { deviceId: 'phone-b', takeOver: true };
+      await sync(m, correction(m, { eventId }), other, owner);
+      const body = await sync(m, correction(m, { eventOpId: first.opId }), { takeOver: true });
+      expect(outcomes(body)).toEqual(['applied', REMOVED]);
+      expect(body.state.homeScore).toBe(1);
+    });
+
+    it('is applied by the phone that removed it, once, also when its answers were lost', async () => {
+      const { m, first } = await started();
+      const [removal, again] = correction(m, { eventOpId: first.opId });
+      expect(outcomes(await sync(m, [removal]))).toEqual(['applied']);
+      expect(outcomes(await sync(m, [removal, again]))).toEqual(['duplicate', 'applied']);
+      expect(outcomes(await sync(m, [removal, again]))).toEqual(['duplicate', 'duplicate']);
+      // The correction can be corrected, but the first event not a second time.
+      const next = await sync(m, correction(m, { eventOpId: again?.opId }));
+      expect(outcomes(next)).toEqual(['applied', 'applied']);
+      const twice = await sync(m, correction(m, { eventOpId: first.opId }));
+      expect(outcomes(twice)).toEqual(['applied', REMOVED]);
+      expect(twice.state.homeScore).toBe(1);
+    });
+
+    it('is applied when the server never had the event: nobody removed it', async () => {
+      const { m } = await started();
+      const wrong = goal(m, { playerId: otherPlayerId });
+      const body = await sync(m, [wrong, ...correction(m, { eventOpId: wrong.opId })]);
+      expect(outcomes(body)).toEqual([
+        'rejected players.notFound',
+        'rejected results.eventNotFound',
+        'applied',
+      ]);
+    });
+
+    it('is refused when it is not removed at all', async () => {
+      const { m, first } = await started();
+      const body = await sync(m, [goal(m, { replaces: { eventOpId: first.opId } })]);
+      expect(outcomes(body)).toEqual([REMOVED]);
+    });
+  });
+
   describe('sync: malformed bodies', () => {
     it('101 operations are refused with 400', async () => {
       const m = await mkMatch();
@@ -906,6 +1042,11 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         signOff('REFEREE', '   '),
         signOff('REFEREE', 'x'.repeat(81)),
         signOff('REFEREE', 'a\u0000b'),
+        op('signOff', { role: 'REFEREE', name: 'R Moyo' }),
+        signOff('REFEREE', 'R Moyo', [-1, 0]),
+        signOff('REFEREE', 'R Moyo', [1.5, 0]),
+        goal(m, { replaces: {} }),
+        goal(m, { replaces: { eventId: 'x', eventOpId: randomUUID() } }),
       ];
       for (const b of bad) {
         const res = await send(m, [goal(m), b]);
@@ -995,6 +1136,19 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         events: [],
         signOffs: [],
       });
+    });
+
+    it('has the crest of each team, and so has the list', async () => {
+      const m = await mkMatch('2028-05-06');
+      const logoUrl = '/media/0b0f4c1e-1111-4222-8333-444455556666.webp';
+      await db.team.update({ where: { id: m.homeId }, data: { logoUrl } });
+      const teams = { home: { id: m.homeId, logoUrl }, away: { id: m.awayId, logoUrl: null } };
+      expect((await getPack(m)).fixture).toMatchObject(teams);
+      const list = await http()
+        .get(`/v1/orgs/${orgId}/scoring/fixtures?from=2028-05-06&to=2028-05-06`)
+        .set(...as(scorer))
+        .expect(200);
+      expect(list.body).toMatchObject([teams]);
     });
 
     it('also names players of the match who are not in the squad', async () => {

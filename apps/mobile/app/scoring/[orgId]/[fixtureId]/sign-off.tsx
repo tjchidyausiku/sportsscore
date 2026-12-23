@@ -6,7 +6,7 @@ import { AccessibilityInfo, View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { matchScreen } from '@/scoring/MatchGate';
 import { MatchNotices } from '@/scoring/MatchNotices';
-import { standingOf } from '@/scoring/report';
+import { canSign, standingOf } from '@/scoring/report';
 import { useMatch, type MatchView } from '@/scoring/useMatch';
 import { useOnce } from '@/scoring/useOnce';
 import { useWords, type Words } from '@/scoring/words';
@@ -22,17 +22,15 @@ function SignOff({ fixtureId }: { fixtureId: string }) {
   const view = useMatch(fixtureId);
   const words = useWords(view);
   const { match, closure, pack } = view;
-  const standing = standingOf(view);
-  const unknown = standing.kind === 'typed' && standing.unknown;
   return (
     <Screen>
       <MatchNotices view={view} closed={closure === 'role'} />
       {match.status !== 'COMPLETED' ? (
         <Banner tone="warning" text={t('mobile.signOff.notYet')} />
-      ) : unknown ? (
-        <Banner tone="warning" text={t('mobile.report.typedUnknown')} />
+      ) : closure === 'role' ? null : canSign(standingOf(view), view) ? (
+        <Form view={view} words={words} />
       ) : (
-        closure !== 'role' && <Form view={view} words={words} />
+        <Banner tone="warning" text={t('mobile.signOff.notOfficial')} />
       )}
       <Button
         kind="secondary"
@@ -60,9 +58,11 @@ function Form({ view, words }: { view: MatchView; words: Words }) {
     if (role === null) return setError(t('mobile.signOff.needsRole'));
     if (!isSignOffName(name)) return setError(t('mobile.signOff.needsName'));
     setError(null);
+    // What the statement on screen says.
+    const { home: homeScore, away: awayScore } = match.score;
     const signed = await once(
       'signOff',
-      () => act({ kind: 'signOff', role, name: name.trim() }),
+      () => act({ kind: 'signOff', role, name: name.trim(), homeScore, awayScore }),
       (err) => setError(words.failure(err)),
     );
     if (signed !== true) return;
