@@ -10,6 +10,10 @@ export interface FormState {
   values?: Record<string, string>;
   /** Set with `equations.invalid`: which column's equation fails, and where. */
   problem?: EquationProblem;
+  /** Set by an action that stays on its page, once it has saved. */
+  saved?: boolean;
+  /** The inputs the API refused, so each can show its own message. */
+  invalidFields?: string[];
 }
 
 /** The division teams form's state: a failed save hands back the ticked team ids. */
@@ -75,6 +79,31 @@ export async function attempt(
 ): Promise<FormState | null> {
   const outcome = await attemptWith(locale, values, call);
   return 'failed' in outcome ? outcome.failed : null;
+}
+
+/**
+ * Like `attempt`, and a refused validation also names the inputs at fault: each
+ * of the API's messages starts with the property it is about.
+ */
+export async function attemptFields(
+  locale: Locale,
+  values: Record<string, string>,
+  fields: readonly string[],
+  call: () => Promise<unknown>,
+): Promise<FormState | null> {
+  let details: unknown;
+  const failed = await attempt(locale, values, () =>
+    call().catch((err: unknown) => {
+      if (err instanceof ApiError) details = err.details;
+      throw err;
+    }),
+  );
+  if (!failed || !Array.isArray(details)) return failed;
+  const messages: unknown[] = details;
+  const invalidFields = fields.filter((field) =>
+    messages.some((message) => typeof message === 'string' && message.startsWith(`${field} `)),
+  );
+  return { ...failed, invalidFields };
 }
 
 export const invalid = (values: Record<string, string>): FormState => ({

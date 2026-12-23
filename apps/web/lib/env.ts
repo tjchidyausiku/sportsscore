@@ -24,6 +24,16 @@ export function webOrigin(): string {
   return new URL(required('WEB_ORIGIN')).origin;
 }
 
+/**
+ * The address of an organisation's public website: its slug as a subdomain of
+ * SITE_DOMAIN, with the scheme of WEB_ORIGIN. Nothing is checked or encoded:
+ * pass a slug that `validateSlug` accepts and a path that starts with `/`.
+ */
+export function siteUrl(slug: string, path = '/'): string {
+  const domain = process.env.SITE_DOMAIN || 'localhost:3000';
+  return `${new URL(webOrigin()).protocol}//${slug}.${domain}${path}`;
+}
+
 /** Cookies get `Secure` everywhere except plain-HTTP local development. */
 export function isLocalOrigin(): boolean {
   const { hostname } = new URL(webOrigin());

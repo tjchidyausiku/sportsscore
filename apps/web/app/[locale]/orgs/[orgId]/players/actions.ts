@@ -54,6 +54,8 @@ export async function updatePlayer(
       displayName: blankToNull(values.displayName),
       dateOfBirth: blankToNull(values.dateOfBirth),
       gender,
+      // An unticked box sends nothing.
+      hiddenFromPublic: 'hiddenFromPublic' in values,
     }),
   );
   if (failed) return failed;

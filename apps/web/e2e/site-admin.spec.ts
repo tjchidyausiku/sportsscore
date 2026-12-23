@@ -1,0 +1,376 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { Org } from '@ss/sdk';
+import {
+  inviteAndReadLink,
+  leagueWithOwner,
+  login,
+  registerViaApi,
+  run,
+  type TestUser,
+} from './helpers';
+import { WEB_URL } from './servers.cjs';
+
+/** A real 1x1 PNG. */
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
+const image = (buffer: Buffer = PNG) => ({ name: 'logo.png', mimeType: 'image/png', buffer });
+/** Starts like a PNG; only its size matters. */
+const oversized = (megabytes: number) => {
+  const bytes = Buffer.alloc(Math.round(megabytes * 1024 * 1024));
+  PNG.copy(bytes);
+  return image(bytes);
+};
+const TOO_LARGE = 'The image must be 2 MB or smaller';
+
+const form = (page: Page, name: string) => page.getByRole('form', { name });
+const settings = (page: Page) => form(page, 'Site settings');
+/** SITE_DOMAIN is the e2e web server's own host (see servers.cjs). */
+const siteAddress = (org: Org) => `http://${org.slug}.${new URL(WEB_URL).host}/`;
+
+/** A league with its owner signed in; `open` goes to a workspace path and waits for scripts. */
+async function signedIn(page: Page, tag: string) {
+  const { owner, org } = await leagueWithOwner('site', tag);
+  await login(page, owner.email);
+  const open = async (path: string) => {
+    await page.goto(`/en/orgs/${org.id}${path}`);
+    await page.waitForLoadState('networkidle');
+  };
+  return { owner, org, open };
+}
+
+test('an admin brands and publishes the site', async ({ page }) => {
+  const { owner, org, open } = await signedIn(page, 'brand');
+  await open('');
+  await page
+    .getByRole('navigation', { name: 'Organisation' })
+    .getByRole('link', { name: 'Website' })
+    .click();
+  await expect(page).toHaveURL(`/en/orgs/${org.id}/site`);
+  await expect(page.getByText('Your website is not published.')).toBeVisible();
+  await expect(page.getByRole('link', { name: siteAddress(org) })).toHaveAttribute(
+    'href',
+    siteAddress(org),
+  );
+
+  const logo = page.getByRole('img', { name: `${org.name} logo` });
+  await expect(logo).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Remove logo' })).toHaveCount(0);
+  await form(page, 'Logo').getByLabel('Logo image').setInputFiles(image());
+  await form(page, 'Logo').getByRole('button', { name: 'Upload logo' }).click();
+  await expect(logo).toHaveAttribute('src', /^\/media\/[0-9a-f-]{36}\.webp$/);
+  await expect.poll(() => logo.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
+
+  await settings(page).getByLabel('Main colour').fill('#0A7D4B');
+  await settings(page).getByLabel('Tagline').fill('Football for everyone');
+  await settings(page).getByLabel('About').fill('First line\nSecond <b>line</b>');
+  await settings(page).getByLabel('Contact email').fill('info@example.com');
+  await settings(page).getByLabel('Contact phone').fill('+263 77 000 0000');
+  await settings(page).getByLabel('Facebook link').fill('https://facebook.com/example');
+  await settings(page).getByRole('button', { name: 'Save changes' }).click();
+  await expect(settings(page).getByRole('status')).toHaveText('Saved');
+  await expect(settings(page).getByLabel('Main colour')).toHaveValue('#0a7d4b');
+  // Saving does not publish.
+  expect((await owner.api.site.get(org.id)).published).toBe(false);
+
+  // Publishing is its own button and leaves what is being typed alone.
+  await settings(page).getByLabel('Tagline').fill('Not saved yet');
+  await page.getByRole('button', { name: 'Publish website' }).click();
+  await expect(page.getByText('Your website is published.')).toBeVisible();
+  await expect(settings(page).getByLabel('Tagline')).toHaveValue('Not saved yet');
+
+  await page.reload();
+  await expect(page.getByText('Your website is published.')).toBeVisible();
+  await expect(logo).toBeVisible();
+  await expect(settings(page).getByLabel('Main colour')).toHaveValue('#0a7d4b');
+  await expect(settings(page).getByLabel('Tagline')).toHaveValue('Football for everyone');
+  await expect(settings(page).getByLabel('About')).toHaveValue('First line\nSecond <b>line</b>');
+  await expect(settings(page).getByLabel('Contact email')).toHaveValue('info@example.com');
+  await expect(settings(page).getByLabel('Contact phone')).toHaveValue('+263 77 000 0000');
+  await expect(settings(page).getByLabel('Facebook link')).toHaveValue(
+    'https://facebook.com/example',
+  );
+
+  // Unpublishing asks first.
+  await page.getByRole('link', { name: 'Unpublish website' }).click();
+  await expect(page.getByRole('heading', { name: 'Unpublish the website?' })).toBeVisible();
+  await page.getByRole('link', { name: 'Cancel' }).click();
+  await expect(page.getByRole('heading', { name: 'Unpublish the website?' })).toHaveCount(0);
+  expect((await owner.api.site.get(org.id)).published).toBe(true);
+  await page.getByRole('link', { name: 'Unpublish website' }).click();
+  await page.getByRole('button', { name: 'Yes, unpublish' }).click();
+  await expect(page.getByText('Your website is not published.')).toBeVisible();
+  expect((await owner.api.site.get(org.id)).published).toBe(false);
+
+  await page.getByRole('button', { name: 'Remove logo' }).click();
+  await expect(logo).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Remove logo' })).toHaveCount(0);
+});
+
+test('turning on player names explains who stays hidden', async ({ page }) => {
+  const { owner, org, open } = await signedIn(page, 'names');
+  await open('/site');
+  const names = settings(page).getByRole('checkbox', { name: 'Show player names' });
+  await expect(names).not.toBeChecked();
+  const explanation =
+    'Never named: under-18s, players you hide, and players without a date of birth who have played for or been in an age-group team. You need your players’ permission before showing their names.';
+  await expect(settings(page).getByText(explanation)).toBeVisible();
+  await expect(names).toHaveAccessibleDescription(explanation);
+
+  await names.check();
+  await settings(page).getByRole('button', { name: 'Save changes' }).click();
+  await expect(settings(page).getByRole('status')).toHaveText('Saved');
+  await expect(names).toBeChecked();
+  expect((await owner.api.site.get(org.id)).showPlayers).toBe(true);
+
+  await names.uncheck();
+  await settings(page).getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(async () => (await owner.api.site.get(org.id)).showPlayers).toBe(false);
+  await expect(names).not.toBeChecked();
+});
+
+test('a refused colour keeps what was typed', async ({ page }) => {
+  const { owner, org, open } = await signedIn(page, 'colour');
+  await open('/site');
+  const colour = settings(page).getByLabel('Main colour');
+  await colour.fill('greenish');
+  await settings(page).getByLabel('Tagline').fill('Kept tagline');
+  await settings(page).getByRole('checkbox', { name: 'Show player names' }).check();
+  await settings(page).getByLabel('X link').fill('http://x.example');
+  await settings(page).getByRole('button', { name: 'Save changes' }).click();
+
+  await expect(settings(page).getByRole('alert')).toHaveText(
+    'Please check the form and try again.',
+  );
+  await expect(colour).toHaveValue('greenish');
+  await expect(colour).toHaveAttribute('aria-invalid', 'true');
+  await expect(colour).toHaveAccessibleDescription(/Enter a colour as # and six/);
+  await expect(settings(page).getByLabel('X link')).toHaveAccessibleDescription(
+    /starting with https:\/\//,
+  );
+  await expect(settings(page).getByLabel('Tagline')).toHaveValue('Kept tagline');
+  await expect(settings(page).getByRole('checkbox', { name: 'Show player names' })).toBeChecked();
+  expect((await owner.api.site.get(org.id)).tagline).toBeNull();
+
+  await colour.fill('#123456');
+  await settings(page).getByLabel('X link').fill('');
+  await settings(page).getByRole('button', { name: 'Save changes' }).click();
+  await expect(settings(page).getByRole('status')).toHaveText('Saved');
+  await expect(settings(page).getByRole('alert')).toHaveCount(0);
+  await expect(colour).not.toHaveAttribute('aria-invalid', 'true');
+});
+
+test('an oversized logo shows a clear message', async ({ page, browser }) => {
+  const { owner, org, open } = await signedIn(page, 'big');
+  await open('/site');
+  const file = form(page, 'Logo').getByLabel('Logo image');
+  const upload = form(page, 'Logo').getByRole('button', { name: 'Upload logo' });
+  for (const megabytes of [2.5, 5]) {
+    await open('/site');
+    await file.setInputFiles(oversized(megabytes));
+    await upload.click();
+    await expect(form(page, 'Logo').getByRole('alert'), `${megabytes} MB`).toHaveText(TOO_LARGE);
+    await expect(file).toHaveAccessibleDescription(new RegExp(TOO_LARGE));
+  }
+  await upload.click();
+  await expect(form(page, 'Logo').getByRole('alert')).toHaveText(TOO_LARGE);
+  expect((await owner.api.site.get(org.id)).logoUrl).toBeNull();
+
+  // Without JavaScript the server's own answer is shown, and a valid file uploads.
+  const ctx = await browser.newContext({
+    baseURL: WEB_URL,
+    javaScriptEnabled: false,
+    storageState: await page.context().storageState(),
+  });
+  try {
+    const plain = await ctx.newPage();
+    await plain.goto(`/en/orgs/${org.id}/site`);
+    await form(plain, 'Logo').getByLabel('Logo image').setInputFiles(oversized(2.5));
+    await form(plain, 'Logo').getByRole('button', { name: 'Upload logo' }).click();
+    await expect(form(plain, 'Logo').getByRole('alert')).toHaveText(TOO_LARGE);
+    await form(plain, 'Logo').getByRole('button', { name: 'Upload logo' }).click();
+    await expect(form(plain, 'Logo').getByRole('alert')).toHaveText('Choose an image first.');
+    await form(plain, 'Logo').getByLabel('Logo image').setInputFiles(image());
+    await form(plain, 'Logo').getByRole('button', { name: 'Upload logo' }).click();
+    await expect(plain.getByRole('img', { name: `${org.name} logo` })).toBeVisible();
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('an admin hides one player', async ({ page }) => {
+  const { owner, org, open } = await signedIn(page, 'hide');
+  const hidden = await owner.api.players.create(org.id, {
+    firstName: 'Rudo',
+    lastName: 'Hidden',
+    gender: 'FEMALE',
+  });
+  const shown = await owner.api.players.create(org.id, {
+    firstName: 'Tari',
+    lastName: 'Shown',
+    gender: 'MALE',
+  });
+  await open(`/players/${hidden.id}`);
+  const box = form(page, 'Edit player').getByRole('checkbox', {
+    name: 'Hide from the public website',
+  });
+  await expect(box).not.toBeChecked();
+  await box.check();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page).toHaveURL(`/en/orgs/${org.id}/players`);
+  expect((await owner.api.players.get(org.id, hidden.id)).hiddenFromPublic).toBe(true);
+  expect((await owner.api.players.get(org.id, shown.id)).hiddenFromPublic).toBe(false);
+
+  await open(`/players/${hidden.id}`);
+  await expect(box).toBeChecked();
+  await box.uncheck();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page).toHaveURL(`/en/orgs/${org.id}/players`);
+  expect((await owner.api.players.get(org.id, hidden.id)).hiddenFromPublic).toBe(false);
+});
+
+test('an admin sets a team crest', async ({ page }) => {
+  const { owner, org, open } = await signedIn(page, 'crest');
+  const team = await owner.api.teams.create(org.id, {
+    name: 'Crest FC',
+    sport: 'football',
+    gender: 'MEN',
+  });
+  await open(`/teams/${team.id}`);
+  const crest = page.getByRole('img', { name: 'Crest FC crest' });
+  await expect(crest).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Remove crest' })).toHaveCount(0);
+  await form(page, 'Crest').getByLabel('Crest image').setInputFiles(image());
+  await form(page, 'Crest').getByRole('button', { name: 'Upload crest' }).click();
+  await expect(crest).toHaveAttribute('src', /^\/media\/[0-9a-f-]{36}\.webp$/);
+  expect((await owner.api.teams.get(org.id, team.id)).logoUrl).toBe(
+    await crest.getAttribute('src'),
+  );
+  await page.getByRole('button', { name: 'Remove crest' }).click();
+  await expect(crest).toHaveCount(0);
+  expect((await owner.api.teams.get(org.id, team.id)).logoUrl).toBeNull();
+});
+
+test('an admin writes, publishes, edits and deletes a post', async ({ page }) => {
+  const { owner, org, open } = await signedIn(page, 'news');
+  const title = `Opening day </script><script>window.hacked=1</script> ${run}`;
+  await open('/site');
+  await page.getByRole('link', { name: 'Manage news' }).click();
+  await expect(page.getByText('No news posts yet.')).toBeVisible();
+  await page.getByRole('link', { name: 'New post' }).click();
+  await page.waitForLoadState('networkidle');
+
+  const create = form(page, 'New post');
+  await create.getByLabel('Text').fill('We start on Saturday.\nBring <b>boots</b>.');
+  await create.getByRole('button', { name: 'Save draft' }).click();
+  await expect(create.getByRole('alert')).toHaveText('Please check the form and try again.');
+  await expect(create.getByLabel('Title')).toHaveAttribute('aria-invalid', 'true');
+  await expect(create.getByLabel('Text')).toHaveValue('We start on Saturday.\nBring <b>boots</b>.');
+  await create.getByLabel('Title').fill(title);
+  await create.getByRole('button', { name: 'Save draft' }).click();
+
+  await expect(page).toHaveURL(new RegExp(`/en/orgs/${org.id}/site/news/[^/]+\\?saved=1$`));
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  const editor = form(page, 'Edit post');
+  const postUrl = new URL(page.url()).pathname;
+  const row = page.getByRole('list', { name: 'News' }).getByRole('listitem');
+  await open('/site/news');
+  await expect(row).toContainText(title);
+  await expect(row).toContainText('Draft');
+
+  // Publishing saves what is in the fields too.
+  await row.getByRole('link', { name: title }).click();
+  await page.waitForLoadState('networkidle');
+  await editor.getByLabel('Text').fill('Kickoff moved to Sunday.');
+  await editor.getByRole('button', { name: 'Save and publish' }).click();
+  await expect(editor.getByRole('status')).toHaveText('Saved');
+  const [post] = await owner.api.news.list(org.id);
+  expect(post).toMatchObject({ title, body: 'Kickoff moved to Sunday.' });
+  expect(post?.publishedAt).not.toBeNull();
+  // The date is in the organisation's time zone.
+  const published = new Intl.DateTimeFormat('en', {
+    timeZone: org.timezone,
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    hourCycle: 'h23',
+  }).format(new Date(post!.publishedAt!));
+  await open('/site/news');
+  await expect(row).toContainText(`Published ${published}`);
+
+  await page.goto(postUrl);
+  await page.waitForLoadState('networkidle');
+  await editor.getByLabel('Title').fill('Opening day');
+  await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(editor.getByRole('status')).toHaveText('Saved');
+  await expect(editor.getByLabel('Title')).toHaveValue('Opening day');
+  expect((await owner.api.news.get(org.id, post!.id)).publishedAt).toBe(post!.publishedAt);
+
+  await editor.getByLabel('Text').fill('Back to draft.');
+  await editor.getByRole('button', { name: 'Save and unpublish' }).click();
+  await expect(editor.getByRole('button', { name: 'Save and publish' })).toBeVisible();
+  expect(await owner.api.news.get(org.id, post!.id)).toMatchObject({
+    body: 'Back to draft.',
+    publishedAt: null,
+  });
+
+  await page.getByRole('link', { name: 'Delete post' }).click();
+  await expect(page.getByRole('heading', { name: 'Delete this post?' })).toBeVisible();
+  await page.getByRole('link', { name: 'Cancel' }).click();
+  await expect(page.getByRole('heading', { name: 'Delete this post?' })).toHaveCount(0);
+  expect(await owner.api.news.list(org.id)).toHaveLength(1);
+  await page.getByRole('link', { name: 'Delete post' }).click();
+  await page.getByRole('button', { name: 'Yes, delete this post' }).click();
+  await expect(page).toHaveURL(`/en/orgs/${org.id}/site/news`);
+  await expect(page.getByText('No news posts yet.')).toBeVisible();
+  expect(await owner.api.news.list(org.id)).toHaveLength(0);
+});
+
+test('a scorer sees the settings and news read-only', async ({ page }) => {
+  const { owner, org } = await leagueWithOwner('site', 'readonly');
+  await owner.api.site.update(org.id, {
+    published: true,
+    tagline: 'Read me',
+    contactEmail: 'read@example.com',
+  });
+  await owner.api.site.setLogo(org.id, PNG, 'image/png');
+  const post = await owner.api.news.create(org.id, { title: 'A post', body: 'Its text' });
+  const scorer: TestUser = await registerViaApi('site', 'scorer');
+  const link = await inviteAndReadLink(owner.api, org.id, scorer.email, 'SCORER');
+  await login(page, scorer.email);
+  await page.goto(link);
+  await page.getByRole('button', { name: 'Accept invitation' }).click();
+  await expect(page).toHaveURL(/\/en\/dashboard$/);
+
+  const noControls = async () => {
+    const main = page.getByRole('main');
+    for (const role of ['button', 'textbox', 'checkbox', 'form'] as const) {
+      await expect(main.getByRole(role), role).toHaveCount(0);
+    }
+    await expect(main.locator('input, textarea, select, button, form')).toHaveCount(0);
+  };
+
+  await page.goto(`/en/orgs/${org.id}/site`);
+  await expect(page.getByText('Your website is published.')).toBeVisible();
+  await expect(page.getByText('Read me')).toBeVisible();
+  await expect(page.getByText('read@example.com')).toBeVisible();
+  await expect(page.getByRole('img', { name: `${org.name} logo` })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Unpublish website' })).toHaveCount(0);
+  await noControls();
+
+  await page.goto(`/en/orgs/${org.id}/site?unpublish=1`);
+  await noControls();
+
+  await page.goto(`/en/orgs/${org.id}/site/news`);
+  await expect(page.getByRole('link', { name: 'New post' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'A post' }).click();
+  await expect(page.getByRole('heading', { name: 'A post' })).toBeVisible();
+  await expect(page.getByText('Its text')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Delete post' })).toHaveCount(0);
+  await noControls();
+
+  await page.goto(`/en/orgs/${org.id}/site/news/${post.id}?delete=1`);
+  await noControls();
+  await page.goto(`/en/orgs/${org.id}/site/news/new`);
+  await expect(page).toHaveURL(`/en/orgs/${org.id}/site/news`);
+});

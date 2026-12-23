@@ -17,6 +17,7 @@ interface Props {
     displayName: string | null;
     dateOfBirth: string | null;
     gender: string;
+    hiddenFromPublic: boolean;
   };
 }
 
@@ -95,6 +96,25 @@ export function PlayerForm({ locale, action, label, submitLabel, initial }: Prop
           {t('players.dateOfBirthHint')}
         </span>
       </label>
+      {/* Only an existing player can be hidden: a new one is hidden by editing. */}
+      {initial && (
+        <div className="flex flex-col gap-1">
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+            <input
+              type="checkbox"
+              name="hiddenFromPublic"
+              aria-describedby="hidden-hint"
+              defaultChecked={
+                state.values ? 'hiddenFromPublic' in state.values : initial.hiddenFromPublic
+              }
+            />
+            {t('players.hiddenFromPublic')}
+          </label>
+          <p id="hidden-hint" className="text-xs text-slate-500">
+            {t('players.hiddenFromPublicHint')}
+          </p>
+        </div>
+      )}
       <div>
         <button type="submit" className="btn" disabled={pending}>
           {submitLabel}

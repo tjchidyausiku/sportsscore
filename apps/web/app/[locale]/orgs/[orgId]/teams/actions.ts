@@ -1,6 +1,7 @@
 'use server';
 
 import { TEAM_GENDERS } from '@ss/sdk';
+import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { serverApi } from '@/lib/api';
 import {
@@ -12,6 +13,7 @@ import {
   readForm,
   type FormState,
 } from '@/lib/forms';
+import { readLogo } from '@/lib/logo';
 
 export async function createTeam(
   locale: string,
@@ -73,4 +75,41 @@ export async function archiveTeam(
   );
   if (failed) return failed;
   redirect(`/${lang}/orgs/${orgId}/teams`);
+}
+
+export async function setTeamCrest(
+  locale: string,
+  orgId: string,
+  teamId: string,
+  _prev: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const lang = langOf(locale);
+  const logo = await readLogo(form);
+  if ('failed' in logo) return logo.failed;
+  const failed = await attempt(lang, {}, async () =>
+    (await serverApi({ canSetCookies: true })).teams.setLogo(
+      orgId,
+      teamId,
+      logo.bytes,
+      logo.contentType,
+    ),
+  );
+  if (failed) return failed;
+  revalidatePath(`/${lang}/orgs/${orgId}/teams/${teamId}`);
+  return { saved: true };
+}
+
+export async function removeTeamCrest(
+  locale: string,
+  orgId: string,
+  teamId: string,
+): Promise<FormState> {
+  const lang = langOf(locale);
+  const failed = await attempt(lang, {}, async () =>
+    (await serverApi({ canSetCookies: true })).teams.removeLogo(orgId, teamId),
+  );
+  if (failed) return failed;
+  revalidatePath(`/${lang}/orgs/${orgId}/teams/${teamId}`);
+  return {};
 }

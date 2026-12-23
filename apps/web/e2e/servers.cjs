@@ -21,6 +21,11 @@ const SERVER_ENV = {
   QUEUE_PREFIX: E2E_QUEUE_PREFIX,
   WORKER_HEALTH_PORT: String(WORKER_HEALTH_PORT),
   NEXT_DIST_DIR: '.next-e2e',
+  SITE_DOMAIN: new URL(WEB_URL).host,
+  // Uploads of a test run stay out of the dev folder (git-ignored; relative to the repo root).
+  MEDIA_DIR: '.data/e2e-media',
+  // Not a secret: a fake value shared by the e2e API and web servers.
+  INTERNAL_API_TOKEN: 'e2e-fake-internal-api-token-000000000000',
 };
 
 module.exports = {

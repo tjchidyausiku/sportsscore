@@ -78,6 +78,12 @@ up. Each of these is a persistent turbo task, and turbo refuses to start when
 there are as many of them as its `concurrency` in `turbo.json` (30; 14 are used).
 Raise it if new packages ever reach that number.
 
+### Public websites
+
+Each organisation's website is at `{slug}.<SITE_DOMAIN>`, with the scheme of
+`WEB_ORIGIN`. `SITE_DOMAIN` is read by the web app and defaults to
+`localhost:3000`. An admin publishes it under **Website** in the workspace.
+
 ### Uploaded images
 
 Organisation logos and team crests are stored on the API server's disk, in
@@ -159,8 +165,9 @@ The web e2e run builds the web app into `.next-e2e` and serves it on :3100,
 starts its **own** API (:4200) and standings worker (health :4210), and never
 reuses a server already running, so it cannot attach to a program on a dev
 port such as :4000. The API and worker share a separate BullMQ prefix
-(`ss-e2e`), so a dev worker never takes e2e jobs. Ports and prefix live in
-`apps/web/e2e/servers.cjs`. Everything is built once, before any server
+(`ss-e2e`), so a dev worker never takes e2e jobs. Its uploads go to
+`.data/e2e-media`, apart from the dev ones. Ports, prefix and the other e2e
+settings live in `apps/web/e2e/servers.cjs`. Everything is built once, before any server
 starts, by the `test:e2e` script (`e2e/run-e2e.mjs`: one turbo build of the API,
 worker and libraries, then the web app's `.next-e2e` build), so a clean checkout
 works and CI uses the same script. Extra arguments reach Playwright, e.g.

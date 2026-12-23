@@ -1,10 +1,11 @@
 import { ActionButton } from '@/components/ActionButton';
+import { LogoForm } from '@/components/LogoForm';
 import { TeamForm } from '@/components/TeamForm';
 import { serverApi } from '@/lib/api';
 import { orMissing } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
 import { canManage, loadOrg } from '@/lib/workspace';
-import { archiveTeam, updateTeam } from '../actions';
+import { archiveTeam, removeTeamCrest, setTeamCrest, updateTeam } from '../actions';
 
 export default async function TeamPage({
   params,
@@ -23,6 +24,7 @@ export default async function TeamPage({
   const sport = sports.find((s) => s.key === team.sport);
   const sportName = sport ? t(sport.nameKey) : team.sport;
   const venueName = venues.find((v) => v.id === team.homeVenueId)?.name;
+  const crestAlt = t('teams.crest.alt', { name: team.name });
 
   return (
     <section className="flex max-w-md flex-col gap-6">
@@ -46,6 +48,20 @@ export default async function TeamPage({
             sports={[{ key: team.sport, name: sportName }]}
             initial={team}
           />
+          <div className="flex flex-col gap-3 border-t border-slate-200 pt-4">
+            <h3 className="font-medium">{t('teams.crest')}</h3>
+            <LogoForm
+              locale={locale}
+              upload={setTeamCrest.bind(null, locale, org.id, team.id)}
+              remove={removeTeamCrest.bind(null, locale, org.id, team.id)}
+              url={team.logoUrl}
+              alt={crestAlt}
+              label={t('teams.crest')}
+              fileLabel={t('teams.crest.file')}
+              uploadLabel={t('teams.crest.upload')}
+              removeLabel={t('teams.crest.remove')}
+            />
+          </div>
           {!team.archivedAt && (
             <div className="flex flex-col gap-2 border-t border-slate-200 pt-4">
               <p className="text-sm text-slate-600">{t('teams.archiveHint')}</p>
@@ -61,6 +77,14 @@ export default async function TeamPage({
         </>
       ) : (
         <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
+          {team.logoUrl && (
+            <>
+              <dt className="text-slate-500">{t('teams.crest')}</dt>
+              <dd>
+                <img src={team.logoUrl} alt={crestAlt} className="h-16 w-16 object-contain" />
+              </dd>
+            </>
+          )}
           {team.shortName && (
             <>
               <dt className="text-slate-500">{t('teams.shortName')}</dt>
