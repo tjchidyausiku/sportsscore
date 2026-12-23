@@ -1,110 +1,15 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import http from 'node:http';
-import { localParts } from '@ss/core';
-import { expect, test, type Page } from '@playwright/test';
-import type { DivisionView, FixtureView, Org, TeamView } from '@ss/sdk';
-import {
-  leagueWithOwner,
-  login,
-  rawRequest,
-  run,
-  siteAddress,
-  siteHost,
-  type TestUser,
-} from './helpers';
+import { readFileSync } from 'node:fs';
+import { expect, test } from '@playwright/test';
+import type { Org } from '@ss/sdk';
+import { leagueWithOwner, login, rawRequest, run, siteAddress, siteHost } from './helpers';
 import { API_URL, SERVER_ENV, WEB_URL } from './servers.cjs';
+import { expectNoSidewaysScroll, league, picture, PNG, publish, section } from './site-helpers';
 
-/** A real 1x1 PNG. */
-const PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-  'base64',
-);
-const DAY = 24 * 60 * 60 * 1000;
 const APP_HOST = new URL(WEB_URL).host;
-const SCREENSHOTS = process.env.SITE_SCREENSHOTS;
-
-/** Full-page pictures at phone and desktop width, for a person to look at. Off unless asked for. */
-async function picture(page: Page, name: string) {
-  if (!SCREENSHOTS) return;
-  for (const width of [360, 1280]) {
-    await page.setViewportSize({ width, height: 800 });
-    await page.screenshot({ path: `${SCREENSHOTS}/${name}-${width}.png`, fullPage: true });
-  }
-}
-
-const expectNoSidewaysScroll = async (page: Page) =>
-  expect(
-    await page.evaluate(() => {
-      const { scrollWidth, clientWidth } = document.documentElement;
-      return scrollWidth - clientWidth;
-    }),
-  ).toBe(0);
-
-interface League {
-  division: DivisionView;
-  teams: TeamView[];
-  /** A match `days` from today (negative: past), at 15:00 or `time` in the organisation's zone. */
-  match: (home: number, away: number, days: number, time?: string) => Promise<FixtureView>;
-  /** The same, already played. */
-  played: (home: number, away: number, days: number, score: [number, number]) => Promise<void>;
-  /** Waits until the worker has computed the table. */
-  tableReady: () => Promise<void>;
-}
-
-/** A competition whose season contains today, with one division of the named teams. */
-async function league(owner: TestUser, org: Org, names: string[], title: string): Promise<League> {
-  const { api } = owner;
-  const day = (days: number) => localParts(new Date(Date.now() + days * DAY), org.timezone).date;
-  const teams: TeamView[] = [];
-  for (const name of names) {
-    teams.push(await api.teams.create(org.id, { name, sport: 'football', gender: 'MEN' }));
-  }
-  const competition = await api.competitions.create(org.id, { name: title, sport: 'football' });
-  const season = await api.competitions.createSeason(org.id, competition.id, {
-    name: 'This season',
-    startsOn: day(-100),
-    endsOn: day(100),
-  });
-  const division = await api.competitions.createDivision(org.id, season.id, {
-    name: 'Division One',
-  });
-  await api.competitions.setEntries(
-    org.id,
-    division.id,
-    teams.map((t) => t.id),
-  );
-  let round = 0;
-  const match: League['match'] = (home, away, days, time = '15:00') =>
-    api.fixtures.create(org.id, division.id, {
-      round: ++round,
-      homeTeamId: teams[home]!.id,
-      awayTeamId: teams[away]!.id,
-      kickoffDate: day(days),
-      kickoffTime: time,
-    });
-  return {
-    division,
-    teams,
-    match,
-    played: async (home, away, days, [h, a]) => {
-      const fixture = await match(home, away, days);
-      await api.fixtures.setResult(org.id, fixture.id, { home: { score: h }, away: { score: a } });
-    },
-    tableReady: () =>
-      expect
-        .poll(
-          async () => {
-            const { tables, stale } = await api.standings.get(org.id, division.id);
-            return tables !== null && !stale;
-          },
-          { timeout: 30_000 },
-        )
-        .toBe(true),
-  };
-}
-
-const publish = (owner: TestUser, org: Org) => owner.api.site.update(org.id, { published: true });
-const section = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
+/** Of the build under test: Next only knows /_next/data/ paths that name it. */
+const BUILD_ID = readFileSync(`${SERVER_ENV.NEXT_DIST_DIR}/BUILD_ID`, 'utf8').trim();
 
 test('a published site shows its name, logo, colours, next and latest matches, table and news', async ({
   page,
@@ -300,6 +205,20 @@ test('the dashboard and session routes do not exist on a site address', async ({
     expect(res.headers.location, path).toBeUndefined();
     expect(res.body, path).not.toContain('Log in');
   }
+  // Next renders some pages below /_next/ too, when asked as its own router asks.
+  const variants: Record<string, string>[] = [
+    {},
+    { rsc: '1' },
+    { rsc: '1', 'next-router-prefetch': '1' },
+  ];
+  for (const path of ['/_next/login', '/_next/dashboard', '/_next/orgs', '/_next/x', '/_next']) {
+    for (const headers of variants) {
+      const res = await rawRequest(host, path, { headers });
+      const what = `${path} ${JSON.stringify(headers)}`;
+      expect(res.status, what).toBe(404);
+      expect(res.body, what).not.toMatch(/\blocale\b|Log in/);
+    }
+  }
 
   // Only reading: Next runs a server action posted to any page address.
   for (const path of ['/', '/api/session/login', '/en/login', '/_next/x', '/media/x', '/embed/x']) {
@@ -353,6 +272,7 @@ test('/site/<slug> and /embed/<slug> on the main address are 404', async () => {
     `/_next/../site/${org.slug}`,
     `/_next/%2e%2e/site/${org.slug}`,
     `/_next/static/../../site/${org.slug}`,
+    `/_next/data/${BUILD_ID}/site/${org.slug}.json`,
     `/_next/data/x/site/${org.slug}.json`,
     `//site//${org.slug}`,
     `/\\site\\${org.slug}`,
@@ -573,7 +493,7 @@ test.describe('with an API in trouble', () => {
   });
 
   // The second server's own SITE_DOMAIN is the first one's: ports are ignored.
-  const open = (org: Org) => rawRequest(siteHost(org.slug), '/', { port: PORT });
+  const open = (org: Org, path = '/') => rawRequest(siteHost(org.slug), path, { port: PORT });
 
   test('one part that fails is left out and logged', async () => {
     const { owner, org } = await leagueWithOwner('pub', 'partial');
@@ -612,5 +532,43 @@ test.describe('with an API in trouble', () => {
     // Not remembered.
     trouble = () => null;
     expect((await open(org)).status).toBe(200);
+  });
+
+  test('a team, match or post that cannot be looked up is unavailable, not missing', async () => {
+    const { owner, org } = await leagueWithOwner('pub', 'itemdown');
+    const { teams, match } = await league(owner, org, ['One', 'Two'], 'Cup');
+    const { id } = await match(0, 1, 3);
+    await publish(owner, org);
+    const paths = [`/teams/${teams[0]!.id}`, `/matches/${id}`, '/news/a-post'];
+    trouble = (path) => (/\/(teams|fixtures|news)\//.test(path) ? 500 : null);
+    for (const path of paths) {
+      const res = await open(org, path);
+      expect(res.status, path).toBe(503);
+      expect(res.body).toContain('This website is not available right now');
+    }
+    trouble = () => null;
+    asked = [];
+    expect((await open(org, paths[1])).status).toBe(200);
+    // The page and its metadata reuse the answer that middleware got.
+    expect(asked.filter((path) => path.endsWith(`/fixtures/${id}`))).toHaveLength(1);
+  });
+
+  test('the other pages show without the part that fails, and files fail as a whole', async () => {
+    const { owner, org } = await leagueWithOwner('pub', 'pagedown');
+    const { teams } = await league(owner, org, ['One', 'Two'], 'Cup');
+    await publish(owner, org);
+    const team = `/teams/${teams[0]!.id}`;
+    trouble = (path) => (path.endsWith(`/sites/${org.slug}`) || path.endsWith(team) ? null : 500);
+    for (const path of ['/fixtures', '/results', '/tables', '/teams', '/news', team]) {
+      const res = await open(org, path);
+      expect(res.status, path).toBe(200);
+      expect(res.body, path).toContain('load this page fully');
+      expect(res.body, path).not.toMatch(/There are no|There is no news|will appear here/);
+    }
+    for (const path of ['/calendar.ics', '/sitemap.xml']) {
+      const res = await open(org, path);
+      expect([path, res.status, res.body]).toEqual([path, 503, '']);
+      expect(res.headers['cache-control']).toBe('no-store');
+    }
   });
 });

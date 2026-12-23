@@ -1,8 +1,10 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import type { CSSProperties, ReactNode } from 'react';
 import { SiteHeader } from '@/components/site/SiteHeader';
 import { siteText } from '@/lib/i18n';
 import { findSite } from '@/lib/public-api';
+import { SITE_PATH_HEADER } from '@/lib/site-routing';
 import { themeVars } from '@/lib/theme';
 import '../../globals.css';
 
@@ -19,7 +21,6 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   if (!site) return {};
   return {
     title: { default: site.name, template: `%s | ${site.name}` },
-    description: site.tagline ?? undefined,
     icons: site.logoUrl ? { icon: site.logoUrl } : undefined,
   };
 }
@@ -38,6 +39,7 @@ export default async function SiteLayout({
 }) {
   const site = await findSite((await params).slug);
   const { locale, t } = siteText(site ?? { defaultLocale: '' });
+  const path = (await headers()).get(SITE_PATH_HEADER) ?? '';
   return (
     <html lang={locale}>
       <body
@@ -50,7 +52,7 @@ export default async function SiteLayout({
         >
           {t('public.skip')}
         </a>
-        {site && <SiteHeader site={site} t={t} />}
+        {site && <SiteHeader site={site} path={path} t={t} />}
         <main id="content" className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:py-8">
           {children}
         </main>

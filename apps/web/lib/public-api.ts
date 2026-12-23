@@ -92,15 +92,25 @@ export function siteApi(slug: string) {
   }).site(slug);
 }
 
-/** The site, or null when there is none or it is not published. Any other failure is thrown. */
-export const findSite = cache(async (slug: string): Promise<PublicSite | null> => {
+/** What the API found, or null for its 404. Any other failure is thrown. */
+export async function findItem<T>(load: Promise<T>): Promise<T | null> {
   try {
-    return await siteApi(slug).get();
+    return await load;
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) return null;
     throw err;
   }
-});
+}
+
+/** The same for a page about the item: not-found when there is none. */
+export async function loadItem<T>(load: Promise<T>): Promise<T> {
+  return (await findItem(load)) ?? notFound();
+}
+
+/** The site, or null when there is none or it is not published. Any other failure is thrown. */
+export const findSite = cache((slug: string): Promise<PublicSite | null> =>
+  findItem(siteApi(slug).get()),
+);
 
 /** The site a page is about, once per request; not-found when it is not public. */
 export async function loadSite(slug: string): Promise<PublicSite> {

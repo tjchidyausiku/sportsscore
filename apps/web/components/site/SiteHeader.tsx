@@ -8,7 +8,16 @@ const PAGES = ['fixtures', 'results', 'tables', 'teams', 'news'] as const;
  * The top of every page of a site, in its colour. Links are plain anchors: each
  * page is a fresh answer, and none is fetched before it is wanted.
  */
-export function SiteHeader({ site, t }: { site: PublicSite; t: Translator }) {
+export function SiteHeader({
+  site,
+  path,
+  t,
+}: {
+  site: PublicSite;
+  /** The visitor's path, to mark its section; empty for a page that is missing. */
+  path: string;
+  t: Translator;
+}) {
   return (
     <header className="bg-(--brand) text-(--brand-text)">
       <div className="mx-auto max-w-6xl px-4">
@@ -31,16 +40,25 @@ export function SiteHeader({ site, t }: { site: PublicSite; t: Translator }) {
         </a>
         <nav aria-label={t('public.nav')} className="border-t border-current/30">
           <ul className="flex flex-wrap gap-x-4 sm:gap-x-7">
-            {PAGES.map((page) => (
-              <li key={page}>
-                <a
-                  href={`/${page}`}
-                  className="inline-block py-3 text-sm font-semibold underline-offset-8 hover:underline sm:text-base"
-                >
-                  {t(`public.${page}`)}
-                </a>
-              </li>
-            ))}
+            {PAGES.map((page) => {
+              const exact = path === `/${page}`;
+              const inside = exact || path.startsWith(`/${page}/`);
+              return (
+                <li key={page}>
+                  <a
+                    href={`/${page}`}
+                    aria-current={exact ? 'page' : inside ? 'true' : undefined}
+                    className={`inline-block border-b-4 pt-3 pb-2 text-sm sm:text-base ${
+                      inside
+                        ? 'border-current font-bold'
+                        : 'border-transparent font-semibold underline-offset-8 hover:underline'
+                    }`}
+                  >
+                    {t(`public.${page}`)}
+                  </a>
+                </li>
+              );
+            })}
           </ul>
         </nav>
       </div>

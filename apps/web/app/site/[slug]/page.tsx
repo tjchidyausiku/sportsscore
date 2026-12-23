@@ -1,63 +1,31 @@
-import type { PublicCompetition, PublicSite, PublicStandings } from '@ss/sdk';
-import type { ReactNode } from 'react';
+import type { PublicSite, PublicStandings } from '@ss/sdk';
+import type { Metadata } from 'next';
 import { FixtureList } from '@/components/site/FixtureList';
+import { NewsItem } from '@/components/site/NewsItem';
+import { Notice } from '@/components/site/Notice';
+import { Section } from '@/components/site/Section';
 import { StandingsTable } from '@/components/site/StandingsTable';
 import { mailtoHref, telHref } from '@/lib/contact';
 import { siteText } from '@/lib/i18n';
 import { loadSite, siteApi } from '@/lib/public-api';
+import { siteDates } from '@/lib/site-dates';
+import { currentDivisions } from '@/lib/site-divisions';
+import { pageMetadata } from '@/lib/site-metadata';
+import { pageParts } from '@/lib/site-parts';
 
 const MATCHES = 5;
 const TABLE_ROWS = 5;
 const POSTS = 3;
 
-/** The first division of a competition's current season, in the API's order. */
-function firstCurrentDivision(competitions: PublicCompetition[]): string | undefined {
-  return competitions
-    .flatMap((c) => c.seasons)
-    .filter((s) => s.current)
-    .flatMap((s) => s.divisions)[0]?.id;
-}
-
 /** The top of the first current division's table, or null when it has no table yet. */
 async function topOfTable(slug: string): Promise<PublicStandings | null> {
   const api = siteApi(slug);
-  const divisionId = firstCurrentDivision(await api.competitions());
+  const divisionId = currentDivisions(await api.competitions())[0]?.division.id;
   if (!divisionId) return null;
   const standings = await api.standings(divisionId);
   const { tables } = standings;
   if (!tables || tables.overall.length === 0) return null;
   return { ...standings, tables: { ...tables, overall: tables.overall.slice(0, TABLE_ROWS) } };
-}
-
-function Section({
-  id,
-  title,
-  more,
-  children,
-}: {
-  id: string;
-  title: string;
-  more?: { href: string; label: string };
-  children: ReactNode;
-}) {
-  return (
-    <section
-      aria-labelledby={id}
-      className="flex min-w-0 flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b-4 border-(--brand) pb-2">
-        <h2 id={id} className="text-lg font-bold">
-          {title}
-        </h2>
-        {more && (
-          <a href={more.href} className="text-sm font-medium underline underline-offset-4">
-            {more.label}
-          </a>
-        )}
-      </div>
-      {children}
-    </section>
-  );
 }
 
 /** Social links the site has set; anything but https is not a link to follow. */
@@ -70,29 +38,30 @@ function socialLinks(site: PublicSite) {
 
 const COLUMNS = ['', '', 'md:grid-cols-2', 'md:grid-cols-2 lg:grid-cols-3'];
 
-export default async function SiteHomePage({ params }: { params: Promise<{ slug: string }> }) {
+type Params = Promise<{ slug: string }>;
+
+export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+  const site = await loadSite((await params).slug);
+  const { t } = siteText(site);
+  return pageMetadata(site, {
+    description: site.tagline ?? site.about ?? t('public.description.home', { name: site.name }),
+    path: '/',
+  });
+}
+
+export default async function SiteHomePage({ params }: { params: Params }) {
   const { slug } = await params;
   const site = await loadSite(slug);
   const { locale, t } = siteText(site);
   const { timezone } = site;
   const api = siteApi(slug);
 
-  // One part that fails is left out; the rest of the page still shows.
-  let failed = false;
-  const part = async <T,>(name: string, load: Promise<T>): Promise<T | null> => {
-    try {
-      return await load;
-    } catch (err) {
-      failed = true;
-      console.error(`[site] ${slug}: ${name} left out of the home page`, err);
-      return null;
-    }
-  };
+  const parts = pageParts(slug, 'home');
   const [upcoming, results, standings, news] = await Promise.all([
-    part('next matches', api.fixtures({ view: 'upcoming', limit: MATCHES })),
-    part('latest results', api.fixtures({ view: 'results', limit: MATCHES })),
-    part('table', topOfTable(slug)),
-    part('news', api.news({ limit: POSTS })),
+    parts.load('next matches', api.fixtures({ view: 'upcoming', limit: MATCHES })),
+    parts.load('latest results', api.fixtures({ view: 'results', limit: MATCHES })),
+    parts.load('table', topOfTable(slug)),
+    parts.load('news', api.news({ limit: POSTS })),
   ]);
   const next = upcoming?.items ?? [];
   const latest = results?.items ?? [];
@@ -104,16 +73,14 @@ export default async function SiteHomePage({ params }: { params: Promise<{ slug:
   const dial = contactPhone && telHref(contactPhone);
   const hasContact = Boolean(contactEmail || contactPhone || links.length > 0);
   const link = 'font-medium underline underline-offset-4 [overflow-wrap:anywhere]';
-  const newsDate = new Intl.DateTimeFormat(locale, { timeZone: timezone, dateStyle: 'medium' });
+  const dates = siteDates(locale, timezone);
 
   return (
     <div className="flex flex-col gap-6">
       <h1 className="sr-only">{site.name}</h1>
 
       {sport === 0 && posts.length === 0 && (
-        <p className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-slate-700 shadow-sm">
-          {t(failed ? 'public.incomplete' : 'public.comingSoon')}
-        </p>
+        <Notice>{t(parts.failed() ? 'public.incomplete' : 'public.comingSoon')}</Notice>
       )}
 
       {sport > 0 && (
@@ -162,19 +129,8 @@ export default async function SiteHomePage({ params }: { params: Promise<{ slug:
         >
           <ul className={`grid gap-6 ${COLUMNS[posts.length]}`}>
             {posts.map((post) => (
-              <li key={post.slug} className="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
-                <time dateTime={post.publishedAt} className="text-xs text-slate-600">
-                  {newsDate.format(new Date(post.publishedAt))}
-                </time>
-                <h3 className="font-semibold">
-                  <a
-                    href={`/news/${encodeURIComponent(post.slug)}`}
-                    className="underline decoration-slate-300 underline-offset-4 hover:decoration-current"
-                  >
-                    {post.title}
-                  </a>
-                </h3>
-                <p className="text-sm text-slate-700">{post.excerpt}</p>
+              <li key={post.slug} className="min-w-0">
+                <NewsItem post={post} day={dates.day(post.publishedAt)} heading="h3" />
               </li>
             ))}
           </ul>

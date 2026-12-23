@@ -8,5 +8,7 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./', import.meta.url)),
     },
   },
+  // Next compiles JSX itself, so tsconfig leaves it as it is.
+  esbuild: { jsx: 'automatic' },
   test: { include: ['test/**/*.test.ts'] },
 });

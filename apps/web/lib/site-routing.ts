@@ -1,12 +1,48 @@
 import 'server-only';
 import { createTranslator, DEFAULT_LOCALE } from '@ss/i18n';
 import { NextResponse, type NextRequest } from 'next/server';
-import { findSite } from './public-api';
+import { findItem, findSite, siteApi } from './public-api';
 
 /** How middleware answers requests for public websites, on {slug}.<site domain>. */
 
-/** First path segments that have a page in app/site/[slug]; '' is the home page. */
-const SITE_PAGES = new Set(['']);
+/** The addresses of one segment that app/site/[slug] answers; '' is the home page. */
+const SITE_PAGES = new Set([
+  '',
+  'fixtures',
+  'results',
+  'tables',
+  'teams',
+  'news',
+  'calendar.ics',
+  'sitemap.xml',
+  'robots.txt',
+]);
+
+/** Those of two segments, by the first: a page about one item, and how to find the item. */
+const SITE_ITEMS = new Map<
+  string,
+  (site: ReturnType<typeof siteApi>, id: string) => Promise<unknown>
+>([
+  ['teams', (site, id) => site.team(id)],
+  ['matches', (site, id) => site.fixture(id)],
+  ['news', (site, id) => site.newsPost(id)],
+]);
+
+/** What ids and news slugs look like. Anything else names nothing, so the API is not asked. */
+const ITEM_ID = /^[A-Za-z0-9_-]{1,80}$/;
+
+/** Request header that tells the layout the visitor's path; empty for a missing page. */
+export const SITE_PATH_HEADER = 'x-site-path';
+
+/**
+ * Paths passed on as they are. In production only what a page needs of Next's own:
+ * any other, such as /_next/login, may render a page of the workspace. The
+ * development server has more of them.
+ */
+const PASSED_ON =
+  process.env.NODE_ENV === 'production'
+    ? /^\/(?:media\/[^/]+|embed\.js|_next\/image|_next\/static\/.*)$/
+    : /^\/(?:media\/[^/]+|embed\.js|_next\/.*)$/;
 
 const NO_FRAMES = "frame-ancestors 'none'";
 
@@ -60,13 +96,23 @@ export function missingPage(): NextResponse {
   return plainPage(404, t('public.notFound'), t('public.notFoundBody'));
 }
 
+/** Whether a site has a page at `pathname`. Throws when the API does not answer. */
+async function hasPage(slug: string, pathname: string): Promise<boolean> {
+  const [first = '', id, ...rest] = pathname.slice(1).split('/');
+  if (id === undefined) return SITE_PAGES.has(first);
+  const find = SITE_ITEMS.get(first);
+  if (!find || rest.length > 0 || !ITEM_ID.test(id)) return false;
+  return (await findItem(find(siteApi(slug), id))) !== null;
+}
+
 /**
  * A request on a site's own address. It never touches the session: a page there
  * must not see a cookie, and no server action may run (Next accepts them on any
  * page address), so everything but reading is refused.
  *
- * Whether the site exists is asked here and not only by the page: a page that
- * throws or calls `notFound()` sends an empty body, filled in by JavaScript.
+ * Whether the site, and the team, match or post, exists is asked here and not only
+ * by the page: a page that throws or calls `notFound()` sends an empty body, filled
+ * in by JavaScript. The page then gets the same remembered answers.
  */
 export async function serveSite(req: NextRequest, slug: string): Promise<NextResponse> {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -75,11 +121,11 @@ export async function serveSite(req: NextRequest, slug: string): Promise<NextRes
   const headers = new Headers(req.headers);
   headers.delete('cookie');
   headers.delete('x-forwarded-host');
+  headers.set(SITE_PATH_HEADER, '');
   const request = { headers };
 
   const { pathname } = req.nextUrl;
-  if (/^\/(?:media\/[^/]+|embed\.js|_next\/.*)$/.test(pathname))
-    return NextResponse.next({ request });
+  if (PASSED_ON.test(pathname)) return NextResponse.next({ request });
 
   const url = req.nextUrl.clone();
   if (pathname.startsWith('/embed/')) {
@@ -87,13 +133,15 @@ export async function serveSite(req: NextRequest, slug: string): Promise<NextRes
     return NextResponse.rewrite(url, { request });
   }
 
+  let known: boolean;
   try {
     if (!(await findSite(slug))) return missingPage();
+    known = await hasPage(slug, pathname);
   } catch (err) {
     console.error(`[site] ${slug}: the API did not answer`, err);
     return plainPage(503, t('public.unavailable'), t('public.unavailableBody'));
   }
-  const known = SITE_PAGES.has(pathname.split('/')[1] ?? '');
+  if (known) headers.set(SITE_PATH_HEADER, pathname);
   url.pathname = `/site/${slug}${known ? pathname : '/not-found'}`;
   const res = NextResponse.rewrite(url, { request, status: known ? 200 : 404 });
   // next.config.ts goes by the visitor's path, and leaves out /embed and /EMBED/x.

@@ -9,6 +9,9 @@ const nextConfig: NextConfig = {
   experimental: { serverActions: { bodySizeLimit: '3mb' } },
   // Linting runs once, via `pnpm lint` (root ESLint config).
   eslint: { ignoreDuringBuilds: true },
+  // Titles, descriptions and canonical addresses are always in the head. Otherwise Next
+  // sends slow ones after the page, for JavaScript to move: a public page works without it.
+  htmlLimitedBots: /.*/,
   // Public sites in development: {slug}.localhost:3000.
   allowedDevOrigins: ['*.localhost'],
   headers: () =>
