@@ -3,7 +3,7 @@ import { Pressable, View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { TARGET, usePalette } from '@/theme';
 import { Button, Icon, Sheet, Text, type IconName } from '@/ui';
-import type { SyncView } from './useMatch';
+import type { MatchView } from './useMatch';
 import type { Words } from './words';
 
 /** The texts of the reasons that a phone may be given; others get a general sentence. */
@@ -31,14 +31,17 @@ const REASONS = new Set([
 ]);
 
 /** Where the scorer's actions are. It only informs: scoring goes on whatever it says. */
-export function SyncBadge({ sync, words }: { sync: SyncView; words: Words }) {
+export function SyncBadge({ view, words }: { view: MatchView; words: Words }) {
+  const { sync, old, broken } = view;
   const { t } = useI18n();
   const c = usePalette();
   const [open, setOpen] = useState(false);
   const attention = sync.problems.length > 0;
-  const saved = t(sync.waiting > 0 ? 'mobile.sync.waiting' : 'mobile.sync.upToDate', {
-    count: sync.waiting,
-  });
+  const current = old === null && !broken;
+  const saved =
+    sync.waiting > 0
+      ? t('mobile.sync.waiting', { count: sync.waiting })
+      : t(current ? 'mobile.sync.upToDate' : 'mobile.sync.old');
   const line = (text: string, icon: IconName, ink: string) => (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
       <Icon name={icon} size={18} color={ink} />
@@ -49,7 +52,15 @@ export function SyncBadge({ sync, words }: { sync: SyncView; words: Words }) {
   );
   // Also when the last one was dismissed.
   if (!attention) {
-    return line(saved, sync.waiting > 0 ? 'cloud-upload-outline' : 'cloud-done-outline', c.text);
+    return line(
+      saved,
+      sync.waiting > 0
+        ? 'cloud-upload-outline'
+        : current
+          ? 'cloud-done-outline'
+          : 'cloud-offline-outline',
+      c.text,
+    );
   }
   return (
     <>

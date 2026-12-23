@@ -5,13 +5,14 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { Button, ListRow, SheetSteps, Text } from '@/ui';
+import { AssistPicker } from './AssistPicker';
 import { ChoiceSheet, PlayerPicker } from './PlayerPicker';
 import {
   eligible,
   momentOf,
   needsPlayer,
-  onTheBench,
   otherSide,
+  partners,
   playersOf,
   SIDES,
   type Moment,
@@ -27,6 +28,8 @@ interface Flow {
   side: Side;
   moment: Moment;
   playerId?: string;
+  /** `opId` of the goal once it is saved: only its assist is still asked for. */
+  goal?: string;
 }
 
 /**
@@ -39,13 +42,14 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
   const { t } = useI18n();
   const router = useRouter();
   const [flow, setFlow] = useState<Flow | null>(null);
-  const [failed, setFailed] = useState(false);
+  /** The one that could not be saved. */
+  const [failed, setFailed] = useState<Flow | null>(null);
   const once = useOnce();
   const started = match.clock.period > 0;
 
   const close = () => {
     setFlow(null);
-    setFailed(false);
+    setFailed(null);
   };
 
   async function save(what: Flow, more: Partial<Extract<NewOp, { kind: 'event' }>> = {}) {
@@ -57,14 +61,19 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
       ...moment,
       ...more,
     };
-    setFailed(false);
-    const saved = await once(`${side} ${action.key}`, () => act(op));
-    if (saved === true) close();
-    else if (saved === false) {
-      // The question stays, so that the answer can be given again with the same time.
-      if (needsPlayer(action)) setFailed(true);
-      else close();
-    }
+    setFailed(null);
+    let goal: string | undefined;
+    const saved = await once(`${side} ${action.key}`, async () => {
+      goal = (await act(op))[0]?.opId;
+    });
+    // The question stays, so that the answer can be given again with the same time.
+    if (saved === false) setFailed(what);
+    if (saved !== true) return;
+    const assist =
+      action.secondary === 'assist' &&
+      partners(action, playersOf(pack, match, side), more.playerId ?? null).length > 0;
+    // Another question may have been opened since.
+    setFlow((now) => (now !== what ? now : assist ? { ...what, goal } : null));
   }
 
   function press(action: ActionType, side: Side): void {
@@ -82,10 +91,20 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
   }
 
   function question(asked: Flow) {
-    const { action, side, playerId } = asked;
+    const { action, side, playerId, goal } = asked;
+    if (goal !== undefined) {
+      return (
+        <AssistPicker
+          view={view}
+          words={words}
+          goal={{ opId: goal, eventId: null }}
+          onClose={close}
+        />
+      );
+    }
     const team = words.team(side);
     const players = playersOf(pack, match, side);
-    const error = failed ? t('mobile.live.unsaved') : null;
+    const error = failed === asked ? t('mobile.live.unsaved') : null;
     const lineups = {
       label: t('mobile.match.lineups'),
       onPress: () => {
@@ -124,7 +143,7 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
       return (
         <PlayerPicker
           title={t('mobile.live.whoComesOn', { player: words.player(side, playerId) })}
-          players={onTheBench(players)}
+          players={partners(action, players, playerId)}
           words={words}
           onPick={(secondaryPlayerId) => void save(asked, { playerId, secondaryPlayerId })}
           empty={{ text: t('mobile.live.emptyBench', { team }), action: lineups }}
@@ -174,6 +193,7 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
             {def.actions.map((action) => (
               <Button
                 key={action.key}
+                compact
                 kind={
                   action.effects.score || action.effects.opponentScore ? 'primary' : 'secondary'
                 }

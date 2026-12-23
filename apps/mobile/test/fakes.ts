@@ -18,6 +18,7 @@ function adapt(db: DatabaseSync): SqlDb {
       db.exec(source);
     },
     async runAsync(source: string, params: SqlValue[]) {
+      await disk.busy;
       check(source, params);
       return db.prepare(source).run(...params);
     },
@@ -47,6 +48,8 @@ function adapt(db: DatabaseSync): SqlDb {
 export const disk = {
   /** Statements that match this, parameters included, fail. */
   broken: null as RegExp | null,
+  /** Writes wait for this. */
+  busy: Promise.resolve(),
   raw(name: string): DatabaseSync {
     const db = databases.get(name) ?? new DatabaseSync(':memory:');
     databases.set(name, db);
@@ -158,6 +161,7 @@ export async function fakeFetch(url: string, init: RequestInit): Promise<Respons
 export function resetFakes(): void {
   databases.clear();
   disk.broken = null;
+  disk.busy = Promise.resolve();
   secure.items.clear();
   secure.failWrites = false;
   secure.failReads = false;

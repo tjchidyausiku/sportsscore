@@ -87,6 +87,7 @@ function viewOf(
     def,
     closure: closureOf(match, mayScore),
     act: open.act,
+    correct: open.correct,
     undo: open.undo,
     last: lastAction(match, mine),
     undone: state.undone,

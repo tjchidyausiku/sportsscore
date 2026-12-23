@@ -8,6 +8,8 @@ export interface ActionType {
   secondary: 'assist' | 'subOn' | null;
   substitution?: true;
   sendOff?: true;
+  /** Somebody who is not on the field can do it too: a substitute can be shown a card. */
+  fromBench?: true;
   /** Moves the acting player to the event's `position` from then on. */
   setsPosition?: true;
   /** When set, the acting player's lineup position must be in this list. */

@@ -136,7 +136,7 @@ export function ClockControls({ view, words }: { view: MatchView; words: Words }
             clock={clock}
             period={period}
             error={error}
-            onSet={(elapsedMs) => void save(now({ elapsedMs }))}
+            onSet={(time) => void save(now(time))}
             onCancel={() => {
               setSetting(false);
               setFailed(false);
@@ -161,7 +161,8 @@ function SetClock(props: {
   clock: ClockState;
   period: string;
   error: string | null;
-  onSet: (elapsedMs: number) => void;
+  /** The time that was entered, and when that was. */
+  onSet: (time: { elapsedMs: number; at: number }) => void;
   onCancel: () => void;
 }) {
   const { def, clock, period, error, onSet, onCancel } = props;
@@ -169,9 +170,11 @@ function SetClock(props: {
   const label = clockAt(def, clock, Date.now()).label;
   const [[minutes, seconds], setFields] = useState(() => label.split(':') as [string, string]);
   const [problem, setProblem] = useState<string | null>(null);
-  const [asking, setAsking] = useState<{ elapsedMs: number; from: string; to: string } | null>(
-    null,
-  );
+  const [asking, setAsking] = useState<{
+    time: { elapsedMs: number; at: number };
+    from: string;
+    to: string;
+  } | null>(null);
 
   function check(): void {
     if (!/^\d{1,3}$/.test(minutes) || !/^[0-5]?\d$/.test(seconds)) {
@@ -184,7 +187,7 @@ function SetClock(props: {
     }
     setProblem(null);
     setAsking({
-      elapsedMs,
+      time: { elapsedMs, at: Date.now() },
       from: label,
       to: `${minutes.padStart(2, '0')}:${seconds.padStart(2, '0')}`,
     });
@@ -197,7 +200,7 @@ function SetClock(props: {
         title={t('mobile.clock.set')}
         text={t('mobile.clock.setText', { from: asking.from, to: asking.to })}
         error={error}
-        choices={[{ label: t('mobile.clock.setYes'), onPress: () => onSet(asking.elapsedMs) }]}
+        choices={[{ label: t('mobile.clock.setYes'), onPress: () => onSet(asking.time) }]}
         cancelLabel={t('common.cancel')}
         onCancel={onCancel}
       />

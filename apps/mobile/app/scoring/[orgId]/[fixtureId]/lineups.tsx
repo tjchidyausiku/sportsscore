@@ -6,7 +6,7 @@ import {
   changedSides,
   draftOf,
   emptyBibs,
-  entriesOf,
+  lineupSteps,
   nextPart,
   problemOf,
   type Draft,
@@ -125,10 +125,10 @@ function Lineups({ fixtureId }: { fixtureId: string }) {
       return positions ? [t('mobile.lineups.short', { team: words.team(of), positions })] : [];
     });
     if (missing.length > 0 && !evenShort) return setShort(missing.join('\n'));
-    const ops = changed.map((of) => ({
+    const ops = lineupSteps(saved, draft).map(({ side: of, entries }) => ({
       kind: 'lineup' as const,
       teamId: pack.fixture[of].id,
-      entries: entriesOf(draft[of]),
+      entries,
     }));
     const done = await once('lineups', () => act(...ops));
     if (done === true) setEdits({});

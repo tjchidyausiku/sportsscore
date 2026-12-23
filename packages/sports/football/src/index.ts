@@ -49,11 +49,13 @@ export const football: SportDefinition = {
     act('yellowCard', {
       requiresPlayer: true,
       secondary: null,
+      fromBench: true,
       effects: { player: { yellowCards: 1 } },
     }),
     act('redCard', {
       requiresPlayer: true,
       secondary: null,
+      fromBench: true,
       sendOff: true,
       effects: { player: { redCards: 1 } },
     }),

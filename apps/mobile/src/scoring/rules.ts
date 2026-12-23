@@ -1,5 +1,5 @@
 import type { ClockState, LocalEvent, LocalMatch, NewOp, StoredPack } from '@ss/scoring';
-import { clockAt } from '@ss/scoring';
+import { clockAt, MAX_EXTRA_PERIODS } from '@ss/scoring';
 import {
   matchMinute,
   onField,
@@ -14,9 +14,6 @@ import {
 export type Side = 'home' | 'away';
 export const SIDES: readonly Side[] = ['home', 'away'];
 export const otherSide = (side: Side): Side => (side === 'home' ? 'away' : 'home');
-
-/** The server knows no more periods of extra time. */
-const MAX_EXTRA_PERIODS = 10;
 
 /** A moment of the match, as it was when the scorer tapped. */
 export interface Moment {
@@ -91,18 +88,32 @@ export function playersOf(
     .sort((a, b) => (a.shirtNumber ?? Infinity) - (b.shirtNumber ?? Infinity) || 0);
 }
 
-/** Who can do this: on the field, and in a position that may. */
-export const eligible = (action: ActionType, players: readonly Player[]): Player[] =>
-  players.filter(
+/**
+ * Who can do this: on the field, and in a position that may. For a card also the bench, after
+ * those on the field.
+ */
+export function eligible(action: ActionType, players: readonly Player[]): Player[] {
+  const { allowedPositions } = action;
+  const field = players.filter(
     ({ on, position }) =>
-      on &&
-      (!action.allowedPositions ||
-        (position !== null && action.allowedPositions.includes(position))),
+      on && (!allowedPositions || (position !== null && allowedPositions.includes(position))),
   );
+  return action.fromBench ? [...field, ...onTheBench(players)] : field;
+}
 
 /** Who can come on. Somebody who went off earlier can, as many leagues allow it. */
 export const onTheBench = (players: readonly Player[]): Player[] =>
   players.filter(({ on, sentOff }) => !on && !sentOff);
+
+/** Who can be the second player of this: who comes on, or who gave the assist. */
+export const partners = (
+  action: ActionType,
+  players: readonly Player[],
+  playerId: string | null,
+): Player[] =>
+  action.substitution
+    ? onTheBench(players)
+    : players.filter((p) => p.on && p.playerId !== playerId);
 
 export const needsPlayer = (action: ActionType): boolean =>
   action.requiresPlayer || action.substitution === true;
@@ -140,10 +151,46 @@ export function fieldAt(
   return onField(def, { lineups: { home: lineup('home'), away: lineup('away') }, events });
 }
 
-export function voidOf({ opId, eventId }: LocalEvent): NewOp {
+function voidOf({ opId, eventId }: LocalEvent): NewOp {
   return opId !== null
     ? { kind: 'void', eventOpId: opId }
     : { kind: 'void', eventId: eventId ?? undefined };
+}
+
+/** The same event in the match as it is now; null when it was voided. */
+export const findEvent = (
+  match: LocalMatch,
+  { opId, eventId }: Pick<LocalEvent, 'opId' | 'eventId'>,
+): LocalEvent | null =>
+  match.timeline.find((e) => (opId !== null ? e.opId === opId : e.eventId === eventId)) ?? null;
+
+/** What a correction can change. */
+export type Correction = Partial<
+  Pick<LocalEvent, 'type' | 'playerId' | 'secondaryPlayerId' | 'position' | 'period' | 'clockMs'>
+>;
+
+/**
+ * Corrects an event that was logged, or with null only removes it. The server keeps what was
+ * logged for good, so the event is voided and logged again: both must be saved together.
+ */
+export function correctionOf(
+  pack: StoredPack,
+  event: LocalEvent,
+  change: Correction | null,
+): NewOp[] {
+  if (!change) return [voidOf(event)];
+  const { type, playerId, secondaryPlayerId, position, period, clockMs } = { ...event, ...change };
+  const again: NewOp = {
+    kind: 'event',
+    type,
+    teamId: pack.fixture[event.side].id,
+    playerId: playerId ?? undefined,
+    secondaryPlayerId: secondaryPlayerId ?? undefined,
+    position: position ?? undefined,
+    period,
+    clockMs,
+  };
+  return [voidOf(event), again];
 }
 
 /** Why the match takes less than everything; null when it is open. */

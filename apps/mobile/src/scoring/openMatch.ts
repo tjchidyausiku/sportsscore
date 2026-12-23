@@ -12,7 +12,7 @@ import type { SportDefinition } from '@ss/sport-engine';
 import { SPORTS } from '@ss/sports';
 import { impactAsync, ImpactFeedbackStyle } from 'expo-haptics';
 import { AppState } from 'react-native';
-import { voidOf } from './rules';
+import { correctionOf, findEvent, type Correction } from './rules';
 import type { ScoringSync } from './sync';
 
 /** How often sending is tried while something waits. */
@@ -73,10 +73,17 @@ export interface OpenMatch {
   /** Fetches the match again. */
   load(): Promise<void>;
   /**
-   * Saves operations that belong together, all or none, then shows them, then sends. Rejects
-   * when the phone could not save them; `unsaved` says so too.
+   * Saves operations that belong together, all or none, then shows them, then sends. Resolves
+   * with them as they were saved. Rejects when the phone could not save them; `unsaved` says
+   * so too.
    */
-  act(...ops: NewOp[]): Promise<void>;
+  act(...ops: NewOp[]): Promise<readonly ScoringOp[]>;
+  /**
+   * Changes an event that was logged, or with null removes it. False, and nothing is saved,
+   * when the event was voided meanwhile: logging it again would bring it back. Rejects as
+   * `act` does.
+   */
+  correct(event: Pick<LocalEvent, 'opId' | 'eventId'>, change: Correction | null): Promise<boolean>;
   /** Voids the action logged last. Two calls void two. Rejects as `act` does. */
   undo(): Promise<void>;
   /** Sends once as the phone that takes the match. */
@@ -160,7 +167,8 @@ function createOpenMatch(deps: {
   }
 
   async function load(): Promise<void> {
-    set({ failure: null });
+    // The failure of a match that is on screen stays there until there is something newer.
+    if (!state.pack) set({ failure: null });
     try {
       if (!known) {
         known = (await store.packs(userId)).some((p) => p.fixture.id === fixtureId);
@@ -169,7 +177,7 @@ function createOpenMatch(deps: {
       void send();
       await scoring.savePack(orgId, fixtureId);
       known = true;
-      await refresh();
+      await refresh({ failure: null });
     } catch (err) {
       const status = err instanceof ApiError ? err.status : null;
       set({
@@ -207,8 +215,10 @@ function createOpenMatch(deps: {
       try {
         const outcome = await scoring.sync(fixtureId, options);
         if (outcome === 'offline') set({ unanswered: state.unanswered + 1, blocked: null });
-        else if (outcome === 'synced') set({ unanswered: 0, blocked: null, takenOverBy: null });
-        else if (typeof outcome === 'string') set({ unanswered: 0, blocked: outcome });
+        else if (outcome === 'synced') {
+          // The answer had the latest state too.
+          set({ unanswered: 0, blocked: null, takenOverBy: null, failure: null });
+        } else if (typeof outcome === 'string') set({ unanswered: 0, blocked: outcome });
         else set({ unanswered: 0, blocked: null, takenOverBy: outcome.takenOverBy });
         await refresh();
       } catch {
@@ -226,7 +236,7 @@ function createOpenMatch(deps: {
 
   // --- Actions -----------------------------------------------------------------
 
-  async function save(ops: NewOp[], undone: LocalEvent | null): Promise<void> {
+  async function save(ops: NewOp[], undone: LocalEvent | null): Promise<ScoringOp[]> {
     let added: ScoringOp[];
     try {
       added = await store.addAll(userId, fixtureId, ops);
@@ -243,14 +253,29 @@ function createOpenMatch(deps: {
     // Not every phone has it, and nothing depends on it.
     impactAsync(ImpactFeedbackStyle.Light).catch(() => {});
     void send();
+    return added;
+  }
+
+  async function correct(
+    event: Pick<LocalEvent, 'opId' | 'eventId'>,
+    change: Correction | null,
+  ): Promise<boolean> {
+    // The phone may have learned more since the screen was drawn.
+    await refresh();
+    const { pack, match } = state;
+    const current = match && findEvent(match, event);
+    if (!pack || !current) return false;
+    await save(correctionOf(pack, current, change), null);
+    return true;
   }
 
   let undoing: Promise<unknown> = Promise.resolve();
   function undo(): Promise<void> {
     const done = undoing.then(async () => {
-      const last = state.match && lastAction(state.match, state.mine);
-      if (!last) return;
-      await save([voidOf(last)], last);
+      const { pack, match, mine } = state;
+      const last = match && lastAction(match, mine);
+      if (!pack || !last) return;
+      await save(correctionOf(pack, last, null), last);
     });
     undoing = done.catch(() => {});
     return done;
@@ -292,6 +317,7 @@ function createOpenMatch(deps: {
     state: () => state,
     load,
     act: (...ops) => save(ops, null),
+    correct,
     undo,
     takeOver() {
       takeOver = true;

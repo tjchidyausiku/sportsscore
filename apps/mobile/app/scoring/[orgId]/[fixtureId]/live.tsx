@@ -79,7 +79,7 @@ function Header(props: { view: MatchView; words: Words; alarm: ReactNode }) {
   const { view, words, alarm } = props;
   const { t } = useI18n();
   const c = usePalette();
-  const { match, def, sync } = view;
+  const { match, def } = view;
   const { clock, score } = match;
   const period = clock.period > 0 ? words.period(clock.period) : null;
   const status =
@@ -128,7 +128,7 @@ function Header(props: { view: MatchView; words: Words; alarm: ReactNode }) {
       >
         <ClockFace def={def} clock={clock} />
         <Text kind="small">{status}</Text>
-        <SyncBadge sync={sync} words={words} />
+        <SyncBadge view={view} words={words} />
       </View>
       {alarm}
     </View>

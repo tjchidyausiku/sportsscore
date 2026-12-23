@@ -18,7 +18,7 @@ function Match({ fixtureId }: { fixtureId: string }) {
   const router = useRouter();
   const view = useMatch(fixtureId);
   const words = useWords(view);
-  const { match, pack, sync, closure } = view;
+  const { match, pack, closure } = view;
   const { fixture, timezone, orgId } = pack;
   const { date, time } = localParts(new Date(fixture.kickoffAt), timezone);
   const started = match.status !== 'SCHEDULED' || match.clock.period > 0;
@@ -37,7 +37,7 @@ function Match({ fixtureId }: { fixtureId: string }) {
 
   return (
     <Screen>
-      <SyncBadge sync={sync} words={words} />
+      <SyncBadge view={view} words={words} />
       <MatchNotices view={view} />
       <View accessible accessibilityLabel={started ? words.score : undefined} style={{ gap: 12 }}>
         {SIDES.map((side) => (

@@ -1,17 +1,20 @@
-import { clockAt, type LocalEvent, type NewOp } from '@ss/scoring';
+import { clockAt, type LocalEvent } from '@ss/scoring';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { Banner, Button, ConfirmSheet, ListRow, Sheet, SheetSteps, TextField } from '@/ui';
+import { EventGone } from './EventGone';
 import { ChoiceSheet, PlayerPicker } from './PlayerPicker';
 import {
   clockOfMinute,
   eligible,
   fieldAt,
+  findEvent,
   needsPlayer,
-  onTheBench,
+  partners,
   playersOf,
-  voidOf,
+  type Correction,
+  type Player,
 } from './rules';
 import { useOnce } from './useOnce';
 import type { MatchView } from './useMatch';
@@ -26,21 +29,19 @@ export interface EventEditorProps {
   onClose: () => void;
 }
 
-/**
- * Corrects an action that was logged. The server keeps what was logged for good, so the old
- * one is voided and a new one logged, both or neither, at the same time of play.
- */
+/** Corrects an action that was logged, at the same time of play unless that is changed. */
 export function EventEditor(props: EventEditorProps) {
+  const event = findEvent(props.view.match, props.event);
   return (
     <SheetSteps>
-      <Correction {...props} />
+      {event ? <Correcting {...props} event={event} /> : <EventGone onClose={props.onClose} />}
     </SheetSteps>
   );
 }
 
-function Correction(props: EventEditorProps) {
+function Correcting(props: EventEditorProps) {
   const { view, words, event, onClose } = props;
-  const { match, pack, def, act } = view;
+  const { match, pack, def, correct } = view;
   const { side } = event;
   const { t } = useI18n();
   const once = useOnce();
@@ -84,9 +85,13 @@ function Correction(props: EventEditorProps) {
     close();
   }
 
-  async function store(...ops: NewOp[]): Promise<void> {
-    const saved = await once('edit', () => act(...ops));
-    if (saved === true) onClose();
+  async function store(change: Correction | null): Promise<void> {
+    let found = false;
+    const saved = await once('edit', async () => {
+      found = await correct(event, change);
+    });
+    // One that is gone is not in the match any more, and `EventEditor` says so.
+    if (saved === true && found) onClose();
     if (saved === false) setProblem(t('mobile.live.unsaved'));
   }
 
@@ -107,16 +112,20 @@ function Correction(props: EventEditorProps) {
       at.period === event.period &&
       at.clockMs === event.clockMs;
     if (same) return onClose();
+    // As the questions do, for the minute that is entered now.
+    const has = (list: readonly Player[], id: string) => list.some((p) => p.playerId === id);
+    if (playerId !== null && !has(eligible(action, players), playerId)) {
+      return setProblem(t('mobile.edit.notThen', { player: words.player(side, playerId) }));
+    }
+    if (secondId !== null && !has(partners(action, players, playerId), secondId)) {
+      return setProblem(
+        t(action.substitution ? 'mobile.edit.notOnThen' : 'mobile.edit.notThen', {
+          player: words.player(side, secondId),
+        }),
+      );
+    }
     setProblem(null);
-    void store(voidOf(event), {
-      kind: 'event',
-      type,
-      teamId: pack.fixture[side].id,
-      playerId: playerId ?? undefined,
-      secondaryPlayerId: secondId ?? undefined,
-      position: position ?? undefined,
-      ...at,
-    });
+    void store({ type, playerId, secondaryPlayerId: secondId, position, ...at });
   }
 
   if (asking === 'type') {
@@ -161,13 +170,7 @@ function Correction(props: EventEditorProps) {
               ? 'mobile.edit.comesOn'
               : 'mobile.edit.assist',
         )}
-        players={
-          first
-            ? eligible(action, players)
-            : action.substitution
-              ? onTheBench(players)
-              : players.filter((p) => p.on && p.playerId !== playerId)
-        }
+        players={first ? eligible(action, players) : partners(action, players, playerId)}
         words={words}
         onPick={choose}
         none={
@@ -194,7 +197,7 @@ function Correction(props: EventEditorProps) {
           {
             label: t('mobile.edit.removeYes'),
             kind: 'danger',
-            onPress: () => void store(voidOf(event)),
+            onPress: () => void store(null),
           },
         ]}
         cancelLabel={t('common.cancel')}

@@ -103,3 +103,20 @@ describe('football match reduction', () => {
     expect(r.players.find((p) => p.playerId === 'a')?.minutesPlayed).toBe(90);
   });
 });
+
+describe('a red card for somebody on the bench', () => {
+  const lineups = {
+    home: [
+      { playerId: 'h', starter: true },
+      { playerId: 'b', starter: false },
+    ],
+    away: [{ playerId: 'a', starter: true }],
+  };
+  const red = { id: 'r', seq: 1, type: 'redCard', side: 'home' as const, playerId: 'b', clockMs: 60000 };
+  it('is accepted, and keeps them from coming on', () => {
+    const sub = { ...red, id: 's', seq: 2, type: 'substitution', playerId: 'h', secondaryPlayerId: 'b' };
+    const r = reduceMatch(football, { lineups, events: [red, sub] });
+    const b = r.players.find((p) => p.playerId === 'b');
+    expect(b).toMatchObject({ sentOff: true, minutesPlayed: 0, stats: { redCards: 1 } });
+  });
+});

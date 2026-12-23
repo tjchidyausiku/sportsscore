@@ -1,4 +1,6 @@
+import { project } from '@ss/scoring';
 import type { ScoringOp, ScoringState } from '@ss/sdk';
+import { football as definition } from '@ss/sports';
 import { impactAsync } from 'expo-haptics';
 import { useKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
@@ -74,10 +76,11 @@ async function start(page: '' | '/live' | '/lineups' = '/live', of = FOOTBALL): 
   await open(page, of);
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
-/** Answers of the database and the server come before the next step. */
+/** A person reads the next question before answering it. */
+const READ_MS = 420;
 async function press(name: string | RegExp): Promise<void> {
   await fireEvent.press(button(name));
-  await advance(20);
+  await advance(READ_MS);
 }
 /** Two taps in the same moment, before the screen can change. */
 async function twice(name: string | RegExp): Promise<void> {
@@ -86,13 +89,20 @@ async function twice(name: string | RegExp): Promise<void> {
     props.onClick?.({ stopPropagation() {}, persist() {} });
     props.onClick?.({ stopPropagation() {}, persist() {} });
   });
-  await advance(20);
+  await advance(READ_MS);
 }
 async function goal(action = 'Dynamos: Goal', player: string | RegExp = /^9 Banda/): Promise<void> {
   await press(action);
   await press(player);
+  if (screen.queryByRole('button', { name: 'No assist' })) await press('No assist');
   await advance(600);
 }
+/** The players that the question on screen offers. */
+const offered = () =>
+  screen
+    .getAllByRole('button')
+    .map((b) => String(b.props.accessibilityLabel))
+    .filter((label) => /^\d/.test(label));
 const pending = async (id = FOOTBALL.id): Promise<ScoringOp[]> => (await boot()).store.pending(id);
 const events = (ops: ScoringOp[]) => ops.flatMap((op) => (op.kind === 'event' ? [op] : []));
 const clocks = (ops: ScoringOp[]) => ops.flatMap((op) => (op.kind === 'clock' ? [op] : []));
@@ -203,11 +213,7 @@ describe('logging an action', () => {
     await advance(600);
     await goal('Dynamos: Red Card');
     await press('Dynamos: Goal');
-    const offered = screen
-      .getAllByRole('button')
-      .map((b) => String(b.props.accessibilityLabel))
-      .filter((label) => /^\d/.test(label));
-    expect(offered).toEqual(['1 Zuva, Goalkeeper', '10 Dube']);
+    expect(offered()).toEqual(['1 Zuva, Goalkeeper', '10 Dube']);
     await press('Cancel');
     // Who was sent off cannot come on either.
     await press('Dynamos: Substitution');
@@ -220,11 +226,7 @@ describe('logging an action', () => {
     netball(running(5));
     await start('/live', NETBALL);
     await press('Queens: Goal');
-    const offered = screen
-      .getAllByRole('button')
-      .map((b) => String(b.props.accessibilityLabel))
-      .filter((label) => /^\d/.test(label));
-    expect(offered).toEqual(['1 Q GS, Goal Shooter', '2 Q GA, Goal Attack']);
+    expect(offered()).toEqual(['1 Q GS, Goal Shooter', '2 Q GA, Goal Attack']);
   });
 
   it('a change of position asks for the player and the new position, which counts at once', async () => {
@@ -268,6 +270,82 @@ describe('logging an action', () => {
     expect(screen.getByText(/^Nobody of Dynamos is on the field/)).toBeOnTheScreen();
     await press('Lineups');
     expect(screen.getByText(/^The match has started/)).toBeOnTheScreen();
+  });
+
+  it('a card can be given to the bench, marked as such after those on the field', async () => {
+    const server = football(running());
+    await start();
+    await press('Dynamos: Goal');
+    expect(offered()).toEqual(['1 Zuva, Goalkeeper', '7 Moyo', '9 Banda, Forward']);
+    await press('Cancel');
+    await press('Dynamos: Red Card');
+    expect(offered()).toEqual([
+      '1 Zuva, Goalkeeper',
+      '7 Moyo',
+      '9 Banda, Forward',
+      '10 Dube, On the bench',
+      '11 Phiri, On the bench',
+    ]);
+    await press(/^10 Dube/);
+    expect(events(server.applied)).toMatchObject([{ type: 'redCard', playerId: 'h10' }]);
+    await advance(600);
+    // Neither comes on nor gets another card.
+    await press('Dynamos: Substitution');
+    await press(/^7 Moyo/);
+    expect(offered()).toEqual([expect.stringMatching(/^11 Phiri/)]);
+    await press('Cancel');
+    await press('Dynamos: Yellow Card');
+    expect(offered().join()).not.toMatch(/Dube/);
+  });
+
+  it('right after a goal asks for the assist, when the goal is already saved', async () => {
+    football(running());
+    await start();
+    network.down = true;
+    await press('Dynamos: Goal');
+    await press(/^9 Banda/);
+    expect(await pending()).toHaveLength(1);
+    expect(score('Dynamos 1, CAPS 0')).toBeOnTheScreen();
+    expect(screen.getByText('Assist by…')).toBeOnTheScreen();
+    expect(offered()).toEqual(['1 Zuva, Goalkeeper', '7 Moyo']);
+    await press(/^7 Moyo/);
+    expect((await pending()).map((op) => op.kind)).toEqual(['event', 'void', 'event']);
+    expect(button(/^Undo: Goal, 9 Banda, 13', assist: 7 Moyo/)).toBeOnTheScreen();
+    expect(screen.queryByText('Assist by…')).toBeNull();
+    // Undone in the meantime, the goal does not come back with its assist.
+    await advance(600);
+    await press('CAPS: Goal');
+    await press(/^4 Sibanda/);
+    await (
+      await boot()
+    ).store.add('u1', FOOTBALL.id, {
+      kind: 'void',
+      eventOpId: events(await pending()).at(-1)?.opId,
+    });
+    await press(/^1 Ncube/);
+    expect(screen.getByText(/^Someone removed this action/)).toBeOnTheScreen();
+    await press('Close');
+    expect(await pending()).toHaveLength(5);
+    // Without one, nothing more is logged.
+    await advance(600);
+    await goal();
+    expect(await pending()).toHaveLength(6);
+  });
+
+  it('a slow save closes only its own question', async () => {
+    football(running());
+    await start();
+    network.down = true;
+    let written = () => {};
+    disk.busy = new Promise((resolve) => (written = resolve));
+    await press('Dynamos: Yellow Card');
+    await press(/^9 Banda/);
+    await press('Cancel');
+    await press('CAPS: Yellow Card');
+    await act(async () => written());
+    await advance(20);
+    expect(button(/^Undo: Yellow Card, 9 Banda/)).toBeOnTheScreen();
+    expect(button(/^4 Sibanda/)).toBeOnTheScreen();
   });
 
   it('an assist is an optional third tap, saved together with the goal', async () => {
@@ -320,10 +398,38 @@ describe('taps', () => {
     await twice('Dynamos: Goal');
     await twice(/^9 Banda/);
     expect(events(server.applied)).toHaveLength(1);
+    await fireEvent.press(button('No assist'));
     // The last of a series of taps falls on the button below.
     await fireEvent.press(button('Dynamos: Goal'));
     expect(screen.queryByRole('button', { name: /^9 Banda/ })).toBeNull();
     expect(score('Dynamos 1, CAPS 0')).toBeOnTheScreen();
+  });
+
+  it('a double tap does not answer the next question', async () => {
+    const server = football(running());
+    await start();
+    const tap = async (name: string | RegExp, after: number) => {
+      await advance(after);
+      await fireEvent.press(button(name));
+    };
+    await tap('Dynamos: Substitution', 0);
+    await tap(/^7 Moyo/, 150);
+    expect(screen.getByText('Who goes off?')).toBeOnTheScreen();
+    await tap(/^7 Moyo/, 260);
+    await tap(/^10 Dube/, 150);
+    await advance(20);
+    expect(events(server.applied)).toEqual([]);
+    await tap(/^10 Dube/, 240);
+    await advance(20);
+    expect(events(server.applied)).toMatchObject([{ playerId: 'h7', secondaryPlayerId: 'h10' }]);
+    // Any question, not only about players.
+    await tap('End 1st half', 600);
+    await tap('Yes, end it', 150);
+    await advance(20);
+    expect(clocks(server.applied)).toEqual([]);
+    await tap('Yes, end it', 240);
+    await advance(20);
+    expect(clocks(server.applied)).toHaveLength(1);
   });
 
   it('a second tap before the question shows does not change the time', async () => {
@@ -337,6 +443,7 @@ describe('taps', () => {
       jest.setSystemTime(tapped + 400);
       props.onClick?.({ stopPropagation() {}, persist() {} });
     });
+    await advance(READ_MS);
     await press(/^9 Banda/);
     expect(events(await pending())).toMatchObject([{ at: tapped }]);
   });
@@ -346,9 +453,10 @@ describe('taps', () => {
     await start();
     await press('Dynamos: Goal');
     await press(/^9 Banda/);
-    await advance(500);
+    await press('No assist');
     await press('Dynamos: Goal');
     await press(/^7 Moyo/);
+    await press('No assist');
     expect(events(server.applied).map((e) => e.playerId)).toEqual(['h9', 'h7']);
     // And the other team at once.
     await press('CAPS: Goal');
@@ -520,6 +628,76 @@ describe('editing', () => {
     expect(screen.queryByRole('button', { name: /^10 Dube/ })).toBeNull();
   });
 
+  const LOGGED = { kind: 'event' as const, at: 0, period: 1, teamId: FOOTBALL.home.id };
+
+  it('stops when the action was removed meanwhile, on screen or only on the phone', async () => {
+    const server = football(running());
+    const open_ = async () => {
+      server.apply({ ...LOGGED, opId: 'web1', type: 'goal', playerId: 'h9', clockMs: MINUTE });
+      await start();
+      await press(/^Edit: Goal, 9 Banda/);
+      await press(/^Player: 9 Banda/);
+      await press(/^7 Moyo/);
+      for (const event of server.state.events) event.voided = true;
+      server.state.revision += 1;
+    };
+    await open_();
+    await act(async () => appState.change('background'));
+    await act(async () => appState.change('active'));
+    await advance(420);
+    expect(screen.getByText(/^Someone removed this action/)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    await press('Close');
+    await screen.unmount();
+
+    server.state.events.length = 0;
+    await open_();
+    // The phone has it, but no screen has read it yet.
+    const { store } = await boot();
+    const times = { sentAt: Date.now(), receivedAt: Date.now() };
+    await store.savePack('u1', 'o1', server.answer(), times);
+    await press('Save changes');
+    expect(screen.getByText(/^Someone removed this action/)).toBeOnTheScreen();
+    expect(await pending()).toEqual([]);
+    expect(server.applied.map((op) => op.opId)).toEqual(['web1', 'web1']);
+  });
+
+  it('checks both players again at the new minute', async () => {
+    const server = football(running(40));
+    const sub = { ...LOGGED, type: 'substitution' };
+    const at = (minutes: number) => ({ clockMs: minutes * MINUTE });
+    server.apply({ ...sub, opId: 's1', playerId: 'h7', secondaryPlayerId: 'h10', ...at(20) });
+    server.apply({ ...LOGGED, opId: 'g1', type: 'goal', playerId: 'h10', ...at(25) });
+    server.apply({ ...sub, opId: 's2', playerId: 'h9', secondaryPlayerId: 'h7', ...at(30) });
+    const before = server.applied.length;
+    await start();
+    await press(/^Edit: Goal, 10 Dube/);
+    await fireEvent.changeText(screen.getByLabelText('Minute'), '10');
+    await press('Save changes');
+    expect(alerts()[0]).toMatch(/^10 Dube could not do this in that minute/);
+    expect(server.applied).toHaveLength(before);
+    await press('Cancel');
+    await press(/^Edit: Substitution, 9 Banda/);
+    await fireEvent.changeText(screen.getByLabelText('Minute'), '10');
+    await press('Save changes');
+    expect(alerts()[0]).toMatch(/^7 Moyo could not come on in that minute/);
+    expect(server.applied).toHaveLength(before);
+    await fireEvent.changeText(screen.getByLabelText('Minute'), '29');
+    await press('Save changes');
+    expect(server.applied).toHaveLength(before + 2);
+  });
+
+  it('offers the bench for a card', async () => {
+    const server = football(running());
+    server.apply({ ...LOGGED, opId: 'y1', type: 'yellowCard', playerId: 'h9', clockMs: MINUTE });
+    await start();
+    await press(/^Edit: Yellow Card/);
+    await press(/^Player: 9 Banda/);
+    await press('10 Dube, On the bench');
+    await press('Save changes');
+    expect(server.state.events.at(-1)).toMatchObject({ type: 'yellowCard', playerId: 'h10' });
+  });
+
   it('removes an older action after a question, and logs nothing when nothing changed', async () => {
     football(running());
     await start();
@@ -621,6 +799,18 @@ describe('the clock', () => {
     expect(clockText()).toMatch(/^55:3/);
   });
 
+  it('is set as of when the time was entered, not when it was confirmed', async () => {
+    football(running(5));
+    await start();
+    await press('Set clock');
+    await fireEvent.changeText(screen.getByLabelText('Minutes'), '30');
+    await fireEvent.changeText(screen.getByLabelText('Seconds'), '00');
+    await press('Use this time');
+    await advance(20_000);
+    await press(/^Yes, set it/);
+    expect(clockText()).toMatch(/^30:2/);
+  });
+
   it('is set to the time left in netball', async () => {
     const server = netball(running(5));
     await start('/live', NETBALL);
@@ -689,6 +879,23 @@ describe('the phone', () => {
 });
 
 describe('sending', () => {
+  it('does not call a match up to date that could not be fetched', async () => {
+    football(running());
+    await start();
+    expect(screen.getByText('Up to date')).toBeOnTheScreen();
+    network.down = true;
+    await act(async () => appState.change('background'));
+    await act(async () => appState.change('active'));
+    await advance(100);
+    expect(screen.queryByText('Up to date')).toBeNull();
+    expect(screen.getByText('Nothing to send · may be out of date')).toBeOnTheScreen();
+    // An answer to what is sent brings the latest state too.
+    await goal();
+    network.down = false;
+    await advance(15_000);
+    expect(screen.getByText('Up to date')).toBeOnTheScreen();
+  });
+
   it('happens after each action, and then says so', async () => {
     const server = football(running());
     await start();
@@ -868,6 +1075,27 @@ describe('another phone', () => {
   });
 });
 
+it('a take-over that was cancelled while it was tried says nothing later', async () => {
+  football(running());
+  await start();
+  const holder = { message: 'scoring.takenOver', holderName: 'Farai Dube' };
+  network.on(SYNC, { status: 409, body: holder });
+  await goal();
+  await press('Take over');
+  expect(screen.getByText(/changes of the clock/)).toBeOnTheScreen();
+  let answer = () => {};
+  network.on(
+    SYNC,
+    () => new Promise((resolve) => (answer = () => resolve({ status: 409, body: holder }))),
+  );
+  await press('Yes, take over');
+  await press('Cancel');
+  await act(async () => answer());
+  await advance(20);
+  await press('Take over');
+  expect(screen.queryByText(/^That did not work/)).toBeNull();
+});
+
 describe('what the server refuses', () => {
   it('a rejected action is explained in words, with Dismiss', async () => {
     const server = football(running());
@@ -883,6 +1111,25 @@ describe('what the server refuses', () => {
     await press(/^Dismiss/);
     expect(screen.getByText('Up to date')).toBeOnTheScreen();
     expect(await (await boot()).store.problems(FOOTBALL.id)).toEqual([]);
+  });
+
+  it('names an action of a period that the sport does not have', async () => {
+    const server = football(running());
+    server.refuse = () => 'results.invalidPeriod';
+    await start();
+    const { store } = await boot();
+    await store.add('u1', FOOTBALL.id, {
+      kind: 'event',
+      type: 'goal',
+      teamId: FOOTBALL.home.id,
+      playerId: 'h9',
+      period: 0,
+      clockMs: 0,
+    });
+    await screen.unmount();
+    await open();
+    await press(/^Needs attention/);
+    expect(screen.getByText('Dynamos: Goal, 9 Banda')).toBeOnTheScreen();
   });
 
   it('has a general sentence for a reason that this version does not know', async () => {
@@ -1038,6 +1285,17 @@ describe('for everybody', () => {
     size.mockRestore();
   });
 
+  it('on a phone 320 points wide the longest action keeps its word whole', async () => {
+    football(running());
+    await start();
+    const label = 'Substitution';
+    const style = button(`Dynamos: ${label}`).props.style as { paddingHorizontal: number };
+    const column = (320 - 2 * 16 - 12) / 2;
+    // At the largest text with two columns; in bold the word is about 5.6 times its size wide.
+    const word = 5.6 * 17 * 1.15;
+    expect(column - 2 * (style.paddingHorizontal + 2)).toBeGreaterThanOrEqual(word);
+  });
+
   it('a change of the score is announced', async () => {
     football(running());
     await start();
@@ -1125,6 +1383,66 @@ describe('lineups', () => {
     expect(server.state.lineups.home.find((e) => e.playerId === 'h10')).toMatchObject({
       shirtNumber: 12,
       position: 'MID',
+    });
+  });
+
+  describe('of a player of both squads', () => {
+    /** Taps in the lineups of both teams, and what the match is then once all is sent. */
+    async function moved(at: { home: boolean; away: boolean }) {
+      const server = football();
+      const both = (id: string, name: string, n: number) => {
+        for (const side of ['home', 'away'] as const) {
+          if (!server.pack.squads[side].some((p) => p.playerId === id)) {
+            server.pack.squads[side].push({ playerId: id, name, shirtNumber: n, position: null });
+          }
+        }
+      };
+      both('h10', 'Dube', 10);
+      both('a5', 'Khumalo', 5);
+      await start('/lineups');
+      network.down = true;
+      const team = (name: string) => fireEvent.press(screen.getByRole('radio', { name }));
+      const [leave, enter] = [/On the bench$/, /Not in the lineup$/];
+      const tap = (name: string, state: RegExp) => press(new RegExp(`${name}.*${state.source}`));
+      if (at.home) {
+        await tap('Khumalo', enter);
+        await team('CAPS');
+        await tap('Khumalo', leave);
+        await team('Dynamos');
+      }
+      if (at.away) {
+        await tap('Dube', leave);
+        await team('CAPS');
+        await tap('Dube', enter);
+      }
+      await press('Save lineups');
+      const { store } = await boot();
+      const pack = await store.pack(FOOTBALL.id);
+      if (!pack) throw new Error('no pack');
+      const ops = await pending();
+      const { lineups } = project(definition, pack, ops);
+      const ids = (side: 'home' | 'away') => lineups[side].map((e) => e.playerId).sort();
+      return { ops, home: ids('home'), away: ids('away') };
+    }
+
+    it('the team that gives up the player is sent first', async () => {
+      const { home, away, ops } = await moved({ home: true, away: false });
+      expect(home).toEqual(['a5', 'h1', 'h10', 'h11', 'h7', 'h9']);
+      expect(away).toEqual(['a1', 'a4']);
+      expect(ops).toHaveLength(2);
+    });
+
+    it('also in the other direction', async () => {
+      const { home, away, ops } = await moved({ home: false, away: true });
+      expect(home).toEqual(['h1', 'h11', 'h7', 'h9']);
+      expect(away).toEqual(['a1', 'a4', 'a5', 'h10']);
+      expect(ops).toHaveLength(2);
+    });
+
+    it('and when two change places', async () => {
+      const { home, away } = await moved({ home: true, away: true });
+      expect(home).toEqual(['a5', 'h1', 'h11', 'h7', 'h9']);
+      expect(away).toEqual(['a1', 'a4', 'h10']);
     });
   });
 

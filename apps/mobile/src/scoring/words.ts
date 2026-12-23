@@ -8,8 +8,8 @@ import type { MatchView } from './useMatch';
 
 /** What an action is about; an event of the timeline has all of it. */
 type Told = Pick<LocalEvent, 'type' | 'side' | 'playerId' | 'secondaryPlayerId' | 'position'> & {
-  minute: number;
-  added: number;
+  /** Null when the sport has no such time. */
+  at: { minute: number; added: number } | null;
 };
 
 export interface Words {
@@ -20,12 +20,16 @@ export interface Words {
   position(key: string): string;
   /** "9 Banda" */
   player(side: Side, playerId: string): string;
+  /** The same for a player at hand. */
+  numbered(player: Player): string;
+  /** "Forward", or that they are on the bench; null when nothing is known. */
+  place(player: Player): string | null;
   /** "9 Banda, Forward" */
   playerInPlace(player: Player): string;
   /** "45+2'" */
   minute(at: { minute: number; added: number }): string;
   /** "Goal, 9 Banda, 45+2', assist: 7 Moyo" */
-  event(event: Told): string;
+  event(event: LocalEvent): string;
   period(period: number): string;
   /** What the server refused. */
   problem(problem: Problem): string;
@@ -39,6 +43,15 @@ function periodName(t: Translator, { periods: { count } }: SportDefinition, peri
   }
   if (count === 2) return t(period === 1 ? 'mobile.period.half1' : 'mobile.period.half2');
   return t(count === 4 ? 'mobile.period.quarter' : 'mobile.period.other', { number: period });
+}
+
+/** An operation that the server refused may have a time that the sport does not have. */
+function minuteOf(def: SportDefinition, at: { period?: number | null; clockMs: number }) {
+  try {
+    return matchMinute(def, at);
+  } catch {
+    return null;
+  }
 }
 
 /** The match in words, for the screen and for a screen reader alike. */
@@ -55,6 +68,19 @@ export function useWords(view: Pick<MatchView, 'match' | 'pack' | 'def'>): Words
         shirts.set(`${side} ${p.playerId}`, [number, p.name].filter((x) => x != null).join(' '));
       }
     }
+    const tell = (e: Told): string => {
+      const second = e.secondaryPlayerId && words.player(e.side, e.secondaryPlayerId);
+      const substitution = def.actions.find((a) => a.key === e.type)?.substitution;
+      return [
+        words.action(e.type),
+        e.playerId && words.player(e.side, e.playerId),
+        e.at && words.minute(e.at),
+        second && t(substitution ? 'mobile.live.on' : 'mobile.live.assist', { player: second }),
+        e.position && words.position(e.position),
+      ]
+        .filter(Boolean)
+        .join(', ');
+    };
     const words: Words = {
       team: (side) => fixture[side].name,
       score: t('mobile.live.score', {
@@ -72,30 +98,19 @@ export function useWords(view: Pick<MatchView, 'match' | 'pack' | 'def'>): Words
         return position ? t(position.labelKey) : key;
       },
       player: (side, id) => shirts.get(`${side} ${id}`) || t('mobile.player.unnamed'),
-      playerInPlace: ({ shirtNumber, name, position }) =>
-        [
-          [shirtNumber, name || t('mobile.player.unnamed')].filter((x) => x !== null).join(' '),
-          position && words.position(position),
-        ]
-          .filter(Boolean)
-          .join(', '),
+      numbered: ({ shirtNumber, name }) =>
+        [shirtNumber, name || t('mobile.player.unnamed')].filter((x) => x !== null).join(' '),
+      place({ on, position }) {
+        if (!on) return t('mobile.lineups.bench');
+        return position === null ? null : words.position(position);
+      },
+      playerInPlace: (player) =>
+        [words.numbered(player), words.place(player)].filter(Boolean).join(', '),
       minute: ({ minute, added }) =>
         added > 0
           ? t('mobile.live.minuteAdded', { minute, added })
           : t('mobile.live.minute', { minute }),
-      event(e) {
-        const second = e.secondaryPlayerId && words.player(e.side, e.secondaryPlayerId);
-        const substitution = def.actions.find((a) => a.key === e.type)?.substitution;
-        return [
-          words.action(e.type),
-          e.playerId && words.player(e.side, e.playerId),
-          words.minute(e),
-          second && t(substitution ? 'mobile.live.on' : 'mobile.live.assist', { player: second }),
-          e.position && words.position(e.position),
-        ]
-          .filter(Boolean)
-          .join(', ');
-      },
+      event: ({ minute, added, ...e }) => tell({ ...e, at: { minute, added } }),
       period: (period) => periodName(t, def, period),
       problem({ op }) {
         const sideOf = (teamId: string): Side => (teamId === fixture.home.id ? 'home' : 'away');
@@ -111,13 +126,13 @@ export function useWords(view: Pick<MatchView, 'match' | 'pack' | 'def'>): Words
           const side = sideOf(e.teamId);
           return t('mobile.live.actionFor', {
             team: words.team(side),
-            action: words.event({
+            action: tell({
               type: e.type,
               side,
               playerId: e.playerId ?? null,
               secondaryPlayerId: e.secondaryPlayerId ?? null,
               position: e.position ?? null,
-              ...matchMinute(def, e),
+              at: minuteOf(def, e),
             }),
           });
         };

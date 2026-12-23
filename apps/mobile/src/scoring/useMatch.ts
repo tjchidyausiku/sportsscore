@@ -2,6 +2,7 @@ import type { LocalEvent, LocalMatch, NewOp, Problem, StoredPack } from '@ss/sco
 import type { ScoringOp } from '@ss/sdk';
 import type { SportDefinition } from '@ss/sport-engine';
 import { createContext, useContext } from 'react';
+import type { OpenMatch } from './openMatch';
 import type { Closure } from './rules';
 
 /** How sending goes. Nothing in it stops the scoring. */
@@ -31,10 +32,15 @@ export interface MatchView {
   /** Why the match takes less than everything; null when it is open. */
   closure: Closure;
   /**
-   * Saves operations that belong together, all or none; they are on screen when it resolves.
-   * Rejects when the phone could not save them; `unsaved` says so too.
+   * Saves operations that belong together, all or none. They are on screen when it resolves
+   * with them. Rejects when the phone could not save them; `unsaved` says so too.
    */
-  act(...ops: NewOp[]): Promise<void>;
+  act(...ops: NewOp[]): Promise<readonly ScoringOp[]>;
+  /**
+   * Changes an event that was logged, or with null removes it. False, and nothing is saved,
+   * when it was voided meanwhile. Rejects as `act` does.
+   */
+  correct: OpenMatch['correct'];
   /** Voids `last`. Rejects as `act` does. */
   undo(): Promise<void>;
   /** What `undo` would take away now. */

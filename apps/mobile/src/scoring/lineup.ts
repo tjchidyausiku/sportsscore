@@ -1,10 +1,8 @@
-import type { LocalMatch, StoredPack } from '@ss/scoring';
+import { MAX_LINEUP, type LocalMatch, type StoredPack } from '@ss/scoring';
 import type { LineupEntryInput } from '@ss/sdk';
 import type { SportDefinition } from '@ss/sport-engine';
 import { otherSide, SIDES, type Side } from './rules';
 
-/** The API's limits. */
-const MAX_LINEUP = 60;
 const SHIRT = /^\d{1,3}$/;
 
 export type Part = 'starting' | 'bench' | 'out';
@@ -139,3 +137,24 @@ export function emptyBibs(def: SportDefinition, players: readonly DraftPlayer[])
 
 export const changedSides = (from: Draft, to: Draft): Side[] =>
   SIDES.filter((side) => !isSame(from[side], to[side]));
+
+/**
+ * The lineups to send, in order. The server takes them one at a time and refuses a player who
+ * is in the other team at that moment, so the team that gives a player up goes first. When both
+ * do, the home team first goes without the players it gets.
+ */
+export function lineupSteps(from: Draft, to: Draft): { side: Side; entries: LineupEntryInput[] }[] {
+  const step = (side: Side) => ({ side, entries: entriesOf(to[side]) });
+  const chosen = (players: readonly DraftPlayer[]) =>
+    new Set(entriesOf(players).map((e) => e.playerId));
+  const gets = (side: Side) => {
+    const others = chosen(from[otherSide(side)]);
+    return step(side).entries.some((e) => others.has(e.playerId));
+  };
+  const sides = changedSides(from, to);
+  if (sides.length < 2 || !gets('home')) return sides.map(step);
+  if (!gets('away')) return [step('away'), step('home')];
+  const others = chosen(from.away);
+  const without = step('home').entries.filter((e) => !others.has(e.playerId));
+  return [{ side: 'home', entries: without }, step('away'), step('home')];
+}

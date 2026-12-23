@@ -1,48 +1,28 @@
+import type { LocalEvent } from '@ss/scoring';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { usePalette } from '@/theme';
 import { Button, Text } from '@/ui';
-import { PlayerPicker } from './PlayerPicker';
-import { fieldAt, playersOf, voidOf } from './rules';
+import { AssistPicker } from './AssistPicker';
 import { useOnce } from './useOnce';
 import type { MatchView } from './useMatch';
 import type { Words } from './words';
 
 /** What was logged last, with Undo, and the assist that a goal may still get. */
 export function LastAction({ view, words }: { view: MatchView; words: Words }) {
-  const { match, pack, def, last, undone, act, undo } = view;
+  const { def, last, undone, undo } = view;
   const { t } = useI18n();
   const c = usePalette();
   const once = useOnce();
-  /** `seq` of the goal that is asked about. */
-  const [asking, setAsking] = useState<number | null>(null);
-  const [failed, setFailed] = useState(false);
+  /** The goal whose assist is asked for. */
+  const [asking, setAsking] = useState<LocalEvent | null>(null);
   if (!last && !undone) return null;
 
   const what = last && words.event(last);
   const action = def.actions.find((a) => a.key === last?.type);
   const takesAssist =
     action?.secondary === 'assist' && last?.playerId != null && last.secondaryPlayerId === null;
-
-  async function assist(secondaryPlayerId: string): Promise<void> {
-    if (!last) return;
-    const { type, side, playerId, period, clockMs } = last;
-    setFailed(false);
-    const saved = await once('assist', () =>
-      act(voidOf(last), {
-        kind: 'event',
-        type,
-        teamId: pack.fixture[side].id,
-        playerId: playerId ?? undefined,
-        secondaryPlayerId,
-        period,
-        clockMs,
-      }),
-    );
-    if (saved === true) setAsking(null);
-    if (saved === false) setFailed(true);
-  }
 
   return (
     <View style={{ gap: 8 }}>
@@ -59,7 +39,7 @@ export function LastAction({ view, words }: { view: MatchView; words: Words }) {
             <Button
               kind="secondary"
               label={t('mobile.live.addAssist')}
-              onPress={() => setAsking(last.seq)}
+              onPress={() => setAsking(last)}
             />
           )}
           <Button
@@ -70,22 +50,8 @@ export function LastAction({ view, words }: { view: MatchView; words: Words }) {
           />
         </View>
       )}
-      {last && asking === last.seq && (
-        <PlayerPicker
-          title={t('mobile.live.whoAssisted')}
-          text={what ?? undefined}
-          players={playersOf(pack, match, last.side, fieldAt(def, match, last, last)).filter(
-            (p) => p.on && p.playerId !== last.playerId,
-          )}
-          words={words}
-          onPick={(playerId) => void assist(playerId)}
-          empty={{ text: t('mobile.live.emptyField', { team: words.team(last.side) }) }}
-          error={failed ? t('mobile.live.unsaved') : null}
-          onCancel={() => {
-            setAsking(null);
-            setFailed(false);
-          }}
-        />
+      {asking && (
+        <AssistPicker view={view} words={words} goal={asking} onClose={() => setAsking(null)} />
       )}
     </View>
   );

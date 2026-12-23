@@ -10,12 +10,14 @@ export interface ButtonProps {
   /** Working on it: cannot be pressed again. */
   busy?: boolean;
   disabled?: boolean;
+  /** For a narrow place: leaves more room for a long word. */
+  compact?: boolean;
   /** For a screen reader, when the label alone does not say enough. */
   accessibilityLabel?: string;
 }
 
 export function Button(props: ButtonProps) {
-  const { label, onPress, kind = 'primary', busy = false, accessibilityLabel } = props;
+  const { label, onPress, kind = 'primary', busy = false, compact, accessibilityLabel } = props;
   const c = usePalette();
   const disabled = busy || (props.disabled ?? false);
   const [ground, ink] = {
@@ -37,7 +39,7 @@ export function Button(props: ButtonProps) {
         alignItems: 'center',
         justifyContent: 'center',
         gap: 8,
-        paddingHorizontal: 20,
+        paddingHorizontal: compact ? 8 : 20,
         paddingVertical: 12,
         borderRadius: 10,
         borderWidth: 2,

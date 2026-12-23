@@ -25,17 +25,17 @@ export function PlayerPicker(props: PlayerPickerProps) {
   const { title, text, players, words, onPick, none, empty, error, onCancel } = props;
   return (
     <ChoiceSheet title={title} text={text} error={error} onCancel={onCancel}>
+      {none && <ListRow title={none.label} onPress={none.onPress} />}
       {players.length === 0 && <Banner tone="info" text={empty.text} action={empty.action} />}
       {players.map((player) => (
         <ListRow
           key={player.playerId}
-          title={words.playerInPlace({ ...player, position: null })}
-          subtitle={player.position === null ? undefined : words.position(player.position)}
+          title={words.numbered(player)}
+          subtitle={words.place(player) ?? undefined}
           accessibilityLabel={words.playerInPlace(player)}
           onPress={() => onPick(player.playerId)}
         />
       ))}
-      {none && <ListRow title={none.label} onPress={none.onPress} />}
     </ChoiceSheet>
   );
 }

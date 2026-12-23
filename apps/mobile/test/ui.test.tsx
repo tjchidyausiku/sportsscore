@@ -7,7 +7,17 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { usePublicApi } from '@/api/public';
 import { I18nProvider } from '@/i18n';
 import { MatchRow } from '@/scoring/MatchRow';
-import { Banner, Button, ConfirmSheet, Empty, ListRow, Screen, TeamBadge, Text } from '@/ui';
+import {
+  Banner,
+  Button,
+  ConfirmSheet,
+  Empty,
+  ListRow,
+  QUIET_MS,
+  Screen,
+  TeamBadge,
+  Text,
+} from '@/ui';
 import { network } from './fakes';
 import { fixture, ORG } from './server';
 
@@ -108,6 +118,10 @@ it('asks with every choice, and cancels on the back button', async () => {
   expect(screen.getByRole('header', { name: 'Sure?' })).toBeOnTheScreen();
   expect(screen.getByRole('alert')).toHaveTextContent(/It failed/);
   expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+  // Nobody has read it yet.
+  await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+  expect(onCancel).not.toHaveBeenCalled();
+  await act(() => jest.advanceTimersByTimeAsync(QUIET_MS));
   await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
   expect(onCancel).toHaveBeenCalledTimes(1);
   const [modal] = screen.container.queryAll((element) => element.type === 'Modal');

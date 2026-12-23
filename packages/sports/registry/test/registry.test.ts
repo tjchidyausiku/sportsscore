@@ -35,6 +35,17 @@ describe('SPORTS', () => {
     ]);
   });
 
+  it('says which actions somebody on the bench can do too', () => {
+    expect(
+      SPORTS.list().map((s) => [s.key, s.actions.filter((a) => a.fromBench).map((a) => a.key)]),
+    ).toEqual([
+      ['basketball', ['foul']],
+      ['football', ['yellowCard', 'redCard']],
+      ['netball', []],
+      ['rugby', ['yellowCard', 'redCard']],
+    ]);
+  });
+
   it('every labelKey, nameKey and side label resolves to a non-empty en string', () => {
     const missing: string[] = [];
     for (const s of SPORTS.list()) {

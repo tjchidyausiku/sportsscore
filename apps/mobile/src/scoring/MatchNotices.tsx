@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useI18n, writeMoment } from '@/i18n';
 import { Banner, ConfirmSheet } from '@/ui';
 import type { Closure } from './rules';
@@ -58,15 +58,17 @@ function TakenOver({ sync, name }: { sync: SyncView; name: string }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const cancelled = useRef(false);
   const who = { name: name || t('mobile.sync.someone') };
 
   async function takeOver(): Promise<void> {
+    cancelled.current = false;
     setBusy(true);
     setFailed(false);
     await sync.takeOver();
     // When it worked, this banner is gone with its question.
     setBusy(false);
-    setFailed(true);
+    if (!cancelled.current) setFailed(true);
   }
   return (
     <>
@@ -84,6 +86,7 @@ function TakenOver({ sync, name }: { sync: SyncView; name: string }) {
         choices={[{ label: t('mobile.sync.takeOverYes'), busy, onPress: () => void takeOver() }]}
         cancelLabel={t('common.cancel')}
         onCancel={() => {
+          cancelled.current = true;
           setAsking(false);
           setFailed(false);
         }}

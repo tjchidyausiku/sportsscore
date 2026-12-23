@@ -25,11 +25,11 @@ type Side = 'home' | 'away';
 type Op<Kind extends ScoringOp['kind']> = Extract<ScoringOp, { kind: Kind }>;
 
 /** The limits of the API: beyond them it refuses the operation. */
-const MAX_EXTRA_PERIODS = 10;
+export const MAX_EXTRA_PERIODS = 10;
 const MAX_CLOCK_MS = 24 * 60 * 60 * 1000;
 const MAX_SIDE_VALUE = 99_999;
 const MAX_NAME = 80;
-const MAX_LINEUP = 60;
+export const MAX_LINEUP = 60;
 const MAX_SHIRT_NUMBER = 999;
 const MAX_PHONE_TIME = Date.UTC(2100, 0, 1);
 const ID = /^[A-Za-z0-9_-]{1,64}$/;

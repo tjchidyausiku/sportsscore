@@ -2,6 +2,7 @@ import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-rout
 import { router } from 'expo-router';
 import { Dimensions, StyleSheet } from 'react-native';
 import { boot } from '@/boot';
+import { QUIET_MS } from '@/ui';
 import { disk, network, phone, secure } from './fakes';
 import { fixture, ME, org, ORG, pack, secrets, serve } from './server';
 
@@ -37,6 +38,11 @@ async function open(url: string): Promise<void> {
 /** `renderRouter` adds this to `screen`, but not to its type. */
 const pathname = () => (screen as unknown as { getPathname(): string }).getPathname();
 const press = (name: string | RegExp) => fireEvent.press(screen.getByRole('button', { name }));
+/** For a question that has just appeared: it takes no answer before anybody could read it. */
+async function readAndPress(name: string): Promise<void> {
+  await act(() => jest.advanceTimersByTimeAsync(QUIET_MS + 50));
+  await press(name);
+}
 const alertText = async () =>
   within(await screen.findByRole('alert')).getByText(/./).props.children as string;
 
@@ -488,10 +494,10 @@ describe('signing out', () => {
     await open('/settings');
     await press('Log out');
     await screen.findByText(/^2 actions/);
-    await press('Send now');
+    await readAndPress('Send now');
     expect(screen.getByRole('button', { name: 'Delete them' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
-    await press('Cancel');
+    await readAndPress('Cancel');
     expect(screen.queryByText(/^2 actions/)).toBeNull();
     // Even an answer that says all was sent must not sign out any more.
     await act(async () => answer());
@@ -516,7 +522,7 @@ describe('signing out', () => {
     await press('Log out');
     await screen.findByText(/^1 action is/);
     disk.broken = /DELETE FROM match_users/;
-    await press('Delete them');
+    await readAndPress('Delete them');
     expect(await screen.findByText(/^You are not logged in/)).toBeOnTheScreen();
     expect(await alertText()).toMatch(/^This phone could not save or read/);
   });
@@ -538,7 +544,7 @@ describe('signing out', () => {
     for (const name of ['Send now', 'Delete them', 'Cancel']) {
       expect(screen.getByRole('button', { name })).toBeOnTheScreen();
     }
-    await press('Cancel');
+    await readAndPress('Cancel');
     expect(screen.queryByText(/^3 actions/)).toBeNull();
     expect(screen.getByText('Logged in as Rudo Moyo')).toBeOnTheScreen();
     expect(await (await boot()).store.unsentCount(ME.id)).toBe(3);
@@ -549,7 +555,7 @@ describe('signing out', () => {
     await open('/settings');
     await press('Log out');
     await screen.findByText(/^3 actions/);
-    await press('Send now');
+    await readAndPress('Send now');
     expect(await screen.findByText(/^You are not logged in/)).toBeOnTheScreen();
     expect(await (await boot()).store.unsentCount(ME.id)).toBe(0);
   });
@@ -560,7 +566,7 @@ describe('signing out', () => {
     await open('/settings');
     await press('Log out');
     await screen.findByText(/^1 action is/);
-    await press('Send now');
+    await readAndPress('Send now');
     expect(await alertText()).toMatch(/server could not be reached. You are still logged in/);
     expect(screen.getByRole('button', { name: 'Delete them' })).toBeEnabled();
     expect(await (await boot()).store.unsentCount(ME.id)).toBe(1);
@@ -572,7 +578,7 @@ describe('signing out', () => {
     await open('/settings');
     await press('Log out');
     await screen.findByText(/^2 actions/);
-    await press('Delete them');
+    await readAndPress('Delete them');
     expect(await screen.findByText(/^You are not logged in/)).toBeOnTheScreen();
     expect(network.sent('POST /orgs/*/scoring/fixtures/*/sync')).toEqual([]);
     expect(await (await boot()).store.unsentCount(ME.id)).toBe(0);

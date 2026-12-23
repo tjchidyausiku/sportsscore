@@ -1,10 +1,25 @@
-import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { KeyboardAvoidingView, Modal, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GAP, usePalette } from '@/theme';
 import { Text } from './Text';
 
+/**
+ * So long a new question takes no answer: a tap that comes sooner was meant for what was there
+ * before. Nobody has read it by then.
+ */
+export const QUIET_MS = 400;
+
 export interface SheetProps {
+  /** Names the question. Another title is another question. */
   title: string;
   children: ReactNode;
   /** The phone's back button. */
@@ -63,9 +78,16 @@ function Panel({ title, children, onClose }: SheetProps) {
   const { bottom } = useSafeAreaInsets();
   const setClose = useContext(Host);
   useEffect(() => setClose?.(onClose), [setClose, onClose]);
+  /** The question that has been there long enough. */
+  const [ready, setReady] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(title), QUIET_MS);
+    return () => clearTimeout(timer);
+  }, [title]);
   return (
     <View
       accessibilityViewIsModal
+      pointerEvents={ready === title ? 'auto' : 'none'}
       style={{
         maxHeight: '90%',
         borderTopLeftRadius: 16,
