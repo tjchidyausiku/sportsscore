@@ -33,8 +33,13 @@ export const MAX_COUNTED = 100_000;
 /** More than 50 ids and the longest slug take. */
 export const MAX_MESSAGE_BYTES = 8 * 1024;
 /**
- * What may wait for a client that reads slowly; over either it is cut off. A first
- * look at 50 full matches is some 600 kB, in 50 messages.
+ * Matches go into a client's queue up to this, or one of any size when it is empty: a
+ * basketball match can be 64 kB. The others wait as ids, and the client gets each as
+ * it is by then. So a slow client only sees fewer steps in between.
  */
-export const MAX_QUEUED_MESSAGES = 200;
-export const MAX_QUEUED_BYTES = 1024 * 1024;
+export const MAX_QUEUED_BYTES = 64 * 1024;
+/** A client that takes nothing of its queue for so long is cut off. */
+export const STALLED_MS = 30_000;
+/** Answers cannot wait like that: over either, a client asks much and reads nothing. */
+export const MAX_UNREAD_MESSAGES = 200;
+export const MAX_UNREAD_BYTES = 512 * 1024;

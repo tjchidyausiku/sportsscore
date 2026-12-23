@@ -4,6 +4,7 @@ interface WebSocketLike {
   on(event: string, listener: (data: Buffer) => void): void;
   send(frame: string): void;
   pause(): void;
+  resume(): void;
   terminate(): void;
   readyState: number;
 }
@@ -43,6 +44,7 @@ export function rawLive(port: number, headers: Record<string, string>) {
     matches: () => frames.filter((f) => f.startsWith('42["match"')).length,
     /** Reads nothing more, and so does not answer either. */
     pause: () => ws.pause(),
+    resume: () => ws.resume(),
     destroy: () => ws.terminate(),
   };
 }

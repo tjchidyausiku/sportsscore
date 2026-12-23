@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { connect, createServer, type AddressInfo, type Socket as TcpSocket } from 'node:net';
+import {
+  connect,
+  createServer,
+  type AddressInfo,
+  type Server,
+  type Socket as TcpSocket,
+} from 'node:net';
 import type { INestApplication } from '@nestjs/common';
 import { PrismaClient, type FixtureStatus } from '@ss/db';
 import Redis from 'ioredis';
+import type { Socket as ServerSocket } from 'socket.io';
 import request from 'supertest';
 import { io, type Socket } from '../../../packages/sdk/test/raw-socket';
 import { createLiveClient, type LiveMatch } from '../../../packages/sdk/src/live';
@@ -13,6 +20,7 @@ import {
   MAX_PENDING_PER_ADDRESS,
   MAX_PER_ADDRESS,
   MAX_PHONES_PER_ADDRESS,
+  MAX_QUEUED_BYTES,
   WATCHES_PER_ADDRESS,
   WATCHES_PER_CONNECTION,
   WATCHES_PER_PHONE,
@@ -692,34 +700,173 @@ describe('Live scores', () => {
       server.of('/').off('connection', count);
     });
 
-    it('a client that does not read is cut off, and holds up nobody', async () => {
-      const id = await newFixture();
-      const views = app.get(LiveViewService);
-      const build = views.build.bind(views);
-      jest.spyOn(views, 'build').mockImplementation(async (orgId, fixtureId) => {
-        const view = await build(orgId, fixtureId);
-        return view && { ...view, slug: 'x'.repeat(800_000) };
-      });
-      const [stuck, reader] = [await rawIn(), await rawIn()];
-      const { server } = app.get(LiveGateway);
-      for (const live of [stuck, reader]) {
-        live.watch(seed.slug, [id]);
-        await until('the first', () => live.matches() === 1);
+    describe('clients that are slower than the matches', () => {
+      type Conn = ServerSocket['conn'];
+      /** The connection that came in last. */
+      const connOf = (on: INestApplication): Conn => {
+        const all = [...on.get(LiveGateway).server.of('/').sockets.values()];
+        return all[all.length - 1]!.conn;
+      };
+      /** What waits in this process for a connection, in bytes. */
+      const queued = (conn: Conn): number => {
+        const { writeBuffer, transport } = conn as unknown as {
+          writeBuffer: { data?: string }[];
+          transport: { socket: { bufferedAmount: number } };
+        };
+        return writeBuffer.reduce(
+          (sum, { data }) => sum + (data?.length ?? 0),
+          transport.socket.bufferedAmount,
+        );
+      };
+      /** Makes every view this big. Real ones: football 10 kB, basketball 41 to 64 kB. */
+      const pad = (on: INestApplication, bytes: number) => {
+        const views = on.get(LiveViewService);
+        const build = views.build.bind(views);
+        jest.spyOn(views, 'build').mockImplementation(async (orgId, id) => {
+          const view = await build(orgId, id);
+          return view && { ...view, slug: 'x'.repeat(bytes) };
+        });
+      };
+      const matchesIn = (live: RawLive, from = 0) =>
+        live.frames
+          .slice(from)
+          .filter((f) => f.startsWith('42["match"'))
+          .map((f) => (JSON.parse(f.slice(2)) as [string, LiveMatch])[1]);
+
+      /**
+       * An app whose connections take so many bytes a second. Done where the app writes to
+       * its socket: in front of a slow proxy the system's buffers would take in megabytes.
+       */
+      async function onSlowLine(bytesPerSecond: number): Promise<INestApplication> {
+        const slow = await start();
+        (slow.getHttpServer() as Server).prependListener('connection', (tcp) => {
+          const write = tcp._write.bind(tcp);
+          tcp._write = (chunk: Buffer, encoding, done) =>
+            write(chunk, encoding, (err) => {
+              setTimeout(() => done(err), (chunk.length / bytesPerSecond) * 1000);
+            });
+          // Without it each chunk goes through `_write`.
+          tcp._writev = undefined;
+        });
+        return slow;
       }
-      const connections = server.engine.clientsCount;
-      stuck.pause();
-      await until(
-        'the cut',
-        () => {
-          app.get(LivePublisher).changed(seed.orgId, id);
-          return server.engine.clientsCount === connections - 1;
-        },
-        15_000,
-      );
-      const before = reader.matches();
-      app.get(LivePublisher).changed(seed.orgId, id);
-      await until('the next', () => reader.matches() > before);
-      expect(reader.closed()).toBe(false);
+
+      it('a phone with 50 big matches on a slow line gets them all, and the last score', async () => {
+        const slow = await onSlowLine(10_000_000 / 8);
+        pad(slow, 60_000);
+        const ids = await Promise.all(Array.from({ length: 50 }, () => newFixture()));
+        const live = await rawIn(slow);
+        const conn = connOf(slow);
+        let most = 0;
+        const sampling = setInterval(() => (most = Math.max(most, queued(conn))), 1);
+        live.watch(seed.slug, ids);
+        await until('the first', () => live.matches() > 0);
+        // Scored while the first look is still on its way: one it has, and some it waits for.
+        const scored = [matchesIn(live)[0]!.fixture.id, ...ids.slice(-3)];
+        for (let goals = 0; goals < 3; goals++) {
+          for (const id of scored) await sync(id, [clock(), goal()], slow);
+        }
+        const last = () => new Map(matchesIn(live).map((m) => [m.fixture.id, m]));
+        await until(
+          'all, and the last scores',
+          () => {
+            expect(live.closed()).toBe(false);
+            if (live.matches() < 50) return false;
+            const now = last();
+            return now.size === 50 && scored.every((id) => score(now.get(id))?.[0] === 3);
+          },
+          20_000,
+        );
+        clearInterval(sampling);
+        // Never an older one after a newer one.
+        for (const id of scored) {
+          const revisions = matchesIn(live)
+            .filter((m) => m.fixture.id === id)
+            .map((m) => m.fixture.revision);
+          expect(revisions).toEqual([...revisions].sort((a, b) => a - b));
+        }
+        // Little more than one message at a time, and nothing twice without a change.
+        expect(most).toBeLessThan(MAX_QUEUED_BYTES + 10_000);
+        expect(live.matches()).toBeLessThanOrEqual(50 + 3 * scored.length);
+        await stop(slow);
+      });
+
+      it('what is unwatched while it waits is not sent', async () => {
+        const slow = await onSlowLine(10_000_000 / 8);
+        pad(slow, 60_000);
+        const ids = await Promise.all(Array.from({ length: 12 }, () => newFixture()));
+        const live = await rawIn(slow);
+        live.watch(seed.slug, ids);
+        await until('the first', () => live.matches() > 0);
+        const [keep = '', ...rest] = ids.slice(-4);
+        live.send(
+          `4299${JSON.stringify(['unwatch', { fixtureIds: ids.filter((id) => id !== keep) }])}`,
+        );
+        await until('the answer', () => live.got('4399'));
+        const from = live.frames.findIndex((f) => f.startsWith('4399'));
+        await until('the one it keeps', () => matchesIn(live).some((m) => m.fixture.id === keep));
+        // Every other build that was under way is over by the time this one has come.
+        await sync(keep, [clock(), goal()], slow);
+        await until('the goal', () => matchesIn(live).some((m) => score(m)?.[0] === 1));
+        const after = matchesIn(live, from).map((m) => m.fixture.id);
+        expect(after.filter((id) => rest.includes(id))).toEqual([]);
+        await stop(slow);
+      });
+
+      it('one that does not read is cut off, whatever it sends, and holds up nobody', async () => {
+        // The gateway reads it from here each time.
+        jest.replaceProperty(
+          jest.requireActual<{ STALLED_MS: number }>('../src/live/limits'),
+          'STALLED_MS',
+          1000,
+        );
+        const big = 800_000;
+        pad(app, big);
+        const id = await newFixture();
+        const reader = await rawIn();
+        const stuck = await rawIn();
+        const conn = connOf(app);
+        for (const live of [stuck, reader]) {
+          live.watch(seed.slug, [id]);
+          await until('the first', () => live.matches() === 1);
+        }
+        stuck.pause();
+        let most = 0;
+        await until(
+          'the cut',
+          () => {
+            app.get(LivePublisher).changed(seed.orgId, id);
+            stuck.send('42["unwatch",{"fixtureIds":[]}]');
+            most = Math.max(most, queued(conn));
+            return conn.readyState === 'closed';
+          },
+          15_000,
+        );
+        // One message may be over the limit, but not two.
+        expect(most).toBeLessThan(big + 10_000);
+        const before = reader.matches();
+        app.get(LivePublisher).changed(seed.orgId, id);
+        await until('the next', () => reader.matches() > before);
+        expect(reader.closed()).toBe(false);
+      });
+
+      it('a replaced connection is told so, also while a match is on its way to it', async () => {
+        pad(app, 8_000_000);
+        const id = await newFixture();
+        const phone = { 'x-device': await register() };
+        const oldest = await rawIn(app, phone);
+        const conn = connOf(app);
+        oldest.watch(seed.slug, [id]);
+        await until('the first', () => oldest.matches() === 1);
+        oldest.pause();
+        app.get(LivePublisher).changed(seed.orgId, id);
+        await until('one on its way', () => queued(conn) > 0);
+        for (let i = 0; i < 3; i++) await rawIn(app, phone);
+        oldest.resume();
+        await until('the end', oldest.closed);
+        expect(oldest.got('41')).toBe('41');
+        expect(app.get(LiveGateway).phones.count(phone['x-device'].split('.')[0]!)).toBe(3);
+      });
     });
 
     it('answers pile up no more than matches do', async () => {

@@ -23,9 +23,11 @@ import {
   MAX_PER_PHONE,
   MAX_PHONES_PER_ADDRESS,
   MAX_QUEUED_BYTES,
-  MAX_QUEUED_MESSAGES,
+  MAX_UNREAD_BYTES,
+  MAX_UNREAD_MESSAGES,
   MAX_WATCHED,
   PHONE_WATCHES_PER_ADDRESS,
+  STALLED_MS,
   WATCH_WINDOW_MS,
   WATCHES_PER_ADDRESS,
   WATCHES_PER_CONNECTION,
@@ -73,12 +75,23 @@ interface Client {
   /** The one socket it may ever have, from the moment it asks for it. */
   socket: LiveSocket | null;
   watchCalls: Windows;
+  /** Matches it still needs, for which its queue had no room. The longest waiting comes first. */
+  waiting: Set<string>;
+  /** The one of those that is being built for it now. */
+  fetching: string | null;
 }
 
 /** What waits to be sent: with Engine.IO, and with the websocket below it. */
 interface Queues {
   writeBuffer: readonly { data?: { length: number } }[];
   transport: { socket?: { bufferedAmount: number } };
+}
+function queuedBytes(conn: Connection): number {
+  const { writeBuffer, transport } = conn as unknown as Queues;
+  return writeBuffer.reduce(
+    (sum, { data }) => sum + (data?.length ?? 0),
+    transport.socket?.bufferedAmount ?? 0,
+  );
 }
 
 /** A match somebody in this process watches. */
@@ -208,6 +221,7 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
     if (!asked.success) return { error: INVALID_WATCH };
     for (const id of asked.data.fixtureIds) {
       socket.data.wanted?.delete(id);
+      this.clients.get(socket.conn)?.waiting.delete(id);
       void socket.leave(roomOf(id));
     }
     return OK;
@@ -220,11 +234,30 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
       return;
     }
     const watchCalls = new Windows(WATCH_WINDOW_MS, 1);
-    this.clients.set(conn, { address, phone: null, socket: null, watchCalls });
-    // Its answers wait for it too, whatever it asks.
-    conn.on('packet', () => this.cutIfBehind(conn));
+    this.clients.set(conn, {
+      address,
+      phone: null,
+      socket: null,
+      watchCalls,
+      waiting: new Set(),
+      fetching: null,
+    });
+    conn.on('packet', () => this.cutIfUnread(conn));
+    // Engine.IO hands over all that waits (`flush`), and more only once that is gone (`ready`).
+    let stalled: NodeJS.Timeout | undefined;
+    conn.on('flush', () => {
+      clearTimeout(stalled);
+      stalled = setTimeout(() => this.cut(conn), STALLED_MS);
+    });
+    conn.transport.on('ready', () => {
+      // Engine.IO heard it first, and may have handed over the next.
+      if (!conn.transport.writable) return;
+      clearTimeout(stalled);
+      this.catchUp(conn);
+    });
     const tcp = conn.request.socket;
     conn.once('close', () => {
+      clearTimeout(stalled);
       this.clients.delete(conn);
       for (const slots of [this.pending, this.phoneAddresses, this.addresses, this.phones]) {
         slots.release(conn);
@@ -271,8 +304,10 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
   private replace(oldest: Connection): void {
     // If it is alive after all, this makes it wait before it comes back.
     this.clients.get(oldest)?.socket?.disconnect();
-    oldest.close(true);
     this.phones.release(oldest);
+    // Once that has gone out, if it does soon.
+    oldest.close();
+    setTimeout(() => this.cut(oldest), CLOSE_GRACE_MS).unref();
   }
 
   private cut(conn: Connection): void {
@@ -280,12 +315,12 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
     conn.request.socket.destroy();
   }
 
-  /** Ends a connection that takes in too slowly what we send, which would fill our memory. */
-  private cutIfBehind(conn: Connection): void {
-    const { writeBuffer, transport } = conn as unknown as Queues;
-    let bytes = transport.socket?.bufferedAmount ?? 0;
-    for (const { data } of writeBuffer) bytes += data?.length ?? 0;
-    if (writeBuffer.length > MAX_QUEUED_MESSAGES || bytes > MAX_QUEUED_BYTES) this.cut(conn);
+  /** Ends a connection that keeps asking and does not read the answers. */
+  private cutIfUnread(conn: Connection): void {
+    const { writeBuffer } = conn as unknown as Queues;
+    if (writeBuffer.length > MAX_UNREAD_MESSAGES || queuedBytes(conn) > MAX_UNREAD_BYTES) {
+      this.cut(conn);
+    }
   }
 
   /** Counts a call of `watch`: for the connection, then for whoever is behind it. */
@@ -333,6 +368,7 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
     const room = roomOf(fixtureId);
     if (!this.server.of('/').adapter.rooms.has(room)) {
       this.watched.delete(fixtureId);
+      this.fetched(fixtureId, match.joined);
       return;
     }
     const { joined, changed } = match;
@@ -345,15 +381,64 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
       this.warn('a live match could not be read', err);
       for (const socket of joined) match.joined.add(socket);
       match.changed ||= changed;
+      // It comes with the next attempt. Meanwhile they can have others.
+      this.fetched(fixtureId, joined);
       throw err;
     }
-    if (view === null || this.closing) return;
+    if (view !== null && !this.closing) {
+      this.deliver(view, changed ? this.watchersOf(room) : [...joined]);
+    }
+    this.fetched(fixtureId, joined);
+  }
+
+  private watchersOf(room: string): LiveSocket[] {
     const { adapter, sockets } = this.server.of('/');
-    const watchers = [...(adapter.rooms.get(room) ?? [])].flatMap((id) => sockets.get(id) ?? []);
-    for (const { conn } of changed ? watchers : joined) this.cutIfBehind(conn);
-    const to = changed ? room : [...joined].filter((s) => s.rooms.has(room)).map((s) => s.id);
+    return [...(adapter.rooms.get(room) ?? [])].flatMap((id) => sockets.get(id) ?? []);
+  }
+
+  /** Sends the match to those whose queue has room. For the others it is noted. */
+  private deliver(view: LiveMatch, watchers: readonly LiveSocket[]): void {
+    const { id } = view.fixture;
+    let size: number | undefined;
+    const to: string[] = [];
+    for (const socket of watchers) {
+      const client = this.clients.get(socket.conn);
+      if (!client || !socket.rooms.has(roomOf(id))) continue;
+      const queued = queuedBytes(socket.conn);
+      if (queued === 0 || queued + (size ??= JSON.stringify(view).length) <= MAX_QUEUED_BYTES) {
+        client.waiting.delete(id);
+        to.push(socket.id);
+      } else {
+        client.waiting.add(id);
+      }
+    }
     // Encoded once, however many get it. An empty list would mean everybody.
     if (to.length > 0) this.server.to(to).emit('match', view);
+  }
+
+  /** Has the next match built that a client waits for, once its queue is empty. */
+  private catchUp(conn: Connection): void {
+    const client = this.clients.get(conn);
+    if (!client?.socket || client.fetching !== null || queuedBytes(conn) > 0) return;
+    const [id] = client.waiting;
+    const match = id === undefined ? undefined : this.watched.get(id);
+    // It watches all it waits for, so there is one.
+    if (id === undefined || !match) return;
+    client.waiting.delete(id);
+    client.fetching = id;
+    // As if it had just joined: built anew, together with whoever else needs it.
+    match.joined.add(client.socket);
+    match.builds.request();
+  }
+
+  /** A build for these sockets is over, whatever came of it. */
+  private fetched(fixtureId: string, sockets: Iterable<LiveSocket>): void {
+    for (const { conn } of sockets) {
+      const client = this.clients.get(conn);
+      if (client?.fetching !== fixtureId) continue;
+      client.fetching = null;
+      this.catchUp(conn);
+    }
   }
 
   /** Once a minute. Only the kind of error: its message could quote what was sent. */

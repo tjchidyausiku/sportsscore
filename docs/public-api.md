@@ -483,8 +483,13 @@ connections and 30,000 `watch` messages a minute for each address together. When
 phone opens a fourth connection, its oldest one is ended.
 
 A message to us can be 8 kB at most. Each connection has one Socket.IO session, in
-the main namespace: open a new connection rather than joining again. Read what we
-send: a connection for which more than 1 MB or 200 messages are waiting is closed.
+the main namespace: open a new connection rather than joining again.
+
+**Slow connections.** When you read more slowly than matches change, we keep back
+what does not fit and send each of those matches as it is once there is room. You
+may miss steps in between, never the latest state. A connection that takes nothing
+for 30 seconds is closed, and so is one that keeps sending messages without
+reading the answers.
 
 ## Widgets
 
