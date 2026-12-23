@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Prisma } from '@ss/db';
 import type { SportRegistry } from '@ss/sport-engine';
+import { markIfAgeGroup } from '../club/age-group';
 import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, invalid, lockFixture, PLAYER_NOT_FOUND } from '../competitions/common';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
@@ -103,6 +104,7 @@ export class EventsService {
         const found = await tx.player.count({ where: { id: { in: distinct } } });
         if (found !== distinct.length) throw notFound(PLAYER_NOT_FOUND);
 
+        await markIfAgeGroup(tx, dto.teamId, distinct);
         const last = await tx.matchEvent.aggregate({
           where: { fixtureId },
           _max: { seq: true },

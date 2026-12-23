@@ -61,6 +61,7 @@ const PRIVATE_FIELDS = [
   'dateOfBirth',
   'photoUrl',
   'hiddenFromPublic',
+  'wasInAgeGroupTeam',
   'createdAt',
   'updatedAt',
   'archivedAt',

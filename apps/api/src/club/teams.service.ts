@@ -4,6 +4,7 @@ import type { SportRegistry } from '@ss/sport-engine';
 import { bumpDivisions, enqueueBumped } from '../matches/results-version';
 import { StandingsQueueService } from '../matches/standings-queue.service';
 import { requireSport, SPORT_REGISTRY } from '../sports/sport-registry.provider';
+import { isAgeGroup, lockTeamAgeGroup, markLinkedPlayers } from './age-group';
 import { audit, fieldNames, isId, notFound, prismaCode, type ClubCtx } from './common';
 import type { CreateTeamDto, ListTeamsQuery, UpdateTeamDto } from './dto';
 
@@ -140,7 +141,12 @@ export class TeamsService {
             entries.map((e) => e.divisionId),
           );
         }
+        const before = dto.ageGroup === undefined ? null : await lockTeamAgeGroup(tx, id);
         const updated = await tx.team.update({ where: { id }, data });
+        // Whoever is linked to a team that has, or just had, an age group stays marked.
+        if (before !== null && (isAgeGroup(before) || isAgeGroup(updated.ageGroup))) {
+          await markLinkedPlayers(tx, id);
+        }
         await audit(tx, ctx, 'team.update', 'Team', id, { fields: fieldNames(data) });
         return { row: updated, bumped: raised };
       });

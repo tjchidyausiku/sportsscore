@@ -118,7 +118,7 @@ export class PublicTeamsService {
   }
 
   /**
-   * The players who may be named, by shirt number, then name. A team in several
+   * The players who may be named and are not archived, by shirt number, then name. A team in several
    * competitions has a squad in each: every player is listed once, as in the
    * first of `seasonIds` that has them.
    */
@@ -128,7 +128,7 @@ export class PublicTeamsService {
     seasonIds: readonly string[],
   ): Promise<PublicSquadMember[]> {
     const members = await site.db.squadMember.findMany({
-      where: { teamId, seasonId: { in: [...seasonIds] } },
+      where: { teamId, seasonId: { in: [...seasonIds] }, player: { archivedAt: null } },
       select: { seasonId: true, playerId: true, shirtNumber: true, position: true },
     });
     members.sort((a, b) => seasonIds.indexOf(a.seasonId) - seasonIds.indexOf(b.seasonId));

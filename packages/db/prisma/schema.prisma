@@ -256,20 +256,23 @@ model Team {
 }
 
 model Player {
-  id               String       @id @default(cuid())
-  organisationId   String
-  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  firstName        String
-  lastName         String
-  displayName      String?
-  dateOfBirth      DateTime?    @db.Date
-  gender           PlayerGender
-  photoUrl         String?
+  id                String       @id @default(cuid())
+  organisationId    String
+  organisation      Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  firstName         String
+  lastName          String
+  displayName       String?
+  dateOfBirth       DateTime?    @db.Date
+  gender            PlayerGender
+  photoUrl          String?
   // Never name this player on public pages, whatever the organisation allows.
-  hiddenFromPublic Boolean      @default(false)
-  archivedAt       DateTime?    @db.Timestamptz(3)
-  createdAt        DateTime     @default(now()) @db.Timestamptz(3)
-  updatedAt        DateTime     @updatedAt @db.Timestamptz(3)
+  hiddenFromPublic  Boolean      @default(false)
+  // Private and never cleared: was ever linked to an age-group team (squad, lineup
+  // or match event). Without a date of birth such a player is not named publicly.
+  wasInAgeGroupTeam Boolean      @default(false)
+  archivedAt        DateTime?    @db.Timestamptz(3)
+  createdAt         DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
 
   squadMembers     SquadMember[]
   lineupEntries    LineupEntry[]

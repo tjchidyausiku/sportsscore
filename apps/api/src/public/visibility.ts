@@ -1,4 +1,5 @@
 import { localParts } from '@ss/core';
+import { isAgeGroup } from '../club/age-group';
 import type { PublicSiteCtx } from './public-site.guard';
 import type { NamePlayer, PublicPlayer } from './views';
 
@@ -8,16 +9,17 @@ const ADULT_AGE = 18;
  * Whether a player may be named on public pages. This is the only place that
  * decides it. Never while the organisation does not show players, for a player it
  * hides, or before their 18th birthday. Without a date of birth, only when the
- * player was never in an age-group team: no squad membership in, lineup entry for
- * or match event for a team with an age group, in any season. `today` is
+ * player was never in an age-group team: neither marked as such
+ * (`wasInAgeGroupTeam`, which outlives the rows it came from) nor now in a squad,
+ * lineup or match event of a team with an age group, in any season. `today` is
  * YYYY-MM-DD in the organisation's timezone.
  */
 export function isPubliclyNamed(
-  player: { dateOfBirth: Date | null; hiddenFromPublic: boolean },
+  player: { dateOfBirth: Date | null; hiddenFromPublic: boolean; wasInAgeGroupTeam: boolean },
   ctx: { showPlayers: boolean; inAgeGroupTeam: boolean; today: string },
 ): boolean {
   if (!ctx.showPlayers || player.hiddenFromPublic) return false;
-  if (player.dateOfBirth === null) return !ctx.inAgeGroupTeam;
+  if (player.dateOfBirth === null) return !player.wasInAgeGroupTeam && !ctx.inAgeGroupTeam;
   return ageOn(player.dateOfBirth, ctx.today) >= ADULT_AGE;
 }
 
@@ -39,48 +41,23 @@ export async function loadPublicPlayers(
   playerIds: readonly (string | null)[],
 ): Promise<NamePlayer> {
   const ids = [...new Set(playerIds.filter((id) => id !== null))];
-  if (ids.length === 0) return () => null;
+  if (!site.showPlayers || ids.length === 0) return () => null;
 
-  // Any season and any team, archived or not. By the row's own team: playing
-  // against an age-group team does not count.
-  const forAgeGroup = { team: { ageGroup: { not: '' } } };
-  const ageGroup = { select: { ageGroup: true } };
-  const [players, memberships, lineups, events] = await Promise.all([
-    site.db.player.findMany({
-      where: { id: { in: ids } },
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        displayName: true,
-        dateOfBirth: true,
-        hiddenFromPublic: true,
-      },
-    }),
-    site.db.squadMember.findMany({
-      where: { playerId: { in: ids }, ...forAgeGroup },
-      select: { playerId: true, team: ageGroup },
-    }),
-    // A lineup may hold players of no squad, and an event players of no lineup.
-    site.db.lineupEntry.findMany({
-      where: { playerId: { in: ids }, ...forAgeGroup },
-      select: { playerId: true, team: ageGroup },
-    }),
-    // Voided events count too: when in doubt, no name.
-    site.db.matchEvent.findMany({
-      where: {
-        OR: [{ playerId: { in: ids } }, { secondaryPlayerId: { in: ids } }],
-        ...forAgeGroup,
-      },
-      select: { playerId: true, secondaryPlayerId: true, team: ageGroup },
-    }),
-  ]);
-  const inAgeGroup = new Set(
-    [...memberships, ...lineups, ...events]
-      .filter((row) => row.team.ageGroup.trim() !== '')
-      .flatMap((row) =>
-        'secondaryPlayerId' in row ? [row.playerId, row.secondaryPlayerId] : [row.playerId],
-      ),
+  const players = await site.db.player.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      displayName: true,
+      dateOfBirth: true,
+      hiddenFromPublic: true,
+      wasInAgeGroupTeam: true,
+    },
+  });
+  const inAgeGroup = await inAgeGroupTeams(
+    site,
+    players.filter((p) => p.dateOfBirth === null).map((p) => p.id),
   );
   const { date: today } = localParts(new Date(), site.timezone);
 
@@ -91,4 +68,40 @@ export async function loadPublicPlayers(
     named.set(p.id, { id: p.id, name: p.displayName || `${p.firstName} ${p.lastName}` });
   }
   return (id) => (id === null ? null : (named.get(id) ?? null));
+}
+
+/** Which of the players a squad, lineup or event links to an age-group team now. */
+async function inAgeGroupTeams(
+  site: PublicSiteCtx,
+  ids: readonly string[],
+): Promise<ReadonlySet<string | null>> {
+  if (ids.length === 0) return new Set();
+  // Any season and any team, archived or not. By the row's own team: playing
+  // against an age-group team does not count.
+  const forAgeGroup = { team: { ageGroup: { not: '' } } };
+  const ageGroup = { select: { ageGroup: true } };
+  const among = { in: [...ids] };
+  const [memberships, lineups, events] = await Promise.all([
+    site.db.squadMember.findMany({
+      where: { playerId: among, ...forAgeGroup },
+      select: { playerId: true, team: ageGroup },
+    }),
+    // A lineup may hold players of no squad, and an event players of no lineup.
+    site.db.lineupEntry.findMany({
+      where: { playerId: among, ...forAgeGroup },
+      select: { playerId: true, team: ageGroup },
+    }),
+    // Voided events count too: when in doubt, no name.
+    site.db.matchEvent.findMany({
+      where: { OR: [{ playerId: among }, { secondaryPlayerId: among }], ...forAgeGroup },
+      select: { playerId: true, secondaryPlayerId: true, team: ageGroup },
+    }),
+  ]);
+  return new Set(
+    [...memberships, ...lineups, ...events]
+      .filter((row) => isAgeGroup(row.team.ageGroup))
+      .flatMap((row) =>
+        'secondaryPlayerId' in row ? [row.playerId, row.secondaryPlayerId] : [row.playerId],
+      ),
+  );
 }

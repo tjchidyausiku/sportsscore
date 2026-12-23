@@ -9,9 +9,10 @@ function named(
   dateOfBirth: string | null,
   inAgeGroupTeam: boolean,
   today = TODAY,
+  wasInAgeGroupTeam = false,
 ): boolean {
   return isPubliclyNamed(
-    { dateOfBirth: day(dateOfBirth), hiddenFromPublic },
+    { dateOfBirth: day(dateOfBirth), hiddenFromPublic, wasInAgeGroupTeam },
     { showPlayers, inAgeGroupTeam, today },
   );
 }
@@ -33,6 +34,14 @@ describe('isPubliclyNamed', () => {
   });
 
   it.each([
+    [null, false],
+    ['1990-01-01', true],
+    ['2014-01-01', false],
+  ])('marked as once in an age-group team, born %s -> %s', (born, expected) => {
+    expect(named(true, false, born, false, TODAY, true)).toBe(expected);
+  });
+
+  it.each([
     ['2026-02-28', false],
     ['2026-03-01', true],
     ['2028-02-28', true],
@@ -45,7 +54,7 @@ describe('isPubliclyNamed', () => {
     for (const dateOfBirth of [new Date(NaN), new Date('+010000-01-01T00:00:00.000Z')]) {
       expect(
         isPubliclyNamed(
-          { dateOfBirth, hiddenFromPublic: false },
+          { dateOfBirth, hiddenFromPublic: false, wasInAgeGroupTeam: false },
           { showPlayers: true, inAgeGroupTeam: false, today: TODAY },
         ),
       ).toBe(false);

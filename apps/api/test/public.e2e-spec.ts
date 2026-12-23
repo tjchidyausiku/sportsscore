@@ -9,6 +9,7 @@ import { StandingsQueueService } from '../src/matches/standings-queue.service';
 import { PublicMatchesService } from '../src/public/public-matches.service';
 import type { PublicSiteCtx } from '../src/public/public-site.guard';
 import { PublicSitesService } from '../src/public/public-sites.service';
+import { loadPublicPlayers } from '../src/public/visibility';
 import { bearer, listRoutes, registerUser, uniqueSlug, type RegisteredUser } from './helpers';
 
 const NOT_FOUND = { message: 'sites.notFound' };
@@ -418,6 +419,40 @@ describe('Public API', () => {
         },
       });
 
+    /** A site whose database queries are counted. */
+    function countingSite(showPlayers = true) {
+      const counting = new PrismaClient({
+        datasourceUrl: process.env.DATABASE_URL,
+        log: [{ emit: 'event', level: 'query' }],
+      });
+      let queries = 0;
+      // Prisma checks an idle connection with a SELECT 1 of its own.
+      counting.$on('query', (e) => {
+        if (!/^\s*SELECT 1\s*;?\s*$/i.test(e.query)) queries++;
+      });
+      const site: PublicSiteCtx = {
+        db: tenantScoped(counting, orgId),
+        orgId,
+        slug,
+        timezone: 'Africa/Harare',
+        showPlayers,
+      };
+      /** Query events arrive after the answer: waits until no more of them come in. */
+      const settled = async (): Promise<number> => {
+        for (let last = -1; last !== queries;) {
+          last = queries;
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        return queries;
+      };
+      const queriesOf = async (work: () => Promise<unknown>): Promise<number> => {
+        const before = await settled();
+        await work();
+        return (await settled()) - before;
+      };
+      return { site, queriesOf, close: () => counting.$disconnect() };
+    }
+
     const read = async <T>(path: string): Promise<T> =>
       (await http().get(`${url()}${path}`).expect(200)).body as T;
     const missing = async (path: string): Promise<unknown> =>
@@ -634,24 +669,9 @@ describe('Public API', () => {
       });
 
       it('asks the database the same number of times for one match as for many', async () => {
-        const counting = new PrismaClient({
-          datasourceUrl: process.env.DATABASE_URL,
-          log: [{ emit: 'event', level: 'query' }],
-        });
-        let queries = 0;
-        counting.$on('query', () => queries++);
-        const site: PublicSiteCtx = {
-          db: tenantScoped(counting, orgId),
-          orgId,
-          slug,
-          timezone: 'Africa/Harare',
-          showPlayers: true,
-        };
-        const count = async (): Promise<number> => {
-          queries = 0;
-          await app.get(PublicMatchesService).list(site, { limit: '100' });
-          return queries;
-        };
+        const { site, queriesOf, close } = countingSite();
+        const count = () =>
+          queriesOf(() => app.get(PublicMatchesService).list(site, { limit: '100' }));
         try {
           await addFixture('2026-07-02T13:00:00Z');
           await count();
@@ -668,7 +688,7 @@ describe('Public API', () => {
           }
           expect(await count()).toBe(one);
         } finally {
-          await counting.$disconnect();
+          await close();
         }
       });
     });
@@ -902,6 +922,39 @@ describe('Public API', () => {
             },
           ],
         });
+      });
+
+      it('an archived player leaves the squad but stays in past lineups and events', async () => {
+        const id = await addFixture('2026-06-01T13:00:00Z', { status: 'LIVE' });
+        const gone = await addPlayer('Gone', { archivedAt: new Date() });
+        const open = await addPlayer('Open');
+        await addToSquad(gone);
+        await addToSquad(open);
+        await addToLineup(id, gone);
+        await addEvent(id, { playerId: gone });
+        const { squad } = await read<TeamBody>(`/teams/${home}`);
+        expect(squad?.map((m) => m.player.id)).toEqual([open]);
+        const named = { id: gone, name: 'Gone Moyo' };
+        expect(await read(`/fixtures/${id}`)).toMatchObject({
+          lineups: { home: [{ player: named }] },
+          timeline: [{ player: named }],
+        });
+      });
+
+      it('looks for age-group teams only for players without a date of birth', async () => {
+        const adult = await addPlayer('Adult');
+        const unknown = await addPlayer('Unknown', { dateOfBirth: null });
+        const queries = async (showPlayers: boolean, playerIds: string[]) => {
+          const { site, queriesOf, close } = countingSite(showPlayers);
+          try {
+            return await queriesOf(() => loadPublicPlayers(site, playerIds));
+          } finally {
+            await close();
+          }
+        };
+        expect(await queries(false, [adult, unknown])).toBe(0);
+        expect(await queries(true, [adult])).toBe(1);
+        expect(await queries(true, [adult, unknown])).toBeGreaterThan(1);
       });
 
       it('has no squad at all while players are not shown', async () => {
