@@ -182,9 +182,21 @@ describe('Site settings', () => {
     for (const field of LINK_FIELDS) {
       for (const url of links) await patch({ [field]: url }).expect(400);
     }
-    await patch({ contactEmail: 'not-an-email' }).expect(400);
+    for (const contactEmail of [
+      'not-an-email',
+      '"a\r\nBcc: e@evil.com"@example.com',
+      '"john smith"@example.com',
+      '"<script>"@example.com',
+    ]) {
+      await patch({ contactEmail }).expect(400);
+    }
     expect(await get()).toEqual(DEFAULTS);
     expect(await audits()).toEqual([]);
+  });
+
+  it('accepts an ordinary contact address', async () => {
+    const res = await patch({ contactEmail: 'info+league@example.co.zw' }).expect(200);
+    expect((res.body as SiteBody).contactEmail).toBe('info+league@example.co.zw');
   });
 
   it('publishing and unpublishing are audited', async () => {
