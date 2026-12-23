@@ -95,6 +95,16 @@ export default async function SitePage({
         </Link>
       </section>
 
+      <section aria-labelledby="widgets-heading" className="flex flex-col items-start gap-2">
+        <h3 id="widgets-heading" className="font-medium">
+          {t('widgets.title')}
+        </h3>
+        <p className="text-sm text-slate-600">{t('widgets.intro')}</p>
+        <Link className="text-sm text-emerald-800 underline" href={`${here}/widgets`}>
+          {t('widgets.open')}
+        </Link>
+      </section>
+
       <section aria-labelledby="logo-heading" className="flex flex-col gap-3">
         <h3 id="logo-heading" className="font-medium">
           {t('site.logo')}

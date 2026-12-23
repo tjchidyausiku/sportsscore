@@ -18,9 +18,14 @@ const nextConfig: NextConfig = {
     Promise.resolve([
       { source: '/:path*', headers: [{ key: 'X-Content-Type-Options', value: 'nosniff' }] },
       {
-        // Only widgets may be shown inside other websites.
+        // Only widgets may be shown inside other websites: middleware gives them their rule.
         source: '/((?!embed(?:/|$)).*)',
         headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'none'" }],
+      },
+      {
+        // On other people's pages, so a fix must reach them within the hour.
+        source: '/embed.js',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=3600' }],
       },
     ]),
 };

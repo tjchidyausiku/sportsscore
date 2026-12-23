@@ -1,5 +1,6 @@
 import type { Locale, Translator } from '@ss/i18n';
 import type { PublicFixture } from '@ss/sdk';
+import { NEW_TAB } from '@/lib/embed';
 import { siteDates } from '@/lib/site-dates';
 import { teamLabels } from '@/lib/team-names';
 import { MatchStatus } from './MatchStatus';
@@ -10,11 +11,14 @@ export function FixtureList({
   fixtures,
   timezone,
   locale,
+  site,
   t,
 }: {
   fixtures: PublicFixture[];
   timezone: string;
   locale: Locale;
+  /** In a widget: the site's address without a final slash. Matches then open there, in a new tab. */
+  site?: string;
   t: Translator;
 }) {
   const names = teamLabels(
@@ -61,7 +65,8 @@ export function FixtureList({
               </p>
               {/* Covers the whole match, so that all of it can be tapped. */}
               <a
-                href={`/matches/${encodeURIComponent(fixture.id)}`}
+                href={`${site ?? ''}/matches/${encodeURIComponent(fixture.id)}`}
+                {...(site !== undefined && NEW_TAB)}
                 className="shrink-0 font-medium underline underline-offset-4 after:absolute after:inset-0"
               >
                 {t('public.matchDetails')}{' '}
@@ -70,6 +75,7 @@ export function FixtureList({
                     home: names.get(home.id) ?? home.name,
                     away: names.get(away.id) ?? away.name,
                   })}
+                  {site !== undefined && ` ${t('embed.newTab')}`}
                 </span>
               </a>
             </div>

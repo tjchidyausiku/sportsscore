@@ -368,7 +368,7 @@ test('every page forbids framing and guessing its type', async () => {
   expect(refused.headers['content-security-policy']).toBe("frame-ancestors 'none'");
   // Widgets get their own rule.
   const widget = await rawRequest(site, '/embed/table');
-  expect(widget.headers['content-security-policy']).toBeUndefined();
+  expect(widget.headers['content-security-policy']).toBe('frame-ancestors *');
   expect(widget.headers['x-content-type-options']).toBe('nosniff');
 });
 

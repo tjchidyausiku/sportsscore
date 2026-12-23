@@ -1,6 +1,7 @@
 import 'server-only';
 import { createTranslator, DEFAULT_LOCALE } from '@ss/i18n';
 import { NextResponse, type NextRequest } from 'next/server';
+import { loadWidget } from './embed-data';
 import { findItem, findSite, siteApi } from './public-api';
 
 /** How middleware answers requests for public websites, on {slug}.<site domain>. */
@@ -46,6 +47,12 @@ const PASSED_ON =
 
 const NO_FRAMES = "frame-ancestors 'none'";
 
+/** Widgets are the only pages that other websites may frame. On every answer below /embed/. */
+const EMBED_HEADERS = {
+  'content-security-policy': 'frame-ancestors *',
+  'x-robots-tag': 'noindex',
+};
+
 /**
  * True for the folders that hold the public pages. Their paths are only for
  * rewrites, so nobody may ask for them, however the path is spelled.
@@ -65,7 +72,12 @@ export function isInternalPath(pathname: string): boolean {
 }
 
 /** A small page made here, for when there is no site to render one with. */
-function plainPage(status: number, title: string, body: string): NextResponse {
+function plainPage(
+  status: number,
+  title: string,
+  body: string,
+  extraHeaders: Record<string, string> = {},
+): NextResponse {
   const html = `<!DOCTYPE html>
 <html lang="${DEFAULT_LOCALE}">
 <head>
@@ -75,7 +87,7 @@ function plainPage(status: number, title: string, body: string): NextResponse {
 <title>${title}</title>
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:1rem/1.5 system-ui,sans-serif;color:#0f172a;background:#f8fafc}main{padding:1.5rem;text-align:center}h1{font-size:1.5rem;margin:0 0 .5rem}p{margin:0;color:#475569}</style>
 </head>
-<body><main><h1>${title}</h1><p>${body}</p></main></body>
+<body><main><h1>${title}</h1>${body && `<p>${body}</p>`}</main></body>
 </html>
 `;
   return new NextResponse(html, {
@@ -85,6 +97,7 @@ function plainPage(status: number, title: string, body: string): NextResponse {
       'cache-control': 'no-store',
       'content-security-policy': NO_FRAMES,
       'x-content-type-options': 'nosniff',
+      ...extraHeaders,
     },
   });
 }
@@ -106,6 +119,33 @@ async function hasPage(slug: string, pathname: string): Promise<boolean> {
 }
 
 /**
+ * A widget, at /embed/<widget>. Whatever is wrong with the address, the answer is
+ * the same, and says nothing about the site.
+ */
+async function serveEmbed(req: NextRequest, slug: string, headers: Headers): Promise<NextResponse> {
+  const { pathname, searchParams } = req.nextUrl;
+  const [widget = '', ...rest] = pathname.slice('/embed/'.length).split('/');
+  const given = (name: string) => {
+    const values = searchParams.getAll(name);
+    return values.length > 1 ? values : values[0];
+  };
+  const query = { division: given('division'), team: given('team') };
+  try {
+    if (rest.length > 0 || !(await loadWidget(slug, widget, query))) {
+      return plainPage(404, t('embed.unavailable'), '', EMBED_HEADERS);
+    }
+  } catch (err) {
+    console.error(`[embed] ${slug}: the API did not answer`, err);
+    return plainPage(503, t('embed.unavailableNow'), t('public.unavailableBody'), EMBED_HEADERS);
+  }
+  const url = req.nextUrl.clone();
+  url.pathname = `/embed/${slug}/${widget}`;
+  const res = NextResponse.rewrite(url, { request: { headers } });
+  for (const [name, value] of Object.entries(EMBED_HEADERS)) res.headers.set(name, value);
+  return res;
+}
+
+/**
  * A request on a site's own address. It never touches the session: a page there
  * must not see a cookie, and no server action may run (Next accepts them on any
  * page address), so everything but reading is refused.
@@ -115,8 +155,13 @@ async function hasPage(slug: string, pathname: string): Promise<boolean> {
  * in by JavaScript. The page then gets the same remembered answers.
  */
 export async function serveSite(req: NextRequest, slug: string): Promise<NextResponse> {
+  const { pathname } = req.nextUrl;
+  const embed = pathname.startsWith('/embed/');
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    return new NextResponse(null, { status: 405, headers: { allow: 'GET, HEAD' } });
+    return new NextResponse(null, {
+      status: 405,
+      headers: { allow: 'GET, HEAD', ...(embed && EMBED_HEADERS) },
+    });
   }
   const headers = new Headers(req.headers);
   headers.delete('cookie');
@@ -124,14 +169,8 @@ export async function serveSite(req: NextRequest, slug: string): Promise<NextRes
   headers.set(SITE_PATH_HEADER, '');
   const request = { headers };
 
-  const { pathname } = req.nextUrl;
   if (PASSED_ON.test(pathname)) return NextResponse.next({ request });
-
-  const url = req.nextUrl.clone();
-  if (pathname.startsWith('/embed/')) {
-    url.pathname = `/embed/${slug}${pathname.slice('/embed'.length)}`;
-    return NextResponse.rewrite(url, { request });
-  }
+  if (embed) return serveEmbed(req, slug, headers);
 
   let known: boolean;
   try {
@@ -142,6 +181,7 @@ export async function serveSite(req: NextRequest, slug: string): Promise<NextRes
     return plainPage(503, t('public.unavailable'), t('public.unavailableBody'));
   }
   if (known) headers.set(SITE_PATH_HEADER, pathname);
+  const url = req.nextUrl.clone();
   url.pathname = `/site/${slug}${known ? pathname : '/not-found'}`;
   const res = NextResponse.rewrite(url, { request, status: known ? 200 : 404 });
   // next.config.ts goes by the visitor's path, and leaves out /embed and /EMBED/x.
