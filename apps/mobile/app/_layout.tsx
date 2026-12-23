@@ -1,0 +1,47 @@
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { useColorScheme } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { AppProvider } from '@/AppProvider';
+import { useI18n } from '@/i18n';
+import { usePalette } from '@/theme';
+
+/** A link into the app still has the tabs behind it. */
+export const unstable_settings = { initialRouteName: '(tabs)' };
+
+export default function RootLayout() {
+  const c = usePalette();
+  const base = useColorScheme() === 'dark' ? DarkTheme : DefaultTheme;
+  const colors = {
+    ...base.colors,
+    primary: c.link,
+    background: c.background,
+    card: c.background,
+    text: c.text,
+    border: c.line,
+  };
+  return (
+    <SafeAreaProvider>
+      <ThemeProvider value={{ ...base, colors }}>
+        <StatusBar style="auto" />
+        <AppProvider>
+          <Screens />
+        </AppProvider>
+      </ThemeProvider>
+    </SafeAreaProvider>
+  );
+}
+
+function Screens() {
+  const { t } = useI18n();
+  return (
+    <Stack screenOptions={{ headerBackTitle: t('mobile.back') }}>
+      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="sign-in" options={{ title: t('auth.login') }} />
+      <Stack.Screen
+        name="scoring/[orgId]/[fixtureId]/index"
+        options={{ title: t('mobile.match.title') }}
+      />
+    </Stack>
+  );
+}

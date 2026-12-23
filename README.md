@@ -12,6 +12,7 @@ This repository is a pnpm + Turborepo TypeScript monorepo:
 | ------------------ | ------------------------------------------------------------ |
 | `apps/api`         | NestJS API                                                   |
 | `apps/web`         | Next.js 15 web app (talks to the API only through `@ss/sdk`) |
+| `apps/mobile`      | iOS and Android app (Expo): scoring and following teams      |
 | `packages/core`    | Money, currency and time primitives                          |
 | `packages/i18n`    | Translator and locale files (`en`, `sn`, `nd`)               |
 | `packages/db`      | Prisma schema, migrations, seed and the tenant-scoped client |

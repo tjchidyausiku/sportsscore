@@ -23,7 +23,9 @@
     "PUBLIC_RATE_LIMIT",
     "DEVICE_REGISTRATION_LIMIT",
     "INTERNAL_API_TOKEN",
-    "TRUST_PROXY"
+    "TRUST_PROXY",
+    "APP_ENV",
+    "EXPO_PUBLIC_API_URL"
   ],
   "tasks": {
     "build": {

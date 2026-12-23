@@ -1,0 +1,37 @@
+import { View } from 'react-native';
+import { usePalette } from '@/theme';
+import { Button } from './Button';
+import { Icon, type IconName } from './Icon';
+import { Text } from './Text';
+
+export interface BannerProps {
+  /** An `error` is read out at once by a screen reader. */
+  tone: 'info' | 'warning' | 'error';
+  text: string;
+  action?: { label: string; onPress: () => void };
+}
+
+export function Banner({ tone, text, action }: BannerProps) {
+  const c = usePalette();
+  const [ground, ink, icon] = {
+    info: [c.surface, c.text, 'information-circle-outline'],
+    warning: [c.warning, c.onWarning, 'warning-outline'],
+    error: [c.error, c.onError, 'alert-circle-outline'],
+  }[tone] as [string, string, IconName];
+  return (
+    <View style={{ gap: 12, padding: 12, borderRadius: 10, backgroundColor: ground }}>
+      <View
+        accessible
+        accessibilityRole={tone === 'error' ? 'alert' : undefined}
+        accessibilityLiveRegion={tone === 'error' ? 'assertive' : 'polite'}
+        style={{ flexDirection: 'row', gap: 10 }}
+      >
+        <Icon name={icon} color={ink} />
+        <Text color={ink} style={{ flex: 1 }}>
+          {text}
+        </Text>
+      </View>
+      {action && <Button kind="secondary" label={action.label} onPress={action.onPress} />}
+    </View>
+  );
+}

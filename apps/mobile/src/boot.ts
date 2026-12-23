@@ -1,0 +1,43 @@
+import { openStore, type ScoringStore } from '@ss/scoring';
+import { randomUUID } from 'expo-crypto';
+import { openDatabaseAsync } from 'expo-sqlite';
+import { apiUrl } from './config';
+import { openKeyValue, type KeyValue } from './db/key-value';
+import type { LanguageChoice } from './i18n';
+import { createScoringSync, type ScoringSync } from './scoring/sync';
+import { createSession, type Session } from './session/session';
+
+export interface Booted {
+  store: ScoringStore;
+  kv: KeyValue;
+  session: Session;
+  scoring: ScoringSync;
+  language: LanguageChoice;
+}
+
+/**
+ * All that has to be ready before the first screen. Needs no connection. Rejects when a
+ * database cannot be opened.
+ *
+ * There are two, because nothing else may write on the scoring store's connection: what is
+ * sent while one of its transactions is open would be lost with it.
+ */
+export async function boot(): Promise<Booted> {
+  const store = await openStore(await openDatabaseAsync('scoring.db'), { newId: randomUUID });
+  const kv = await openKeyValue(await openDatabaseAsync('app.db'));
+  let deviceId = await kv.get<string>('deviceId');
+  if (deviceId === null) {
+    deviceId = randomUUID();
+    await kv.set('deviceId', deviceId);
+  }
+  const baseUrl = apiUrl();
+  const session = createSession({ store, kv, baseUrl });
+  await session.restore();
+  return {
+    store,
+    kv,
+    session,
+    scoring: createScoringSync({ session, store, baseUrl, deviceId }),
+    language: (await kv.get<LanguageChoice>('language')) ?? 'system',
+  };
+}

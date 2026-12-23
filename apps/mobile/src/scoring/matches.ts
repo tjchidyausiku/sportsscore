@@ -1,0 +1,66 @@
+import { localParts } from '@ss/core';
+import { LINEUP_ROLES, type OrgWithRoles, type ScoringFixture } from '@ss/sdk';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** How far the list looks back and ahead. */
+const LIST_DAYS = 7;
+
+export interface ListedMatch {
+  org: OrgWithRoles;
+  fixture: ScoringFixture;
+}
+
+export interface MatchDay {
+  when: 'today' | 'tomorrow' | 'yesterday' | 'date';
+  /** YYYY-MM-DD, in the organisation's timezone. */
+  date: string;
+  data: ListedMatch[];
+}
+
+/** The organisations whose matches the user may open. */
+export const scoringOrgs = (orgs: readonly OrgWithRoles[]): OrgWithRoles[] =>
+  orgs.filter((org) =>
+    org.roles.some((role) => (LINEUP_ROLES as readonly string[]).includes(role)),
+  );
+
+/** `date` (YYYY-MM-DD) moved by a number of days. */
+const addDays = (date: string, days: number): string =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+
+/** The days to ask the API for. */
+export function listRange(org: OrgWithRoles, now: number): { from: string; to: string } {
+  const { date } = localParts(new Date(now), org.timezone);
+  return { from: addDays(date, -LIST_DAYS), to: addDays(date, LIST_DAYS) };
+}
+
+/** Today first, then the days to come, then past days with the latest first. */
+export function groupMatches(matches: readonly ListedMatch[], now: number): MatchDay[] {
+  const days = new Map<string, MatchDay & { order: number }>();
+  const byKickoff = [...matches].sort(
+    (a, b) => Date.parse(a.fixture.kickoffAt) - Date.parse(b.fixture.kickoffAt),
+  );
+  for (const match of byKickoff) {
+    const { timezone } = match.org;
+    const today = localParts(new Date(now), timezone).date;
+    const { date } = localParts(new Date(match.fixture.kickoffAt), timezone);
+    const away = Math.round((Date.parse(date) - Date.parse(today)) / DAY_MS);
+    const when =
+      away === 0 ? 'today' : away === 1 ? 'tomorrow' : away === -1 ? 'yesterday' : 'date';
+    // Organisations in two timezones can disagree about which day is today.
+    const key = `${when} ${date}`;
+    const day = days.get(key) ?? { when, date, data: [], order: away >= 0 ? away : 1e6 - away };
+    day.data.push(match);
+    days.set(key, day);
+  }
+  return [...days.values()]
+    .sort((a, b) => a.order - b.order)
+    .map(({ when, date, data }) => ({ when, date, data }));
+}
+
+/** Whether to keep the match for use without a signal, before anybody opens it. */
+export function isNear({ status, kickoffAt }: ScoringFixture, now: number): boolean {
+  if (status === 'LIVE') return true;
+  const until = Date.parse(kickoffAt) - now;
+  // One that is late, or whose kick-off nobody logged yet, is as near as one to come.
+  return status === 'SCHEDULED' && until <= DAY_MS && until > -DAY_MS;
+}

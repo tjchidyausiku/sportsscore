@@ -1,0 +1,6 @@
+# Made by Expo: the native projects are generated from app.config.ts.
+/ios/
+/android/
+.expo/
+dist/
+expo-env.d.ts

@@ -164,6 +164,34 @@ worker starts it works through the queue and the tables turn `stale: false`,
 normally within a second or two. If Redis itself is down, results are still
 saved; the job is queued on a later read once Redis is back.
 
+### The mobile app
+
+`apps/mobile` is an Expo app for iOS and Android. It is not part of `pnpm dev`:
+
+```bash
+pnpm --filter @ss/mobile ios        # build and open it in the iOS Simulator (needs Xcode)
+pnpm --filter @ss/mobile android    # the same for an Android emulator (needs Android Studio)
+pnpm --filter @ss/mobile start      # only the bundler, once the app is installed
+```
+
+The first native build needs about 10 GB of free disk space. The folders `ios` and
+`android` are generated from `app.config.ts` and git-ignored: change the config, not them.
+The app uses the libraries' `dist/` folders, so run `pnpm build` after changing one.
+
+| Variable              | Default                 | Meaning                                                                                  |
+| --------------------- | ----------------------- | ---------------------------------------------------------------------------------------- |
+| `EXPO_PUBLIC_API_URL` | `http://localhost:4000` | The API's address, fixed when the app is built. Everyone who has the app can read it     |
+| `APP_ENV`             | unset                   | `production` makes the build fail unless `EXPO_PUBLIC_API_URL` is set and starts `https` |
+
+With the API on another port, set the address in `.env` or in the same command
+(`EXPO_PUBLIC_API_URL=http://localhost:4001 pnpm --filter @ss/mobile ios`). `localhost` is the
+Mac only for the iOS Simulator: an Android emulator reaches it as `http://10.0.2.2:4000`,
+a real phone as `http://<the Mac's address in your network>:4000`.
+
+Its tests run in Node and need no API, simulator or phone.
+`pnpm --filter @ss/mobile build` writes both JavaScript bundles to `dist/`, which shows that the
+app can be bundled for both platforms. It is not an installable app.
+
 **Keep the dev server on localhost only.** `next dev` embeds server-side
 values, including the session token, in React's development debug payloads.
 Never expose a dev server on a network or tunnel; the production build

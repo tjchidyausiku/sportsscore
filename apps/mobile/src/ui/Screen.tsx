@@ -1,0 +1,39 @@
+import type { ReactNode } from 'react';
+import { ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { GAP, usePalette } from '@/theme';
+
+export interface ScreenProps {
+  children: ReactNode;
+  /** False when the content scrolls by itself. */
+  scroll?: boolean;
+  /** Space above, where no navigator's header keeps clear of the status bar. */
+  top?: number;
+}
+
+/** A page: its margins, clear of notches and of the keyboard. */
+export function Screen({ children, scroll = true, top = 0 }: ScreenProps) {
+  const c = usePalette();
+  const { left, right, bottom } = useSafeAreaInsets();
+  const sides = { paddingLeft: left, paddingRight: right };
+  if (!scroll) {
+    return (
+      <View style={[{ flex: 1, paddingTop: top, backgroundColor: c.background }, sides]}>
+        {children}
+      </View>
+    );
+  }
+  return (
+    <ScrollView
+      style={{ flex: 1, backgroundColor: c.background }}
+      contentContainerStyle={[
+        { flexGrow: 1, gap: GAP, paddingTop: GAP + top },
+        { paddingLeft: GAP + left, paddingRight: GAP + right, paddingBottom: GAP + bottom },
+      ]}
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
+    >
+      {children}
+    </ScrollView>
+  );
+}
