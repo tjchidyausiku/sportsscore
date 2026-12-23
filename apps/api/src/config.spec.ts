@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { loadConfig } from './config';
 
 const valid = {
@@ -38,6 +39,14 @@ describe('loadConfig', () => {
   it('rejects a QUEUE_PREFIX that is empty or has unsafe characters', () => {
     expect(() => loadConfig({ ...valid, QUEUE_PREFIX: '' })).toThrow(/QUEUE_PREFIX/);
     expect(() => loadConfig({ ...valid, QUEUE_PREFIX: 'a b*' })).toThrow(/QUEUE_PREFIX/);
+  });
+
+  it('keeps media in .data/media under the repo root, wherever it is started from', () => {
+    const root = resolve(__dirname, '../../..');
+    expect(loadConfig(valid).MEDIA_DIR).toBe(resolve(root, '.data/media'));
+    expect(loadConfig({ ...valid, MEDIA_DIR: 'var/m' }).MEDIA_DIR).toBe(resolve(root, 'var/m'));
+    expect(loadConfig({ ...valid, MEDIA_DIR: '/srv/media' }).MEDIA_DIR).toBe('/srv/media');
+    expect(() => loadConfig({ ...valid, MEDIA_DIR: '' })).toThrow(/MEDIA_DIR/);
   });
 
   it('coerces PORT and rejects invalid values', () => {

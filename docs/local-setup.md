@@ -78,6 +78,15 @@ up. Each of these is a persistent turbo task, and turbo refuses to start when
 there are as many of them as its `concurrency` in `turbo.json` (30; 14 are used).
 Raise it if new packages ever reach that number.
 
+### Uploaded images
+
+Organisation logos and team crests are stored on the API server's disk, in
+`MEDIA_DIR` (default `.data/media` under the repo root; a relative path is taken
+from the repo root, wherever the API is started). The directory is git-ignored
+and created on the first upload. Each file is served at `/media/<key>` by the web
+app and `/v1/public/media/<key>` by the API. A disk directory serves one API
+server only: production with more than one needs a shared (S3) store first.
+
 ### The standings worker
 
 Entering a result, clearing one or adding a standings adjustment does not
@@ -157,4 +166,4 @@ suites never use the database at the same time.
 ## Docker (optional)
 
 `docker-compose.yml` starts Postgres (host port 5433), Redis, Mailpit and
-MinIO. MinIO (S3) isn't needed until file uploads arrive.
+MinIO. MinIO (S3) is not used: uploads go to `MEDIA_DIR` (see above).

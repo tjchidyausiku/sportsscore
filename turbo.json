@@ -16,7 +16,8 @@
     "CI",
     "PORT",
     "WORKER_HEALTH_PORT",
-    "STANDINGS_SWEEP_SECONDS"
+    "STANDINGS_SWEEP_SECONDS",
+    "MEDIA_DIR"
   ],
   "tasks": {
     "build": {

@@ -26,6 +26,7 @@ import type {
   ListTeamsQuery,
   LogEventInput,
   LoginInput,
+  LogoResult,
   Me,
   Org,
   OrgWithRoles,
@@ -59,7 +60,7 @@ export interface FetchResponseLike {
 export interface FetchInit {
   method: string;
   headers: Record<string, string>;
-  body?: string;
+  body?: string | Uint8Array;
   cache?: 'no-store';
 }
 export type FetchLike = (url: string, init: FetchInit) => Promise<FetchResponseLike>;
@@ -103,6 +104,8 @@ export interface ApiClientOptions {
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
+  /** A body sent as it is, instead of `body` as JSON. */
+  raw?: { bytes: Uint8Array; contentType: string };
   /** Send the bearer token and refresh on 401. False for credential endpoints. */
   authed?: boolean;
 }
@@ -185,12 +188,13 @@ export function createApiClient(options: ApiClientOptions) {
   async function send(path: string, opts: RequestOptions, token: string | null) {
     const headers: Record<string, string> = { accept: 'application/json' };
     if (opts.body !== undefined) headers['content-type'] = 'application/json';
+    if (opts.raw) headers['content-type'] = opts.raw.contentType;
     if (opts.authed && token) headers.authorization = `Bearer ${token}`;
     try {
       return await doFetch!(base + path, {
         method: opts.method ?? 'GET',
         headers,
-        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+        body: opts.raw?.bytes ?? (opts.body === undefined ? undefined : JSON.stringify(opts.body)),
         cache: 'no-store',
       });
     } catch {
@@ -230,6 +234,10 @@ export function createApiClient(options: ApiClientOptions) {
   };
   const org = (orgId: string) => `/orgs/${seg(orgId)}`;
 
+  const putLogo = (path: string, bytes: Uint8Array, contentType: string) =>
+    request<LogoResult>(path, { method: 'PUT', raw: { bytes, contentType } });
+  const deleteLogo = (path: string) => request<LogoResult>(path, { method: 'DELETE' });
+
   return {
     auth: {
       register: (input: RegisterInput) =>
@@ -259,6 +267,10 @@ export function createApiClient(options: ApiClientOptions) {
       get: (orgId: string) => request<SiteSettingsView>(`${org(orgId)}/site`),
       update: (orgId: string, input: UpdateSiteSettingsInput) =>
         request<SiteSettingsView>(`${org(orgId)}/site`, { method: 'PATCH', body: input }),
+      /** `bytes` is a PNG, JPEG or WebP of at most 2 MB. */
+      setLogo: (orgId: string, bytes: Uint8Array, contentType: string) =>
+        putLogo(`${org(orgId)}/site/logo`, bytes, contentType),
+      removeLogo: (orgId: string) => deleteLogo(`${org(orgId)}/site/logo`),
     },
     sports: {
       list: () => request<SportView[]>('/sports'),
@@ -287,6 +299,10 @@ export function createApiClient(options: ApiClientOptions) {
         request<TeamView>(`${org(orgId)}/teams/${seg(teamId)}`, { method: 'PATCH', body: input }),
       archive: (orgId: string, teamId: string) =>
         request<TeamView>(`${org(orgId)}/teams/${seg(teamId)}/archive`, { method: 'POST' }),
+      setLogo: (orgId: string, teamId: string, bytes: Uint8Array, contentType: string) =>
+        putLogo(`${org(orgId)}/teams/${seg(teamId)}/logo`, bytes, contentType),
+      removeLogo: (orgId: string, teamId: string) =>
+        deleteLogo(`${org(orgId)}/teams/${seg(teamId)}/logo`),
     },
     players: {
       list: (orgId: string, query?: ListPlayersQuery) =>

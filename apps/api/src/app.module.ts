@@ -5,6 +5,7 @@ import { ClubModule } from './club/club.module';
 import { CompetitionsModule } from './competitions/competitions.module';
 import { CONFIG, type AppConfig } from './config';
 import { MatchesModule } from './matches/matches.module';
+import { MediaModule } from './media/media.module';
 import { HealthController } from './health/health.controller';
 import { OrgsModule } from './orgs/orgs.module';
 import { PrismaService } from './prisma.service';
@@ -27,6 +28,7 @@ export class AppModule {
         CompetitionsModule,
         MatchesModule,
         SitesModule,
+        MediaModule,
       ],
       controllers: [HealthController],
       providers: [

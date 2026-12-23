@@ -492,6 +492,11 @@ export interface AdjustmentView {
 
 // --- public site -----------------------------------------------------------
 
+/** What uploading or removing a logo or crest returns. */
+export interface LogoResult {
+  logoUrl: string | null;
+}
+
 export interface SiteSettingsView {
   published: boolean;
   showPlayers: boolean;

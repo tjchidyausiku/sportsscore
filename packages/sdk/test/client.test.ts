@@ -8,7 +8,12 @@ function res(status: number, body?: unknown): FetchResponseLike {
 
 const ME = { id: 'u1', email: 'a@b.co', displayName: 'Taka', locale: 'en', memberships: [] };
 
-type Call = { url: string; method: string; headers: Record<string, string>; body?: string };
+type Call = {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body?: string | Uint8Array;
+};
 
 function mockFetch(handler: (call: Call) => FetchResponseLike | Promise<FetchResponseLike>) {
   const calls: Call[] = [];
@@ -41,7 +46,7 @@ describe('createApiClient', () => {
     expect(calls[0]?.method).toBe('POST');
     expect(calls[0]?.url).toBe('http://api.test/v1/orgs');
     expect(calls[0]?.headers['content-type']).toBe('application/json');
-    expect(JSON.parse(calls[0]?.body ?? '')).toEqual({
+    expect(JSON.parse(String(calls[0]?.body))).toEqual({
       type: 'LEAGUE',
       name: 'Harare Premier',
       slug: 'hp',
@@ -58,7 +63,41 @@ describe('createApiClient', () => {
       'GET http://api.test/v1/orgs/o%2F1/site',
       'PATCH http://api.test/v1/orgs/o1/site',
     ]);
-    expect(JSON.parse(calls[1]?.body ?? '')).toEqual({ published: true, tagline: null });
+    expect(JSON.parse(String(calls[1]?.body))).toEqual({ published: true, tagline: null });
+  });
+
+  it('sends logos as raw bytes with their own content type', async () => {
+    const { fetch, calls } = mockFetch(() => res(200, { logoUrl: null }));
+    const api = createApiClient({ baseUrl: 'http://api.test', getAccessToken: () => 'A1', fetch });
+    const bytes = new Uint8Array([137, 80, 78, 71]);
+    await api.site.setLogo('o1', bytes, 'image/png');
+    await api.teams.setLogo('o1', 't/1', bytes, 'image/webp');
+    await api.site.removeLogo('o1');
+    await api.teams.removeLogo('o1', 't1');
+    expect(calls.map((c) => `${c.method} ${c.url} ${c.headers['content-type'] ?? '-'}`)).toEqual([
+      'PUT http://api.test/v1/orgs/o1/site/logo image/png',
+      'PUT http://api.test/v1/orgs/o1/teams/t%2F1/logo image/webp',
+      'DELETE http://api.test/v1/orgs/o1/site/logo -',
+      'DELETE http://api.test/v1/orgs/o1/teams/t1/logo -',
+    ]);
+    expect(calls[0]?.body).toBe(bytes);
+    expect(calls[1]?.body).toBe(bytes);
+    expect(calls.every((c) => c.headers.authorization === 'Bearer A1')).toBe(true);
+  });
+
+  it('resends the same bytes after refreshing the session', async () => {
+    const { fetch, calls } = mockFetch((c) =>
+      c.headers.authorization === 'Bearer A2' ? res(200, { logoUrl: null }) : res(401),
+    );
+    const api = createApiClient({
+      baseUrl: 'http://api.test',
+      getAccessToken: () => 'A1',
+      onRefresh: async () => 'A2',
+      fetch,
+    });
+    const bytes = new Uint8Array([1, 2, 3]);
+    await api.site.setLogo('o1', bytes, 'image/png');
+    expect(calls.map((c) => c.body)).toEqual([bytes, bytes]);
   });
 
   it('url-encodes path params', async () => {
@@ -643,9 +682,10 @@ describe('resource groups', () => {
       expect(calls, name).toHaveLength(1);
       expect(calls[0]?.method, name).toBe(method);
       expect(calls[0]?.url, name).toBe(url);
-      expect(calls[0]?.body === undefined ? undefined : JSON.parse(calls[0].body), name).toEqual(
-        body,
-      );
+      expect(
+        calls[0]?.body === undefined ? undefined : JSON.parse(String(calls[0].body)),
+        name,
+      ).toEqual(body);
     }
   });
 

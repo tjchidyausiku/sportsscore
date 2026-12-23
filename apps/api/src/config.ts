@@ -1,4 +1,8 @@
+import { resolve } from 'node:path';
 import { z } from 'zod';
+
+/** The same three levels up from `src/` and from the built `dist/`. */
+const REPO_ROOT = resolve(__dirname, '../../..');
 
 const schema = z.object({
   DATABASE_URL: z.string().min(1),
@@ -15,6 +19,12 @@ const schema = z.object({
     .max(64)
     .regex(/^[A-Za-z0-9_-]+$/)
     .default('ss'),
+  /** Uploaded images. A relative path is taken from the repo root. */
+  MEDIA_DIR: z
+    .string()
+    .min(1)
+    .default('.data/media')
+    .transform((dir) => resolve(REPO_ROOT, dir)),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
 });
 

@@ -1,8 +1,12 @@
 import type { INestApplication } from '@nestjs/common';
 import { PrismaClient, type Role } from '@ss/db';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
+import { solid } from '../src/media/test-images';
 import { bearer, registerUser, uniqueEmail, uniqueSlug, type RegisteredUser } from './helpers';
 
 /**
@@ -30,6 +34,9 @@ describe('Tenancy (OrgAccessGuard)', () => {
   let squadPlayerA: string;
   let footballTeamsA: string[];
   let eventA: string;
+  // Uploads go to a directory of their own, removed afterwards.
+  let mediaDir: string;
+  let png: Buffer;
 
   const http = () => request(app.getHttpServer());
 
@@ -80,6 +87,42 @@ describe('Tenancy (OrgAccessGuard)', () => {
           .patch(`/v1/orgs/${orgId}/site`)
           .set(...bearer(token))
           .send({ tagline: 'Tenancy' }),
+    ],
+    [
+      'PUT /v1/orgs/:orgId/site/logo',
+      200,
+      (orgId, token) =>
+        http()
+          .put(`/v1/orgs/${orgId}/site/logo`)
+          .set(...bearer(token))
+          .set('Content-Type', 'image/png')
+          .send(png),
+    ],
+    [
+      'DELETE /v1/orgs/:orgId/site/logo',
+      200,
+      (orgId, token) =>
+        http()
+          .delete(`/v1/orgs/${orgId}/site/logo`)
+          .set(...bearer(token)),
+    ],
+    [
+      'PUT /v1/orgs/:orgId/teams/:teamId/logo',
+      200,
+      (orgId, token) =>
+        http()
+          .put(`/v1/orgs/${orgId}/teams/${teamA}/logo`)
+          .set(...bearer(token))
+          .set('Content-Type', 'image/png')
+          .send(png),
+    ],
+    [
+      'DELETE /v1/orgs/:orgId/teams/:teamId/logo',
+      200,
+      (orgId, token) =>
+        http()
+          .delete(`/v1/orgs/${orgId}/teams/${teamA}/logo`)
+          .set(...bearer(token)),
     ],
     [
       'GET /v1/orgs/:orgId/venues',
@@ -442,7 +485,9 @@ describe('Tenancy (OrgAccessGuard)', () => {
   }
 
   beforeAll(async () => {
-    app = await createApp(loadConfig());
+    mediaDir = await mkdtemp(join(tmpdir(), 'ss-media-tenancy-'));
+    png = await solid(8, 8).png().toBuffer();
+    app = await createApp(loadConfig({ ...process.env, MEDIA_DIR: mediaDir }));
     db = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
     ownerA = await registerUser(app);
     ownerB = await registerUser(app);
@@ -508,6 +553,7 @@ describe('Tenancy (OrgAccessGuard)', () => {
   afterAll(async () => {
     await db.$disconnect();
     await app.close();
+    await rm(mediaDir, { recursive: true, force: true });
   });
 
   describe.each(routes)('%s', (_name, successStatus, call) => {
