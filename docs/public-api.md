@@ -487,9 +487,10 @@ the main namespace: open a new connection rather than joining again.
 
 **Slow connections.** When you read more slowly than matches change, we keep back
 what does not fit and send each of those matches as it is once there is room. You
-may miss steps in between, never the latest state. A connection that takes nothing
-for 30 seconds is closed, and so is one that keeps sending messages without
-reading the answers.
+may miss steps in between, never the latest state. A connection is closed
+when it has not finished taking what we sent within 30 seconds, when it does not
+answer a ping within 60 seconds (Socket.IO clients answer by themselves), or when
+it keeps sending messages without reading the answers.
 
 ## Widgets
 

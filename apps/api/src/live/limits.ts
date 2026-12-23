@@ -38,8 +38,14 @@ export const MAX_MESSAGE_BYTES = 8 * 1024;
  * it is by then. So a slow client only sees fewer steps in between.
  */
 export const MAX_QUEUED_BYTES = 64 * 1024;
-/** A client that takes nothing of its queue for so long is cut off. */
+/** What was handed to a client's websocket must be gone after this, or it is cut off. */
 export const STALLED_MS = 30_000;
+/**
+ * How long a client may take to answer a ping. On a slow line it waits behind what the
+ * system's own buffers hold, which can be megabytes. With the 25 s between pings, a
+ * connection that died without a word is noticed within 85 s, by either side.
+ */
+export const PING_TIMEOUT_MS = 60_000;
 /** Answers cannot wait like that: over either, a client asks much and reads nothing. */
 export const MAX_UNREAD_MESSAGES = 200;
 export const MAX_UNREAD_BYTES = 512 * 1024;

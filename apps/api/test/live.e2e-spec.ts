@@ -813,6 +813,49 @@ describe('Live scores', () => {
         await stop(slow);
       });
 
+      it('each match has its turn, however often others change', async () => {
+        const slow = await onSlowLine(10_000_000 / 8);
+        const views = slow.get(LiveViewService);
+        const build = views.build.bind(views);
+        jest.spyOn(views, 'build').mockImplementation(async (orgId, id) => {
+          const view = await build(orgId, id);
+          // Time for others to come in between.
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return view && { ...view, slug: 'x'.repeat(60_000) };
+        });
+        const ids = await Promise.all(Array.from({ length: 12 }, () => newFixture()));
+        const live = await rawIn(slow);
+        const { clients } = slow.get(LiveGateway) as unknown as {
+          clients: Map<Conn, { waiting: Set<string> }>;
+        };
+        const { waiting } = clients.get(connOf(slow))!;
+        live.watch(seed.slug, ids);
+        await until('the others to wait', () => waiting.size === 11);
+        const order = [...waiting];
+        const [first = ''] = ids.filter((id) => !waiting.has(id));
+        // The one it has already, and one that waits, change all the time.
+        const changing = setInterval(() => {
+          for (const id of [first, order[8]!]) slow.get(LivePublisher).changed(seed.orgId, id);
+        }, 10);
+        await until('a second round', () => live.matches() > 13, 10_000);
+        clearInterval(changing);
+        const got = matchesIn(live).map((m) => m.fixture.id);
+        expect(got.slice(0, 13)).toEqual([first, ...order, first]);
+        await stop(slow);
+      });
+
+      it('a phone has a minute to answer a ping, which may wait behind megabytes', async () => {
+        const live = await raw();
+        const { pingInterval, pingTimeout } = JSON.parse(live.frames[0]!.slice(1)) as {
+          pingInterval: number;
+          pingTimeout: number;
+        };
+        expect({ pingInterval, pingTimeout }).toEqual({
+          pingInterval: 25_000,
+          pingTimeout: 60_000,
+        });
+      });
+
       it('one that does not read is cut off, whatever it sends, and holds up nobody', async () => {
         // The gateway reads it from here each time.
         jest.replaceProperty(
@@ -820,7 +863,8 @@ describe('Live scores', () => {
           'STALLED_MS',
           1000,
         );
-        const big = 800_000;
+        // Less than MAX_UNREAD_BYTES, so that only the time it takes can end it.
+        const big = 300_000;
         pad(app, big);
         const id = await newFixture();
         const reader = await rawIn();

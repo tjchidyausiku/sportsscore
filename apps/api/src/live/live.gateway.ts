@@ -27,6 +27,7 @@ import {
   MAX_UNREAD_MESSAGES,
   MAX_WATCHED,
   PHONE_WATCHES_PER_ADDRESS,
+  PING_TIMEOUT_MS,
   STALLED_MS,
   WATCH_WINDOW_MS,
   WATCHES_PER_ADDRESS,
@@ -75,9 +76,9 @@ interface Client {
   /** The one socket it may ever have, from the moment it asks for it. */
   socket: LiveSocket | null;
   watchCalls: Windows;
-  /** Matches it still needs, for which its queue had no room. The longest waiting comes first. */
+  /** Matches it still needs, for which its queue had no room. They have their turn in this order. */
   waiting: Set<string>;
-  /** The one of those that is being built for it now. */
+  /** The first of those, while it is being built for it. */
   fetching: string | null;
 }
 
@@ -120,6 +121,7 @@ const roomOf = (fixtureId: string): string => roomPrefix + fixtureId;
   serveClient: false,
   maxHttpBufferSize: MAX_MESSAGE_BYTES,
   connectTimeout: 10_000,
+  pingTimeout: PING_TIMEOUT_MS,
 })
 export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnModuleDestroy {
   @WebSocketServer() readonly server!: LiveServer;
@@ -368,7 +370,7 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
     const room = roomOf(fixtureId);
     if (!this.server.of('/').adapter.rooms.has(room)) {
       this.watched.delete(fixtureId);
-      this.fetched(fixtureId, match.joined);
+      this.fetched(fixtureId, match.joined, true);
       return;
     }
     const { joined, changed } = match;
@@ -382,13 +384,13 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
       for (const socket of joined) match.joined.add(socket);
       match.changed ||= changed;
       // It comes with the next attempt. Meanwhile they can have others.
-      this.fetched(fixtureId, joined);
+      this.fetched(fixtureId, joined, true);
       throw err;
     }
     if (view !== null && !this.closing) {
       this.deliver(view, changed ? this.watchersOf(room) : [...joined]);
     }
-    this.fetched(fixtureId, joined);
+    this.fetched(fixtureId, joined, view === null);
   }
 
   private watchersOf(room: string): LiveSocket[] {
@@ -404,6 +406,11 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
     for (const socket of watchers) {
       const client = this.clients.get(socket.conn);
       if (!client || !socket.rooms.has(roomOf(id))) continue;
+      // While others wait, it is their turn. One that waits already keeps its place.
+      if (client.waiting.size > 0 && client.fetching !== id) {
+        client.waiting.add(id);
+        continue;
+      }
       const queued = queuedBytes(socket.conn);
       if (queued === 0 || queued + (size ??= JSON.stringify(view).length) <= MAX_QUEUED_BYTES) {
         client.waiting.delete(id);
@@ -424,19 +431,19 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
     const match = id === undefined ? undefined : this.watched.get(id);
     // It watches all it waits for, so there is one.
     if (id === undefined || !match) return;
-    client.waiting.delete(id);
     client.fetching = id;
     // As if it had just joined: built anew, together with whoever else needs it.
     match.joined.add(client.socket);
     match.builds.request();
   }
 
-  /** A build for these sockets is over, whatever came of it. */
-  private fetched(fixtureId: string, sockets: Iterable<LiveSocket>): void {
+  /** A build for these sockets is over. `drop` when there is nothing to wait for. */
+  private fetched(fixtureId: string, sockets: Iterable<LiveSocket>, drop: boolean): void {
     for (const { conn } of sockets) {
       const client = this.clients.get(conn);
       if (client?.fetching !== fixtureId) continue;
       client.fetching = null;
+      if (drop) client.waiting.delete(fixtureId);
       this.catchUp(conn);
     }
   }

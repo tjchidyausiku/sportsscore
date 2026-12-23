@@ -13,7 +13,8 @@ export interface LiveMatch {
 
 /**
  * `connecting`: at first, and right after the connection is lost. `offline`: an
- * attempt failed; it goes on trying. `online`: matches arrive.
+ * attempt failed; it goes on trying. `online`: matches arrive. A connection that dies
+ * without a word, as when the signal goes, can stay `online` for up to 85 seconds.
  */
 export type LiveStatus = 'connecting' | 'online' | 'offline';
 
