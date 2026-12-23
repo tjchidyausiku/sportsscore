@@ -10,6 +10,7 @@ process.env.MEDIA_DIR = `${tmpdir()}/ss-media-test`;
 // Every spec calls from one address: high enough that none is throttled. The
 // rate limit specs set their own.
 process.env.PUBLIC_RATE_LIMIT = '100000';
+process.env.DEVICE_REGISTRATION_LIMIT = '100000';
 process.env.PUBLIC_CACHE_SECONDS = '1';
 // Set (not left out), so a developer's .env cannot change what is tested.
 process.env.INTERNAL_API_TOKEN = '';

@@ -11,10 +11,18 @@ import type { Request, Response } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { isIPv4, isIPv6 } from 'node:net';
 import { CONFIG, type AppConfig } from '../config';
+import { DeviceAuth } from '../devices/device-auth';
 import { RedisService } from '../redis.service';
 
 const RATE_LIMITED = 'rate.limited';
 const WINDOW_SECONDS = 60;
+const REGISTRATION_WINDOW_SECONDS = 60 * 60;
+/**
+ * All the phones of one address together may make this many times
+ * PUBLIC_RATE_LIMIT: a mobile network puts thousands behind one, but registering
+ * phone after phone must not lift the limit altogether.
+ */
+export const PHONE_ADDRESS_CEILING = 60;
 /** How long a request waits for Redis before it is simply allowed. */
 const REDIS_DEADLINE_MS = 250;
 
@@ -55,60 +63,57 @@ export function clientKey(address: string | undefined): string | null {
 
 const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
 
+const address = (req: Request): string =>
+  clientKey(req.ip) ?? clientKey(req.socket.remoteAddress) ?? 'unknown';
+
 /**
- * PUBLIC_RATE_LIMIT requests a minute per client, counted in Redis. Put it before
- * PublicSiteGuard, so guessing at slugs is limited as well. Our own web server,
- * which asks for every visitor, sends INTERNAL_API_TOKEN and is not counted.
- * Without an answer from Redis requests are allowed: public pages matter more.
+ * Fixed windows counted in Redis. Without an answer from Redis requests are
+ * allowed: public pages matter more.
  */
-@Injectable()
-export class RateLimitGuard implements CanActivate {
-  private readonly log = new Logger(RateLimitGuard.name);
-  private readonly limit: number;
-  private readonly prefix: string;
-  private readonly token: Buffer | null;
+abstract class RedisLimit {
+  private readonly log: Logger;
+  protected readonly prefix: string;
   private warnedAt = -Infinity;
 
   constructor(
-    @Inject(CONFIG) config: AppConfig,
+    config: AppConfig,
     private readonly redis: RedisService,
   ) {
-    this.limit = config.PUBLIC_RATE_LIMIT;
+    this.log = new Logger(new.target.name);
     this.prefix = `${config.QUEUE_PREFIX}:rl`;
-    this.token = config.INTERNAL_API_TOKEN ? digest(config.INTERNAL_API_TOKEN) : null;
   }
 
-  async canActivate(ctx: ExecutionContext): Promise<boolean> {
-    const req = ctx.switchToHttp().getRequest<Request>();
-    if (this.isInternal(req.headers['x-internal-token'])) return true;
-
+  /**
+   * Counts the request under `key` and refuses it with 429 once the window holds
+   * more than `limit`. False when Redis could not count it.
+   */
+  protected async count(
+    ctx: ExecutionContext,
+    key: string,
+    limit: number,
+    windowSeconds: number,
+  ): Promise<boolean> {
     const now = Date.now();
-    const windowMs = WINDOW_SECONDS * 1000;
+    const windowMs = windowSeconds * 1000;
     const window = Math.floor(now / windowMs);
-    const client = clientKey(req.ip) ?? clientKey(req.socket.remoteAddress) ?? 'unknown';
-    const count = await this.hit(`${this.prefix}:${client}:${window}`, now);
-    if (count === null || count <= this.limit) return true;
+    const count = await this.hit(`${this.prefix}:${key}:${window}`, windowSeconds, now);
+    if (count === null) return false;
+    if (count <= limit) return true;
 
     const retryAfter = Math.ceil(((window + 1) * windowMs - now) / 1000);
     ctx.switchToHttp().getResponse<Response>().setHeader('Retry-After', String(retryAfter));
     throw new HttpException({ message: RATE_LIMITED }, HttpStatus.TOO_MANY_REQUESTS);
   }
 
-  private isInternal(header: string | string[] | undefined): boolean {
-    if (this.token === null || typeof header !== 'string') return false;
-    // Digests have one length, which timingSafeEqual needs and which hides the token's.
-    return timingSafeEqual(digest(header), this.token);
-  }
-
   /** Counts one request and returns the total, or null when Redis gave no usable answer in time. */
-  private async hit(key: string, now: number): Promise<number | null> {
+  private async hit(key: string, windowSeconds: number, now: number): Promise<number | null> {
     let timer: NodeJS.Timeout | undefined;
     try {
       const deadline = new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => reject(new Error('Redis did not answer')), REDIS_DEADLINE_MS);
       });
       // One transaction: a counter can never be left without an expiry.
-      const counted = this.redis.multi().incr(key).expire(key, WINDOW_SECONDS).exec();
+      const counted = this.redis.multi().incr(key).expire(key, windowSeconds).exec();
       const [error, count] = (await Promise.race([counted, deadline]))?.[0] ?? [];
       if (error) throw error;
       if (typeof count !== 'number') throw new Error('Redis returned no count');
@@ -125,5 +130,67 @@ export class RateLimitGuard implements CanActivate {
     } finally {
       clearTimeout(timer);
     }
+  }
+}
+
+/**
+ * PUBLIC_RATE_LIMIT requests a minute per client. A client is a phone that sends
+ * its `x-device` credential, else the address. Put it before PublicSiteGuard, so
+ * guessing at slugs is limited as well. Our own web server, which asks for every
+ * visitor, sends INTERNAL_API_TOKEN and is not counted.
+ */
+@Injectable()
+export class RateLimitGuard extends RedisLimit implements CanActivate {
+  private readonly limit: number;
+  private readonly token: Buffer | null;
+
+  constructor(
+    @Inject(CONFIG) config: AppConfig,
+    redis: RedisService,
+    private readonly devices: DeviceAuth,
+  ) {
+    super(config, redis);
+    this.limit = config.PUBLIC_RATE_LIMIT;
+    this.token = config.INTERNAL_API_TOKEN ? digest(config.INTERNAL_API_TOKEN) : null;
+  }
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const req = ctx.switchToHttp().getRequest<Request>();
+    if (this.isInternal(req.headers['x-internal-token'])) return true;
+
+    // A phone that cannot be checked is just an address: it never fails a request.
+    const device = await this.devices.verify(req.headers['x-device']).catch(() => null);
+    if (device === null) {
+      await this.count(ctx, address(req), this.limit, WINDOW_SECONDS);
+    } else if (await this.count(ctx, `device:${device}`, this.limit, WINDOW_SECONDS)) {
+      // Counted only once the phone is within its own limit.
+      const ceiling = this.limit * PHONE_ADDRESS_CEILING;
+      await this.count(ctx, `phones:${address(req)}`, ceiling, WINDOW_SECONDS);
+    }
+    return true;
+  }
+
+  private isInternal(header: string | string[] | undefined): boolean {
+    if (this.token === null || typeof header !== 'string') return false;
+    // Digests have one length, which timingSafeEqual needs and which hides the token's.
+    return timingSafeEqual(digest(header), this.token);
+  }
+}
+
+/** DEVICE_REGISTRATION_LIMIT new phones an hour per address. */
+@Injectable()
+export class RegistrationLimitGuard extends RedisLimit implements CanActivate {
+  private readonly limit: number;
+
+  constructor(@Inject(CONFIG) config: AppConfig, redis: RedisService) {
+    super(config, redis);
+    this.limit = config.DEVICE_REGISTRATION_LIMIT;
+  }
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const req = ctx.switchToHttp().getRequest<Request>();
+    const key = `register:${address(req)}`;
+    await this.count(ctx, key, this.limit, REGISTRATION_WINDOW_SECONDS);
+    return true;
   }
 }

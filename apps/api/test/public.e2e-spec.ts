@@ -1438,7 +1438,10 @@ describe('Public API', () => {
 
     it('every route outside public, auth, health, sports and media needs a token', async () => {
       const open = /^\/(health$|v1\/(public|auth|sports)(\/|$))/;
-      const closed = listRoutes(app).filter((r) => !open.test(r.path));
+      // Registering a fan's phone is open; what a phone does next needs its secret.
+      const closed = listRoutes(app).filter(
+        (r) => !open.test(r.path) && !(r.method === 'POST' && r.path === '/v1/devices'),
+      );
       expect(closed.length).toBeGreaterThan(40);
       for (const { method, path } of closed) {
         const call = method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';

@@ -82,6 +82,7 @@ model Organisation {
   standingAdjustments StandingAdjustment[]
   siteSettings        SiteSettings?
   newsPosts           NewsPost[]
+  follows             Follow[]
 
   @@index([countryCode])
   @@index([parentId])
@@ -659,4 +660,50 @@ model NewsPost {
   @@unique([organisationId, id])
   @@unique([organisationId, slug])
   @@index([organisationId, publishedAt])
+}
+
+// ---------------------------------------------------------------------------
+// Fans' phones (Phase 4). They have no account.
+// ---------------------------------------------------------------------------
+
+enum DevicePlatform {
+  ios
+  android
+}
+
+/// A phone that installed the app. Not tenant data: it belongs to no organisation.
+model Device {
+  id         String         @id @default(cuid())
+  /// SHA-256 of the secret the phone holds.
+  secretHash String
+  platform   DevicePlatform
+  pushToken  String?        @unique
+  locale     String
+  lastSeenAt DateTime       @default(now()) @db.Timestamptz(3)
+  createdAt  DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime       @updatedAt @db.Timestamptz(3)
+  follows    Follow[]
+}
+
+enum FollowKind {
+  TEAM
+  COMPETITION
+  FIXTURE
+}
+
+/// What a phone follows in one organisation. `targetId` is a team, competition or
+/// fixture by `kind`, so it has no foreign key: check that it still exists.
+model Follow {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  deviceId       String
+  device         Device       @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  kind           FollowKind
+  targetId       String
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([deviceId, kind, targetId])
+  @@index([organisationId, kind, targetId])
 }

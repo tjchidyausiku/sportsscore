@@ -104,12 +104,13 @@ server only: production with more than one needs a shared (S3) store first.
 (`/v1/public/sites/<slug>`) and uploaded images. It is described for outside
 developers in [public-api.md](public-api.md). Its settings, all optional:
 
-| Variable               | Default | Meaning                                                                                                                                                                                                         |
-| ---------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PUBLIC_CACHE_SECONDS` | 30      | How long an answer may be cached, so also how long an unpublished site can linger                                                                                                                               |
-| `PUBLIC_RATE_LIMIT`    | 120     | Requests a minute per client (an IPv4 address or an IPv6 /64), counted in Redis; more get 429. Without Redis nothing is limited                                                                                 |
-| `INTERNAL_API_TOKEN`   | unset   | Secret of at least 32 characters given to both the API and the web server, which asks on behalf of every visitor and so must not be limited. Unset: nobody is exempt. Never put it in a `NEXT_PUBLIC_` variable |
-| `TRUST_PROXY`          | 0       | Number of proxies in front of the API. Clients are told apart by address: too low, and all visitors count as the proxy; too high, and a client can forge its address                                            |
+| Variable                    | Default | Meaning                                                                                                                                                                                                                |
+| --------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_CACHE_SECONDS`      | 30      | How long an answer may be cached, so also how long an unpublished site can linger                                                                                                                                      |
+| `PUBLIC_RATE_LIMIT`         | 120     | Requests a minute per client, counted in Redis; more get 429. A client is a registered phone, else an IPv4 address or IPv6 /64. All phones of one address together get 60 times this. Without Redis nothing is limited |
+| `INTERNAL_API_TOKEN`        | unset   | Secret of at least 32 characters given to both the API and the web server, which asks on behalf of every visitor and so must not be limited. Unset: nobody is exempt. Never put it in a `NEXT_PUBLIC_` variable        |
+| `TRUST_PROXY`               | 0       | Number of proxies in front of the API. Clients are told apart by address: too low, and all visitors count as the proxy; too high, and a client can forge its address                                                   |
+| `DEVICE_REGISTRATION_LIMIT` | 300     | New phones (`POST /v1/devices`) an hour per address; more get 429. Without Redis nothing is limited                                                                                                                    |
 
 **An `.env` from before these existed** still starts, but has no
 `INTERNAL_API_TOKEN`: the web server is then limited like any client, so all

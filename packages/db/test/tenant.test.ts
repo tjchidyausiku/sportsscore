@@ -122,6 +122,27 @@ describe('tenantPrisma', () => {
     });
   });
 
+  it("one transaction of the base client holds several organisations' scoped queries", async () => {
+    // How the API replaces a phone's follows: one scoped create per organisation,
+    // all or nothing.
+    const fan = { userId: userB, role: 'PLAYER' as const };
+    const inA = () =>
+      tenantScoped(prisma, orgA).membership.create({ data: { ...fan, organisationId: orgA } });
+    const inB = () =>
+      tenantScoped(prisma, orgB).membership.create({ data: { ...fan, organisationId: orgB } });
+    const count = () => prisma.membership.count({ where: fan });
+
+    // The second create of A breaks the unique key: B's row must not stay either.
+    await expect(prisma.$transaction([inB(), inA(), inA()])).rejects.toMatchObject({
+      code: 'P2002',
+    });
+    expect(await count()).toBe(0);
+
+    await prisma.$transaction([inA(), inB()]);
+    expect(await count()).toBe(2);
+    await prisma.membership.deleteMany({ where: fan });
+  });
+
   it('findMany returns only the scoped org rows', async () => {
     const rows = await tenantPrisma(orgA).membership.findMany();
     expect(rows.map((r) => r.id)).toEqual([memA]);

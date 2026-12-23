@@ -9,6 +9,7 @@ import {
   type FetchLike,
   type FetchResponseLike,
 } from './http';
+import { deviceHeaders, type DeviceCredential } from './devices';
 import type {
   FixtureStatus,
   OrgType,
@@ -214,6 +215,11 @@ export interface PublicClientOptions {
   fetch?: FetchLike;
   /** Sent with every request. */
   headers?: Record<string, string>;
+  /**
+   * A phone's credential, asked for on each request: it then has a rate limit of
+   * its own instead of sharing its address's.
+   */
+  deviceCredential?: DeviceCredential;
 }
 
 /**
@@ -225,11 +231,12 @@ export function createPublicClient(options: PublicClientOptions) {
   const doFetch = resolveFetch(options.fetch);
 
   async function get<T>(path: string): Promise<T> {
+    const device = await deviceHeaders(options.deviceCredential);
     let res: FetchResponseLike;
     try {
       res = await doFetch(base + path, {
         method: 'GET',
-        headers: { accept: 'application/json', ...options.headers },
+        headers: { accept: 'application/json', ...device, ...options.headers },
         credentials: 'omit',
       });
     } catch {

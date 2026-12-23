@@ -13,7 +13,8 @@ Follow these rules for every new model and route.
   `Team`, `Player`, `Competition`, `Season`, `Division`, `DivisionEntry`,
   `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `MatchState`,
   `ScoringOp`, `MatchSignOff`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
-  `SiteSettings`, `NewsPost`. `Organisation` itself is not one.
+  `SiteSettings`, `NewsPost`, and `Follow`. `Organisation` itself is not one, nor is
+  `Device` (a fan's phone, which belongs to no organisation).
 - Every model with an `organisationId` field **must** be listed in
   `TENANT_MODELS` (`packages/db/src/index.ts`). The only way out is the
   `TENANT_EXEMPT` allowlist next to it (empty today), with a comment saying why.
@@ -57,6 +58,25 @@ check is missed.
 - Add every new org-scoped route to the `routes` table in
   `apps/api/test/tenancy.e2e-spec.ts`; it checks 404 for foreign and missing
   orgs, and 401 without a token, for each route.
+
+## Phones and their follows
+
+Fans have no account. `/v1/devices` is for their phones: `x-device:
+<deviceId>.<secret>` says which one (`DeviceAuth`), and nothing about a user or
+about the scorer's `deviceId` of the sync route. `Device` is not a tenant model.
+
+A `Follow` is one, but the list of a phone spans organisations. So
+`DevicesService`, and only for the phone that asks:
+
+- reads and deletes its follows on the unscoped client, always `where: { deviceId }`;
+- writes each organisation's rows, and checks their targets, with that
+  organisation's `forOrg` client. The scoped creates and the delete run in one
+  `prisma.$transaction([...])`, which first updates the `Device` row to lock it.
+
+`targetId` has no foreign key (it is a team, competition or fixture, by `kind`):
+a row may outlive its target, or its site may be unpublished, so whoever reads
+follows checks that the target is still public. Anything that acts on follows
+(notifications) starts from `organisationId`, with that organisation's client.
 
 ## Public routes
 
@@ -150,7 +170,7 @@ update and delete, and pins creates and upserts to the org. It **rejects**
 
 It does **not** scope:
 
-- non-tenant models (`Organisation`, `User`, `Country`, `RefreshToken`),
+- non-tenant models (`Organisation`, `User`, `Country`, `RefreshToken`, `Device`),
   including their includes of tenant relations;
 - raw SQL (`$queryRaw`, `$executeRaw`). Avoid raw SQL on tenant tables; if
   unavoidable, filter by `organisationId` by hand and get it reviewed.

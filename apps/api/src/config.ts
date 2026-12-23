@@ -30,6 +30,8 @@ const schema = z.object({
   PUBLIC_CACHE_SECONDS: z.coerce.number().int().min(0).default(30),
   /** Public requests a minute per client. */
   PUBLIC_RATE_LIMIT: z.coerce.number().int().min(1).default(120),
+  /** New phones an hour per address. */
+  DEVICE_REGISTRATION_LIMIT: z.coerce.number().int().min(1).default(300),
   /**
    * Shared with the web server, whose public requests are not rate limited. Unset
    * or empty: nobody is exempt. Printable ASCII, since it travels in a header.

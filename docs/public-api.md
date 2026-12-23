@@ -19,7 +19,8 @@ website address: `msasa-valley` for `msasa-valley.example.com`. It is lower case
 **Limits.** 120 requests a minute for each client (an IPv4 address, or an IPv6
 /64), unless the operator has chosen another number. Over the limit you get
 `429` with `{"message":"rate.limited"}` and a `Retry-After` header: wait that
-many seconds.
+many seconds. A phone of the Sports Score app sends its own credential in
+`x-device` and has that limit to itself; other clients need not send anything.
 
 **Caching.** A successful answer carries `Cache-Control: public, max-age=30` (the
 operator may change the number). Keep it that long instead of asking again.

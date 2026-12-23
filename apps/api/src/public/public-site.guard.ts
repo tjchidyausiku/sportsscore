@@ -6,7 +6,7 @@ import {
   type NotFoundException,
 } from '@nestjs/common';
 import { validateSlug } from '@ss/core';
-import type { TenantPrismaClient } from '@ss/db';
+import type { Prisma, TenantPrismaClient } from '@ss/db';
 import type { Request } from 'express';
 import { notFound } from '../club/common';
 import { PrismaService } from '../prisma.service';
@@ -23,6 +23,29 @@ export interface PublicSiteCtx {
   slug: string;
   timezone: string;
   showPlayers: boolean;
+}
+
+/** What `publicSiteOf` needs of an organisation. */
+export const SITE_ORG_SELECT = {
+  id: true,
+  slug: true,
+  country: { select: { timezone: true } },
+  siteSettings: { select: { publishedAt: true, showPlayers: true } },
+} as const satisfies Prisma.OrganisationSelect;
+
+/** The public site of an organisation, or null while it is not published. */
+export function publicSiteOf(
+  prisma: PrismaService,
+  org: Prisma.OrganisationGetPayload<{ select: typeof SITE_ORG_SELECT }>,
+): PublicSiteCtx | null {
+  if (!org.siteSettings?.publishedAt) return null;
+  return {
+    db: prisma.forOrg(org.id),
+    orgId: org.id,
+    slug: org.slug,
+    timezone: org.country.timezone,
+    showPlayers: org.siteSettings.showPlayers,
+  };
 }
 
 type PublicSiteRequest = Request & { site?: PublicSiteCtx };
@@ -46,21 +69,12 @@ export class PublicSiteGuard implements CanActivate {
     // Organisation is not a tenant model; its one settings row comes with it.
     const org = await this.prisma.organisation.findUnique({
       where: { slug },
-      select: {
-        id: true,
-        country: { select: { timezone: true } },
-        siteSettings: { select: { publishedAt: true, showPlayers: true } },
-      },
+      select: SITE_ORG_SELECT,
     });
-    if (!org?.siteSettings?.publishedAt) throw siteNotFound();
+    const site = org && publicSiteOf(this.prisma, org);
+    if (!site) throw siteNotFound();
 
-    req.site = {
-      db: this.prisma.forOrg(org.id),
-      orgId: org.id,
-      slug,
-      timezone: org.country.timezone,
-      showPlayers: org.siteSettings.showPlayers,
-    };
+    req.site = site;
     return true;
   }
 }
