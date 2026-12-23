@@ -1,8 +1,10 @@
 import type { INestApplication } from '@nestjs/common';
 import { PrismaClient } from '@ss/db';
 import jwt from 'jsonwebtoken';
+import { randomBytes } from 'node:crypto';
 import request from 'supertest';
 import { createApp } from '../src/app';
+import { hashRefreshToken, REFRESH_RETRY_MS } from '../src/auth/tokens.service';
 import { loadConfig } from '../src/config';
 import { PASSWORD, registerUser, uniqueEmail } from './helpers';
 
@@ -218,28 +220,184 @@ describe('Auth', () => {
   });
 
   describe('POST /v1/auth/refresh', () => {
-    it('rotates; reusing the old token revokes the family', async () => {
-      const { refreshToken: first } = await register();
-      const rotated = await http()
-        .post('/v1/auth/refresh')
-        .send({ refreshToken: first })
-        .expect(200);
-      const second = rotated.body.refreshToken as string;
-      expect(typeof rotated.body.accessToken).toBe('string');
-      expect(second).not.toBe(first);
+    const refresh = (refreshToken: string) =>
+      http().post('/v1/auth/refresh').send({ refreshToken });
+    /** Rotates a token that must still be good, returning its replacement. */
+    const rotate = async (token: string): Promise<string> =>
+      (await refresh(token).expect(200)).body.refreshToken as string;
+    const rowOf = (token: string) =>
+      db.refreshToken.findUniqueOrThrow({ where: { tokenHash: hashRefreshToken(token) } });
+    const liveInFamily = async (token: string): Promise<number> => {
+      const { familyId } = await rowOf(token);
+      return db.refreshToken.count({ where: { familyId, revokedAt: null } });
+    };
 
-      // Reuse of the rotated token → 401 and the whole family is revoked.
-      await http().post('/v1/auth/refresh').send({ refreshToken: first }).expect(401);
-      await http().post('/v1/auth/refresh').send({ refreshToken: second }).expect(401);
+    /**
+     * Rotates `token` in a transaction left open while `during` runs, so that a
+     * request can be made to arrive in the middle of another one's rotation.
+     */
+    async function whileRotating<T>(token: string, during: () => Promise<T>) {
+      const current = await rowOf(token);
+      const raw = randomBytes(32).toString('base64url');
+      let pending: Promise<T> | undefined;
+      await db.$transaction(async (tx) => {
+        await tx.refreshToken.update({
+          where: { id: current.id },
+          data: { revokedAt: new Date() },
+        });
+        const next = await tx.refreshToken.create({
+          data: {
+            userId: current.userId,
+            familyId: current.familyId,
+            tokenHash: hashRefreshToken(raw),
+            expiresAt: current.expiresAt,
+          },
+        });
+        await tx.refreshToken.update({
+          where: { id: current.id },
+          data: { replacedById: next.id },
+        });
+        pending = during();
+        // Long enough for the request to reach the locked row and wait there.
+        await new Promise((r) => setTimeout(r, 500));
+      });
+      return { raw, response: await (pending as Promise<T>) };
+    }
+
+    it('rotates the token', async () => {
+      const { refreshToken: first } = await register();
+      const res = await refresh(first).expect(200);
+      expect(typeof res.body.accessToken).toBe('string');
+      expect(res.body.refreshToken).not.toBe(first);
     });
 
-    it('lets exactly one of two concurrent refreshes with the same token succeed', async () => {
-      const { refreshToken } = await register();
-      const results = await Promise.all([
-        http().post('/v1/auth/refresh').send({ refreshToken }),
-        http().post('/v1/auth/refresh').send({ refreshToken }),
-      ]);
-      expect(results.map((r) => r.status).sort()).toEqual([200, 401]);
+    it('a refresh repeated because its answer was lost works once', async () => {
+      const { refreshToken: a } = await register();
+      const b = await rotate(a);
+      const c = await rotate(a);
+      expect(c).not.toBe(b);
+      const [rowA, rowB, rowC] = await Promise.all([rowOf(a), rowOf(b), rowOf(c)]);
+      expect(rowB.revokedAt).not.toBeNull();
+      expect(rowC.revokedAt).toBeNull();
+      expect(rowC.familyId).toBe(rowA.familyId);
+      // Neither the presented token nor the replaced one can qualify again.
+      expect(rowA.replacedById).toBeNull();
+      expect(rowB.replacedById).toBeNull();
+      await rotate(c);
+    });
+
+    it('the replaced token then signs the family out', async () => {
+      const { refreshToken: a } = await register();
+      const b = await rotate(a);
+      const c = await rotate(a);
+      await refresh(b).expect(401);
+      await refresh(c).expect(401);
+      expect(await liveInFamily(a)).toBe(0);
+    });
+
+    it('a repeated token works no third time and signs the family out', async () => {
+      const { refreshToken: a } = await register();
+      await rotate(a);
+      const c = await rotate(a);
+      await refresh(a).expect(401);
+      await refresh(c).expect(401);
+      expect(await liveInFamily(a)).toBe(0);
+    });
+
+    it('after the replacement has been used, the old token signs the family out', async () => {
+      const { refreshToken: a } = await register();
+      const b = await rotate(a);
+      const c = await rotate(b);
+      await refresh(a).expect(401);
+      await refresh(c).expect(401);
+      expect(await liveInFamily(a)).toBe(0);
+    });
+
+    it('after 5 minutes the old token signs the family out', async () => {
+      const { user, refreshToken: a } = await register();
+      const b = await rotate(a);
+      await db.refreshToken.updateMany({
+        where: { userId: user.id, revokedAt: { not: null } },
+        data: { revokedAt: new Date(Date.now() - REFRESH_RETRY_MS - 1000) },
+      });
+      await refresh(a).expect(401);
+      await refresh(b).expect(401);
+    });
+
+    it('does not repeat a refresh whose replacement has expired', async () => {
+      const { refreshToken: a } = await register();
+      const b = await rotate(a);
+      await db.refreshToken.update({
+        where: { tokenHash: hashRefreshToken(b) },
+        data: { expiresAt: new Date(Date.now() - 1000) },
+      });
+      await refresh(a).expect(401);
+      expect(await liveInFamily(a)).toBe(0);
+    });
+
+    it('signing out still ends the session at once', async () => {
+      const { refreshToken: a } = await register();
+      const b = await rotate(a);
+      await http().post('/v1/auth/logout').send({ refreshToken: b }).expect(204);
+      await refresh(a).expect(401);
+      await refresh(b).expect(401);
+      expect(await liveInFamily(a)).toBe(0);
+    });
+
+    it('a refresh that loses the race to rotate follows the retry rule', async () => {
+      const { refreshToken: a } = await register();
+      const { raw: b, response } = await whileRotating(a, () => refresh(a).then((r) => r));
+      expect(response.status).toBe(200);
+      expect((await rowOf(b)).revokedAt).not.toBeNull();
+      await rotate(response.body.refreshToken as string);
+    });
+
+    it('lets two simultaneous refreshes through, leaving one token alive', async () => {
+      const { refreshToken: a } = await register();
+      const results = await Promise.all([refresh(a), refresh(a)]);
+      expect(results.map((r) => r.status)).toEqual([200, 200]);
+      const tokens = results.map((r) => r.body.refreshToken as string);
+      const rows = await Promise.all(tokens.map(rowOf));
+      expect(rows.filter((row) => row.revokedAt === null)).toHaveLength(1);
+      expect(await liveInFamily(a)).toBe(1);
+
+      // Whoever holds the dead one shows up: both are signed out.
+      const alive = rows[0]?.revokedAt === null ? 0 : 1;
+      await refresh(tokens[1 - alive] as string).expect(401);
+      await refresh(tokens[alive] as string).expect(401);
+    });
+
+    it('signs the family out on three simultaneous refreshes', async () => {
+      for (let run = 0; run < 5; run += 1) {
+        const { refreshToken: a } = await register();
+        const results = await Promise.all([refresh(a), refresh(a), refresh(a)]);
+        expect(results.map((r) => r.status).sort()).toEqual([200, 200, 401]);
+        expect(await liveInFamily(a)).toBe(0);
+      }
+    });
+
+    it.each([
+      ['reuse', (token: string) => refresh(token).then((r) => r.status), 401],
+      [
+        'signing out',
+        (token: string) =>
+          http()
+            .post('/v1/auth/logout')
+            .send({ refreshToken: token })
+            .then((r) => r.status),
+        204,
+      ],
+    ])('%s during a rotation also revokes the new token', async (_label, send, status) => {
+      const { refreshToken: a } = await register();
+      const b = await rotate(a);
+      // `a` may not be repeated, so presenting it now is reuse.
+      await db.refreshToken.update({
+        where: { tokenHash: hashRefreshToken(a) },
+        data: { replacedById: null },
+      });
+      const { raw: next, response } = await whileRotating(b, () => send(a));
+      expect(response).toBe(status);
+      expect((await rowOf(next)).revokedAt).not.toBeNull();
     });
 
     it('rejects an unknown token', async () => {
