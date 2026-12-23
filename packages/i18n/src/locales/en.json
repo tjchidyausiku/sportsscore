@@ -58,6 +58,8 @@
   "media.tooLarge": "The image must be 2 MB or smaller",
   "media.unsupportedType": "Upload a PNG, JPEG or WebP image",
   "media.notFound": "Image not found",
+  "sites.notFound": "This site does not exist or is not published",
+  "rate.limited": "Too many requests. Please try again in a minute.",
   "errors.network": "We couldn't reach the server. Please try again.",
   "errors.unknown": "Something went wrong. Please try again.",
   "errors.validation": "Please check the form and try again.",

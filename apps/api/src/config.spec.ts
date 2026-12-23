@@ -49,6 +49,42 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...valid, MEDIA_DIR: '' })).toThrow(/MEDIA_DIR/);
   });
 
+  it('defaults the public API settings and accepts overrides', () => {
+    expect(loadConfig(valid)).toMatchObject({
+      PUBLIC_CACHE_SECONDS: 30,
+      PUBLIC_RATE_LIMIT: 120,
+      TRUST_PROXY: 0,
+    });
+    expect(
+      loadConfig({
+        ...valid,
+        PUBLIC_CACHE_SECONDS: '1',
+        PUBLIC_RATE_LIMIT: '5',
+        TRUST_PROXY: '2',
+      }),
+    ).toMatchObject({ PUBLIC_CACHE_SECONDS: 1, PUBLIC_RATE_LIMIT: 5, TRUST_PROXY: 2 });
+    for (const bad of [
+      { PUBLIC_CACHE_SECONDS: '-1' },
+      { PUBLIC_RATE_LIMIT: '0' },
+      { PUBLIC_RATE_LIMIT: 'many' },
+      { TRUST_PROXY: 'true' },
+      { TRUST_PROXY: '-1' },
+    ]) {
+      expect(() => loadConfig({ ...valid, ...bad })).toThrow(Object.keys(bad)[0]);
+    }
+  });
+
+  it('takes INTERNAL_API_TOKEN only when it is long enough, and empty as unset', () => {
+    expect(loadConfig(valid).INTERNAL_API_TOKEN).toBeUndefined();
+    expect(loadConfig({ ...valid, INTERNAL_API_TOKEN: '' }).INTERNAL_API_TOKEN).toBeUndefined();
+    const token = 't'.repeat(32);
+    expect(loadConfig({ ...valid, INTERNAL_API_TOKEN: token }).INTERNAL_API_TOKEN).toBe(token);
+    // Too short, or not something an HTTP header can carry unchanged.
+    for (const bad of ['t'.repeat(31), `${token} x`, `${token}\u00e9`]) {
+      expect(() => loadConfig({ ...valid, INTERNAL_API_TOKEN: bad })).toThrow(/INTERNAL_API_TOKEN/);
+    }
+  });
+
   it('coerces PORT and rejects invalid values', () => {
     expect(loadConfig({ ...valid, PORT: '5000' }).PORT).toBe(5000);
     expect(() => loadConfig({ ...valid, PORT: 'abc' })).toThrow(/PORT/);

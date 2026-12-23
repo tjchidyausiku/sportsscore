@@ -1,7 +1,8 @@
-import { Controller, Get, Inject, Param, Res, StreamableFile } from '@nestjs/common';
+import { Controller, Get, Inject, Param, Res, StreamableFile, UseGuards } from '@nestjs/common';
 import { isMediaKey } from '@ss/core';
 import type { Response } from 'express';
 import { notFound } from '../club/common';
+import { RateLimitGuard } from '../public/rate-limit.guard';
 import { MEDIA_STORE, type MediaStore } from './media-store';
 
 const NOT_FOUND = 'media.notFound';
@@ -13,6 +14,7 @@ const IMAGE_HEADERS = {
 
 /** Uploaded images, public by design (logos and crests). */
 @Controller('public/media')
+@UseGuards(RateLimitGuard)
 export class MediaController {
   constructor(@Inject(MEDIA_STORE) private readonly store: MediaStore) {}
 

@@ -1,3 +1,12 @@
+import {
+  ApiError,
+  apiBase,
+  NETWORK_ERROR,
+  readJson,
+  resolveFetch,
+  seg,
+  type FetchLike,
+} from './http';
 import type {
   AcceptInvitationResult,
   AdjustmentInput,
@@ -51,37 +60,7 @@ import type {
   VenueView,
 } from './types';
 
-/** Minimal fetch surface the client needs (keeps the package free of DOM typings). */
-export interface FetchResponseLike {
-  status: number;
-  ok: boolean;
-  text(): Promise<string>;
-}
-export interface FetchInit {
-  method: string;
-  headers: Record<string, string>;
-  body?: string | Uint8Array;
-  cache?: 'no-store';
-}
-export type FetchLike = (url: string, init: FetchInit) => Promise<FetchResponseLike>;
-
-/**
- * A failed API call. `message` is an i18n key (e.g. `auth.invalidCredentials`).
- * `details` holds what came with it: the validation messages of a 400, or the
- * extra fields of a keyed error (`equations.invalid` adds `column`, `position`
- * and `code`). It is never set on a 5xx.
- */
-export class ApiError extends Error {
-  readonly status: number;
-  readonly details?: unknown;
-
-  constructor(status: number, message: string, details?: unknown) {
-    super(message);
-    this.name = 'ApiError';
-    this.status = status;
-    this.details = details;
-  }
-}
+export { ApiError, type FetchInit, type FetchLike, type FetchResponseLike } from './http';
 
 export type MaybePromise<T> = T | Promise<T>;
 
@@ -110,55 +89,9 @@ interface RequestOptions {
   authed?: boolean;
 }
 
-const NETWORK_ERROR = 'errors.network';
-const UNKNOWN_ERROR = 'errors.unknown';
-const VALIDATION_ERROR = 'errors.validation';
-
-function parseBody(text: string): unknown {
-  if (!text) return undefined;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Shape of an i18n key such as `orgs.slugTaken`: lowercase namespace, dot-separated words. */
-const I18N_KEY = /^[a-z]+(\.[A-Za-z]+)+$/;
-
-/** Fields of an error body besides the framework's own (`message`, `statusCode`, `error`). */
-function extraFields(body: unknown): Record<string, unknown> | undefined {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return undefined;
-  const extra: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(body)) {
-    if (key !== 'message' && key !== 'statusCode' && key !== 'error') extra[key] = value;
-  }
-  return Object.keys(extra).length > 0 ? extra : undefined;
-}
-
-/**
- * Only i18n keys from a 4xx reach callers as `message`. Server errors (5xx)
- * and raw framework messages ("Internal server error", "Cannot POST /x")
- * become generic keys, so they are never shown to users verbatim.
- */
-function toApiError(status: number, body: unknown): ApiError {
-  if (status >= 500) return new ApiError(status, UNKNOWN_ERROR);
-  const message = (body as { message?: unknown } | undefined)?.message;
-  if (typeof message === 'string' && I18N_KEY.test(message)) {
-    return new ApiError(status, message, extraFields(body));
-  }
-  if (Array.isArray(message)) return new ApiError(status, VALIDATION_ERROR, message);
-  if (typeof message === 'string' && message.length > 0) {
-    return new ApiError(status, VALIDATION_ERROR);
-  }
-  return new ApiError(status, UNKNOWN_ERROR);
-}
-
 export function createApiClient(options: ApiClientOptions) {
-  const base = options.baseUrl.replace(/\/+$/, '') + '/v1';
-  const doFetch: FetchLike | undefined =
-    options.fetch ?? (globalThis as { fetch?: FetchLike }).fetch?.bind(globalThis);
-  if (!doFetch) throw new Error('No fetch implementation available');
+  const base = apiBase(options.baseUrl);
+  const doFetch = resolveFetch(options.fetch);
 
   /** The in-flight (or settled) refresh for the access token that was rejected. */
   let refresh: { rejected: string | null; result: Promise<string | null> } | null = null;
@@ -191,7 +124,7 @@ export function createApiClient(options: ApiClientOptions) {
     if (opts.raw) headers['content-type'] = opts.raw.contentType;
     if (opts.authed && token) headers.authorization = `Bearer ${token}`;
     try {
-      return await doFetch!(base + path, {
+      return await doFetch(base + path, {
         method: opts.method ?? 'GET',
         headers,
         body: opts.raw?.bytes ?? (opts.body === undefined ? undefined : JSON.stringify(opts.body)),
@@ -212,19 +145,9 @@ export function createApiClient(options: ApiClientOptions) {
       if (fresh) res = await send(path, { ...opts, authed }, fresh);
     }
 
-    let text: string;
-    try {
-      text = await res.text();
-    } catch {
-      // Connection dropped while reading the body.
-      throw new ApiError(0, NETWORK_ERROR);
-    }
-    const body = parseBody(text);
-    if (!res.ok) throw toApiError(res.status, body);
-    return body as T;
+    return readJson<T>(res);
   }
 
-  const seg = encodeURIComponent;
   /** `?a=1&b=2` from the defined values (order kept), or '' when there are none. */
   const qs = (params: object = {}): string => {
     const parts = Object.entries(params as Record<string, string | number | boolean | undefined>)

@@ -2,7 +2,7 @@
 
 Sports Score is one shared PostgreSQL database. Every tenant-owned row carries
 `organisationId`, and isolation is enforced in three places: the API's
-`OrgAccessGuard`, the `tenantScoped()` Prisma extension in `packages/db`, and
+`OrgAccessGuard` (`PublicSiteGuard` on public routes), the `tenantScoped()` Prisma extension in `packages/db`, and
 the composite foreign keys in the database (see below).
 Follow these rules for every new model and route.
 
@@ -57,6 +57,23 @@ check is missed.
 - Add every new org-scoped route to the `routes` table in
   `apps/api/test/tenancy.e2e-spec.ts`; it checks 404 for foreign and missing
   orgs, and 401 without a token, for each route.
+
+## Public routes
+
+`/v1/public/...` needs no login. It is read-only, and is the only place where
+tenant data leaves without a membership.
+
+- Every `/public/sites/:slug/...` controller uses
+  `@UseGuards(RateLimitGuard, PublicSiteGuard)` and
+  `@UseInterceptors(PublicCacheInterceptor)`. Handlers reach tenant data only
+  through `@Site()`'s `db`.
+- An unknown, reserved, malformed or unpublished slug always gets the same
+  **404 `sites.notFound`**.
+- Responses are built field by field in `apps/api/src/public/views.ts`. Never
+  spread a row or reuse an admin view.
+- Add every new public route to `PUBLIC_ROUTES` in
+  `apps/api/test/public-sweep.e2e-spec.ts`, which searches the raw responses for
+  private values and fails while a route is missing.
 
 ## What `tenantScoped()` does and does not do
 

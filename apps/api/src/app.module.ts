@@ -8,6 +8,7 @@ import { MatchesModule } from './matches/matches.module';
 import { MediaModule } from './media/media.module';
 import { HealthController } from './health/health.controller';
 import { OrgsModule } from './orgs/orgs.module';
+import { PublicModule } from './public/public.module';
 import { PrismaService } from './prisma.service';
 import { REDIS_OPTIONS, RedisService } from './redis.service';
 import { SitesModule } from './sites/sites.module';
@@ -29,6 +30,7 @@ export class AppModule {
         MatchesModule,
         SitesModule,
         MediaModule,
+        PublicModule,
       ],
       controllers: [HealthController],
       providers: [

@@ -87,6 +87,18 @@ and created on the first upload. Each file is served at `/media/<key>` by the we
 app and `/v1/public/media/<key>` by the API. A disk directory serves one API
 server only: production with more than one needs a shared (S3) store first.
 
+### The public API
+
+`GET /v1/public/...` needs no login: it serves published organisations only
+(`/v1/public/sites/<slug>`) and uploaded images. Its settings, all optional:
+
+| Variable               | Default | Meaning                                                                                                                                                                                                         |
+| ---------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_CACHE_SECONDS` | 30      | How long an answer may be cached, so also how long an unpublished site can linger                                                                                                                               |
+| `PUBLIC_RATE_LIMIT`    | 120     | Requests a minute per client (an IPv4 address or an IPv6 /64), counted in Redis; more get 429. Without Redis nothing is limited                                                                                 |
+| `INTERNAL_API_TOKEN`   | unset   | Secret of at least 32 characters given to both the API and the web server, which asks on behalf of every visitor and so must not be limited. Unset: nobody is exempt. Never put it in a `NEXT_PUBLIC_` variable |
+| `TRUST_PROXY`          | 0       | Number of proxies in front of the API. Clients are told apart by address: too low, and all visitors count as the proxy; too high, and a client can forge its address                                            |
+
 ### The standings worker
 
 Entering a result, clearing one or adding a standings adjustment does not

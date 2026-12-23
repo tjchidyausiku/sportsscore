@@ -11,6 +11,15 @@ export function apiUrl(): string {
   return required('API_URL');
 }
 
+/**
+ * Exempts this server's public API calls from the rate limit: it asks on behalf
+ * of every visitor. Only for requests to the API; never send it to a browser.
+ */
+export function internalApiHeaders(): Record<string, string> {
+  const token = process.env.INTERNAL_API_TOKEN;
+  return token ? { 'x-internal-token': token } : {};
+}
+
 export function webOrigin(): string {
   return new URL(required('WEB_ORIGIN')).origin;
 }

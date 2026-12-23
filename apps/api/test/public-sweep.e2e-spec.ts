@@ -1,0 +1,295 @@
+import type { INestApplication } from '@nestjs/common';
+import { PrismaClient } from '@ss/db';
+import { mkdtemp, rm } from 'node:fs/promises';
+import type { IncomingMessage } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import request from 'supertest';
+import { createApp } from '../src/app';
+import { loadConfig } from '../src/config';
+import { solid } from '../src/media/test-images';
+import {
+  bearer,
+  listRoutes,
+  registerUser,
+  uniqueEmail,
+  uniqueSlug,
+  type RegisteredUser,
+} from './helpers';
+
+/**
+ * Review Focus #1: no public route may give away anything private. One published
+ * organisation, with players shown, is filled with recognisable private values;
+ * every public route is then read as raw text and searched for them.
+ *
+ * A new public route: add it to PUBLIC_ROUTES (the suite fails until you do).
+ * New private data: store it in `beforeAll` and add it to SENTINELS.
+ */
+
+const YEAR = new Date().getUTCFullYear();
+
+/** What must never appear. Plain letters and digits, so no encoding hides one. */
+const SENTINELS = {
+  'an adult’s date of birth': '1987-06-05',
+  'a child’s date of birth': `${YEAR - 12}-03-04`,
+  'a hidden player’s first name': 'Zqhiddenfirst',
+  'a hidden player’s last name': 'Zqhiddenlast',
+  'a hidden player’s display name': 'Zqhiddenshown',
+  'a child’s first name': 'Zqchildfirst',
+  'a child’s last name': 'Zqchildlast',
+  'a player’s gender': 'UNDISCLOSED',
+  'an adjustment reason': 'Zqreason',
+  'a draft news title': 'Zqdrafttitle',
+  'a draft news body': 'Zqdraftbody',
+  'an archived competition': 'Zqarchivedcup',
+  'an archived competition’s season': 'Zqarchivedseason',
+  'an archived competition’s division': 'Zqarchiveddivision',
+  'a member’s email': uniqueEmail('zqmember'),
+  'another organisation’s team': 'Zqforeignteam',
+};
+
+/** Field names that are never public, whatever they hold. */
+const PRIVATE_FIELDS = [
+  'dateOfBirth',
+  'photoUrl',
+  'hiddenFromPublic',
+  'createdAt',
+  'updatedAt',
+  'archivedAt',
+  'publishedAt',
+  'organisationId',
+  'userId',
+  'createdById',
+  'passwordHash',
+  'email',
+  'reason',
+];
+
+/** Dates may also be written without separators (calendars). */
+const spellings = (value: string): string[] =>
+  /^\d{4}-\d{2}-\d{2}$/.test(value) ? [value, value.replace(/-/g, '')] : [value];
+
+/** The names of the sentinels and private fields in a raw response. */
+function leaks(raw: string): string[] {
+  // A calendar folds long lines: join them, or a fold could hide a value.
+  const text = raw.replace(/\r?\n[ \t]/g, '').toLowerCase();
+  const values = Object.entries(SENTINELS)
+    .filter(([, value]) => spellings(value).some((s) => text.includes(s.toLowerCase())))
+    .map(([name]) => name);
+  const fields = PRIVATE_FIELDS.filter((f) => text.includes(`"${f.toLowerCase()}"`));
+  return [...values, ...fields];
+}
+
+describe('Privacy sweep of the public API', () => {
+  let app: INestApplication;
+  let db: PrismaClient;
+  let mediaDir: string;
+  let owner: RegisteredUser;
+  let orgId: string;
+  let foreignOrgId: string;
+  let mediaKey: string;
+  let divisionId: string;
+  const slug = uniqueSlug('sweep');
+
+  /** Every public route as registered, with a request for the seeded organisation. */
+  const PUBLIC_ROUTES: Record<string, (siteSlug: string) => string> = {
+    '/v1/public/sites/:slug': (s) => `/v1/public/sites/${s}`,
+    '/v1/public/sites/:slug/competitions': (s) => `/v1/public/sites/${s}/competitions`,
+    '/v1/public/media/:key': () => `/v1/public/media/${mediaKey}`,
+  };
+
+  const http = () => request(app.getHttpServer());
+
+  /** Status, headers and the untouched body, as one text. */
+  async function raw(path: string, token?: string) {
+    const req = http().get(path);
+    if (token) req.set(...bearer(token));
+    const res = await req.buffer(true).parse((stream, done) => {
+      const chunks: Buffer[] = [];
+      const incoming = stream as unknown as IncomingMessage;
+      incoming.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)));
+      incoming.on('end', () => done(null, Buffer.concat(chunks).toString('utf8')));
+    });
+    const body = res.body as string;
+    return { status: res.status, headers: res.headers, body, text: rawText(res.headers, body) };
+  }
+  const rawText = (headers: object, body: string) => `${JSON.stringify(headers)}\n${body}`;
+
+  beforeAll(async () => {
+    mediaDir = await mkdtemp(join(tmpdir(), 'ss-media-sweep-'));
+    app = await createApp(loadConfig({ ...process.env, MEDIA_DIR: mediaDir }));
+    db = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+    owner = await registerUser(app, SENTINELS['a member’s email']);
+
+    const send = async (method: 'post' | 'put' | 'patch', path: string, body: object) => {
+      const call = http()[method](`/v1/orgs${path}`);
+      const res = await call.set(...bearer(owner.accessToken)).send(body);
+      if (res.status >= 300) throw new Error(`${method} ${path}: ${res.status} ${res.text}`);
+      return res.body as { id: string };
+    };
+    const add = async (path: string, body: object) => (await send('post', path, body)).id;
+
+    const org = { type: 'LEAGUE', countryCode: 'ZW' };
+    orgId = await add('', { ...org, name: 'Sweep League', slug });
+    foreignOrgId = await add('', { ...org, name: 'Other League', slug: uniqueSlug('other') });
+    const team = { sport: 'football', gender: 'MEN' };
+    await add(`/${foreignOrgId}/teams`, {
+      ...team,
+      name: SENTINELS['another organisation’s team'],
+    });
+
+    // Players are shown, the setting under which a mistake would do most harm.
+    await send('patch', `/${orgId}/site`, { published: true, showPlayers: true });
+    const logo = await http()
+      .put(`/v1/orgs/${orgId}/site/logo`)
+      .set(...bearer(owner.accessToken))
+      .set('Content-Type', 'image/png')
+      .send(await solid(8, 8).png().toBuffer())
+      .expect(200);
+    mediaKey = (logo.body as { logoUrl: string }).logoUrl.replace('/media/', '');
+
+    const gender = SENTINELS['a player’s gender'];
+    const adult = await add(`/${orgId}/players`, {
+      firstName: 'Open',
+      lastName: 'Adult',
+      gender,
+      dateOfBirth: SENTINELS['an adult’s date of birth'],
+    });
+    const hidden = await add(`/${orgId}/players`, {
+      firstName: SENTINELS['a hidden player’s first name'],
+      lastName: SENTINELS['a hidden player’s last name'],
+      displayName: SENTINELS['a hidden player’s display name'],
+      gender,
+      dateOfBirth: SENTINELS['an adult’s date of birth'],
+    });
+    await send('patch', `/${orgId}/players/${hidden}`, { hiddenFromPublic: true });
+    const child = await add(`/${orgId}/players`, {
+      firstName: SENTINELS['a child’s first name'],
+      lastName: SENTINELS['a child’s last name'],
+      gender,
+      dateOfBirth: SENTINELS['a child’s date of birth'],
+    });
+
+    const home = await add(`/${orgId}/teams`, { ...team, name: 'Sweep Home' });
+    const away = await add(`/${orgId}/teams`, { ...team, name: 'Sweep Away' });
+    const competition = async (name: string, season: string, division: string) => {
+      const id = await add(`/${orgId}/competitions`, { name, sport: 'football' });
+      const seasonId = await add(`/${orgId}/competitions/${id}/seasons`, {
+        name: season,
+        startsOn: `${YEAR}-01-01`,
+        endsOn: `${YEAR}-12-31`,
+      });
+      const division_ = await add(`/${orgId}/seasons/${seasonId}/divisions`, { name: division });
+      await send('put', `/${orgId}/divisions/${division_}/teams`, { teamIds: [home, away] });
+      return { id, seasonId, divisionId: division_ };
+    };
+    const shown = await competition('Sweep Cup', 'Sweep Season', 'Sweep Division');
+    divisionId = shown.divisionId;
+    const archived = await competition(
+      SENTINELS['an archived competition'],
+      SENTINELS['an archived competition’s season'],
+      SENTINELS['an archived competition’s division'],
+    );
+    // No API archives a competition yet.
+    await db.competition.update({ where: { id: archived.id }, data: { archivedAt: new Date() } });
+
+    // A played match with all three players in the squad, the lineup and the events.
+    const players = [adult, hidden, child];
+    await send('put', `/${orgId}/seasons/${shown.seasonId}/teams/${home}/squad`, {
+      members: players.map((playerId, i) => ({ playerId, shirtNumber: i + 1 })),
+    });
+    const fixture = await add(`/${orgId}/divisions/${divisionId}/fixtures`, {
+      round: 1,
+      homeTeamId: home,
+      awayTeamId: away,
+      kickoffDate: `${YEAR}-01-10`,
+      kickoffTime: '15:00',
+    });
+    await send('put', `/${orgId}/fixtures/${fixture}/lineups/${home}`, {
+      entries: players.map((playerId) => ({ playerId, starter: true })),
+    });
+    for (const playerId of players) {
+      await add(`/${orgId}/fixtures/${fixture}/events`, {
+        type: 'goal',
+        teamId: home,
+        playerId,
+        clockMs: 1000,
+      });
+    }
+    await send('post', `/${orgId}/fixtures/${fixture}/result/from-events`, {});
+    await add(`/${orgId}/divisions/${divisionId}/adjustments`, {
+      teamId: away,
+      column: 'PTS',
+      delta: -1,
+      reason: SENTINELS['an adjustment reason'],
+    });
+
+    await db.newsPost.create({
+      data: {
+        organisationId: orgId,
+        slug: 'draft',
+        title: SENTINELS['a draft news title'],
+        body: SENTINELS['a draft news body'],
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await db.$disconnect();
+    await app.close();
+    await rm(mediaDir, { recursive: true, force: true });
+  });
+
+  it('covers every public route', () => {
+    const served = listRoutes(app)
+      .map((r) => r.path)
+      .filter((path) => /^\/v1\/public(\/|$)/i.test(path));
+    expect(Object.keys(PUBLIC_ROUTES).sort()).toEqual([...new Set(served)].sort());
+  });
+
+  // Without this, a value that was never stored, or a search that finds nothing, would pass.
+  it('would find every private value where it is allowed to be', async () => {
+    const paths = [
+      '/v1/me',
+      `/v1/orgs/${orgId}/players`,
+      `/v1/orgs/${orgId}/competitions`,
+      `/v1/orgs/${orgId}/divisions/${divisionId}/adjustments`,
+      `/v1/orgs/${foreignOrgId}/teams`,
+    ];
+    const pages = await Promise.all(paths.map((p) => raw(p, owner.accessToken)));
+    expect(pages.map((p) => p.status)).toEqual(paths.map(() => 200));
+    const inOrg = { where: { organisationId: orgId }, select: { name: true } };
+    const stored = [
+      await db.newsPost.findMany({ where: { organisationId: orgId } }),
+      await db.season.findMany(inOrg),
+      await db.division.findMany(inOrg),
+    ];
+    const found = leaks(pages.map((p) => p.text).join('\n') + JSON.stringify(stored));
+    expect(found).toEqual(expect.arrayContaining(Object.keys(SENTINELS)));
+    expect(leaks(rawText({ 'x-name': 'zqchildfirst' }, ''))).toEqual(['a child’s first name']);
+    expect(leaks('SUMMARY:Zqchild\r\n first')).toEqual(['a child’s first name']);
+  });
+
+  describe.each(Object.entries(PUBLIC_ROUTES))('%s', (_route, path) => {
+    it('gives nothing private away', async () => {
+      const res = await raw(path(slug));
+      expect(res.status).toBe(200);
+      expect(res.body.length).toBeGreaterThan(0);
+      expect(leaks(res.text)).toEqual([]);
+      expect(res.headers['cache-control']).toMatch(/^public, max-age=\d+/);
+      expect(res.headers['set-cookie']).toBeUndefined();
+    });
+  });
+
+  it.each(Object.entries(PUBLIC_ROUTES).filter(([route]) => route.includes(':slug')))(
+    '%s is the same 404 for a site that is not published',
+    async (_route, path) => {
+      const { slug: unpublished } = await db.organisation.findUniqueOrThrow({
+        where: { id: foreignOrgId },
+      });
+      const res = await http().get(path(unpublished)).expect(404);
+      expect(res.body).toEqual({ message: 'sites.notFound' });
+      expect(res.headers['cache-control']).toBe('no-store');
+    },
+  );
+});

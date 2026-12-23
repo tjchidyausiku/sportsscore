@@ -25,6 +25,24 @@ const schema = z.object({
     .min(1)
     .default('.data/media')
     .transform((dir) => resolve(REPO_ROOT, dir)),
+  /** How long a public answer may be cached. */
+  PUBLIC_CACHE_SECONDS: z.coerce.number().int().min(0).default(30),
+  /** Public requests a minute per client. */
+  PUBLIC_RATE_LIMIT: z.coerce.number().int().min(1).default(120),
+  /**
+   * Shared with the web server, whose public requests are not rate limited. Unset
+   * or empty: nobody is exempt. Printable ASCII, since it travels in a header.
+   */
+  INTERNAL_API_TOKEN: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z
+      .string()
+      .min(32)
+      .regex(/^[\x21-\x7e]+$/)
+      .optional(),
+  ),
+  /** Proxies in front of the API, whose X-Forwarded-For entries are believed. */
+  TRUST_PROXY: z.coerce.number().int().min(0).default(0),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
 });
 

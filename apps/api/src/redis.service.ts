@@ -14,6 +14,8 @@ export function defaultRedisOptions(): RedisOptions {
     lazyConnect: true,
     maxRetriesPerRequest: 1,
     connectTimeout: 1000,
+    // disconnect() while Redis is down leaves a timer this long, which delays exit (default 2 s).
+    disconnectTimeout: 100,
     retryStrategy: boundedBackoff,
   };
 }

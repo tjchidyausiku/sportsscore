@@ -3,10 +3,11 @@ import { join } from 'node:path';
 import en from '../../../../packages/i18n/src/locales/en.json';
 
 const KEY = /^[a-z]+(\.[A-Za-z]+)+$/;
-const SOURCES = ['club', 'sports', 'competitions', 'matches', 'sites', 'media'].flatMap((dir) =>
-  readdirSync(join(__dirname, '..', dir))
-    .filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && f !== 'dto.ts')
-    .map((f) => readFileSync(join(__dirname, '..', dir, f), 'utf8')),
+const SOURCES = ['club', 'sports', 'competitions', 'matches', 'sites', 'media', 'public'].flatMap(
+  (dir) =>
+    readdirSync(join(__dirname, '..', dir))
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && f !== 'dto.ts')
+      .map((f) => readFileSync(join(__dirname, '..', dir, f), 'utf8')),
 );
 
 describe('club, sports and competitions error keys', () => {
@@ -70,6 +71,8 @@ describe('club, sports and competitions error keys', () => {
       'media.tooLarge',
       'media.unsupportedType',
       'media.notFound',
+      'sites.notFound',
+      'rate.limited',
     ]) {
       expect(keys).toContain(k);
     }
