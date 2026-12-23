@@ -122,8 +122,15 @@ export class ResultsService {
    * `fromEvents` inside the caller's transaction, which must have raised the
    * division's version (`bumpDivisions`, before any fixture lock) and must queue
    * the standings job after it commits.
+   * `finishedAt` is when the match clock stopped, if that was not now.
    */
-  async finishIn(tx: TenantTx, ctx: ClubCtx, fixtureId: string, version: number): Promise<void> {
+  async finishIn(
+    tx: TenantTx,
+    ctx: ClubCtx,
+    fixtureId: string,
+    version: number,
+    finishedAt?: Date,
+  ): Promise<void> {
     await lockFixture(tx, fixtureId);
     const fixture = await tx.fixture.findUnique({
       where: { id: fixtureId },
@@ -194,7 +201,7 @@ export class ResultsService {
     });
     await clearSignOffs(tx, fixtureId);
     await this.states.touchState(tx, ctx, fixtureId);
-    await this.states.stopClock(tx, fixtureId);
+    await this.states.stopClock(tx, fixtureId, finishedAt);
     await audit(tx, ctx, 'result.fromEvents', 'Fixture', fixtureId, {
       source: 'EVENTS',
       version,

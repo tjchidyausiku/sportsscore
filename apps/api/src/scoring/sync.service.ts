@@ -282,7 +282,7 @@ export class SyncService {
         // An admin decided this; a phone that was offline must not undo it.
         if (status === 'ABANDONED') throw new ConflictException({ message: FINISHED });
         if (resultSource === 'MANUAL') throw new ConflictException({ message: RESULT_ENTERED });
-        return this.results.finishIn(tx, ctx, fixtureId, resultsVersion);
+        return this.results.finishIn(tx, ctx, fixtureId, resultsVersion, batch.serverTime(op.at));
       }
       case 'signOff':
         return this.signOff(tx, batch, op);
@@ -310,7 +310,8 @@ export class SyncService {
       throw new ConflictException({ message: FINISHED });
     }
     checkPeriod(await sportDefinitionOfDivision(tx, this.registry, batch.divisionId), op.period);
-    if (status === 'SCHEDULED' && op.running) {
+    // A match at a break has started; a stopped clock that was only set has not.
+    if (status === 'SCHEDULED' && (op.running || op.periodEnded)) {
       await tx.fixture.update({ where: { id: fixtureId }, data: { status: 'LIVE' } });
     }
     await this.states.touchState(tx, ctx, fixtureId);

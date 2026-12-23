@@ -692,12 +692,61 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       expect(Date.parse(state.anchorAt)).toBeLessThanOrEqual(Date.now());
     });
 
-    it('only a running clock makes a match live, and each change raises the revision', async () => {
+    it.each([
+      ['running', { running: true }, 'LIVE'],
+      ['at a break', { running: false, periodEnded: true, elapsedMs: HALF }, 'LIVE'],
+      ['set before kick-off', { running: false }, 'SCHEDULED'],
+    ])('a scheduled match with its clock %s', async (_what, fields, status) => {
       const m = await mkMatch();
-      const still = await sync(m, [clock({ running: false })]);
-      expect(still.state).toMatchObject({ status: 'SCHEDULED', revision: 1 });
-      const live = await sync(m, [clock()]);
-      expect(live.state).toMatchObject({ status: 'LIVE', revision: 2 });
+      const { state } = await sync(m, [clock(fields)]);
+      expect(state).toMatchObject({ status, revision: 1 });
+      const next = await sync(m, [clock()]);
+      expect(next.state).toMatchObject({ status: 'LIVE', revision: 2 });
+    });
+
+    it('a finish that arrives late stops the clock when the scorer pressed it', async () => {
+      const MINUTE = 60_000;
+      const m = await mkMatch();
+      const sentAt = Date.now() + 3 * HOUR; // the phone's own, wrong time
+      const before = Date.now();
+      const { state } = await sync(
+        m,
+        [
+          clock({ period: 2, at: sentAt - 165 * MINUTE }),
+          { ...op('finish'), at: sentAt - 120 * MINUTE },
+        ],
+        { sentAt },
+      );
+      expect(state).toMatchObject({ status: 'COMPLETED', running: false, elapsedMs: HALF });
+      const stopped = Date.parse(state.anchorAt);
+      expect(stopped).toBeGreaterThanOrEqual(before - 120 * MINUTE);
+      expect(stopped).toBeLessThanOrEqual(Date.now() - 120 * MINUTE);
+    });
+
+    it('a finish from before the clock was started adds no time', async () => {
+      const m = await mkMatch();
+      const sentAt = Date.now();
+      const { state } = await sync(
+        m,
+        [
+          clock({ at: sentAt - 60_000, elapsedMs: 5000 }),
+          { ...op('finish'), at: sentAt - 120_000 },
+        ],
+        { sentAt },
+      );
+      expect(state).toMatchObject({ status: 'COMPLETED', running: false, elapsedMs: 5000 });
+    });
+
+    it('a finish dated after it was sent stops the clock now', async () => {
+      const m = await mkMatch();
+      const sentAt = Date.now();
+      const { state } = await sync(
+        m,
+        [clock({ at: sentAt - 60_000 }), { ...op('finish'), at: sentAt + HOUR }],
+        { sentAt },
+      );
+      expect(state.elapsedMs).toBe(60_000);
+      expect(Date.parse(state.anchorAt)).toBeLessThanOrEqual(Date.now());
     });
 
     it('a clock on a finished or abandoned match is rejected with scoring.finished', async () => {

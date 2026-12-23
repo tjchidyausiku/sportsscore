@@ -50,22 +50,23 @@ export class MatchStateService {
   /**
    * Stops the clock, keeping the time it ran, and releases the phone that holds
    * the match. Call it after `touchState`, which makes sure there is a row.
+   * `stoppedAt` is for a stop that is reported late; one in the future counts as now.
    */
-  async stopClock(tx: TenantTx, fixtureId: string): Promise<void> {
+  async stopClock(tx: TenantTx, fixtureId: string, stoppedAt = new Date()): Promise<void> {
     const state = await tx.matchState.findUniqueOrThrow({
       where: { fixtureId },
       select: { running: true, elapsedMs: true, anchorAt: true },
     });
-    const now = new Date();
+    const stop = new Date(Math.min(stoppedAt.getTime(), Date.now()));
     const ran = state.running
-      ? Math.min(Math.max(0, now.getTime() - state.anchorAt.getTime()), MAX_CLOCK_RUN_MS)
+      ? Math.min(Math.max(0, stop.getTime() - state.anchorAt.getTime()), MAX_CLOCK_RUN_MS)
       : 0;
     await tx.matchState.update({
       where: { fixtureId },
       data: {
         running: false,
         elapsedMs: state.elapsedMs + ran,
-        anchorAt: now,
+        anchorAt: stop,
         deviceId: null,
         scorerUserId: null,
       },
