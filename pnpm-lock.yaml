@@ -332,6 +332,9 @@ importers:
       '@ss/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@ss/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       '@ss/jobs':
         specifier: workspace:*
         version: link:../../packages/jobs
@@ -381,6 +384,9 @@ importers:
       '@prisma/client':
         specifier: 5.22.0
         version: 5.22.0(prisma@5.22.0)
+      '@ss/core':
+        specifier: workspace:*
+        version: link:../core
     devDependencies:
       '@types/node':
         specifier: ^22.10.0

@@ -4,10 +4,17 @@ import { ServiceUnavailableException } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import { PrismaClient, type FixtureStatus, type Role } from '@ss/db';
-import { STANDINGS_QUEUE, type StandingsJob } from '@ss/jobs';
+import {
+  NOTIFICATIONS_QUEUE,
+  notifyJobId,
+  STANDINGS_QUEUE,
+  type NotifyJob,
+  type StandingsJob,
+} from '@ss/jobs';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
+import { NotifyQueueService } from '../src/live/notify-queue.service';
 import { MatchStateService } from '../src/matches/match-state.service';
 import { bearer, registerUser, uniqueSlug, type RegisteredUser } from './helpers';
 
@@ -79,6 +86,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
   let db: PrismaClient;
   let redis: Redis;
   let queue: Queue<StandingsJob>;
+  let news: Queue<NotifyJob>;
   let owner: RegisteredUser;
   let scorer: RegisteredUser;
   let manager: RegisteredUser;
@@ -276,6 +284,8 @@ describe('Scoring: fixtures, offline pack and sync', () => {
     redis = new Redis(config.REDIS_URL, { maxRetriesPerRequest: null });
     queue = new Queue<StandingsJob>(STANDINGS_QUEUE, { connection: redis, prefix: PREFIX });
     await queue.obliterate({ force: true });
+    news = new Queue<NotifyJob>(NOTIFICATIONS_QUEUE, { connection: redis, prefix: PREFIX });
+    await news.obliterate({ force: true });
     owner = await registerUser(app, undefined, 'Owner Ncube');
     otherOwner = await registerUser(app);
     orgId = await newOrg(owner);
@@ -296,6 +306,8 @@ describe('Scoring: fixtures, offline pack and sync', () => {
   afterAll(async () => {
     await queue.obliterate({ force: true });
     await queue.close();
+    await news.obliterate({ force: true });
+    await news.close();
     redis.disconnect();
     await db.$disconnect();
     await app.close();
@@ -1050,6 +1062,147 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       const { m, first } = await started();
       const body = await sync(m, [goal(m, { replaces: { eventOpId: first.opId } })]);
       expect(outcomes(body)).toEqual([REMOVED]);
+    });
+  });
+
+  describe('sync: what followers may be told', () => {
+    /** The notification jobs of a match as `<kind> <marker>`, the oldest first. */
+    async function toldOf(m: Match, expected: number) {
+      const jobsNow = async () =>
+        (await news.getJobs()).filter((j) => j.data.fixtureId === m.fixtureId);
+      // The answer does not wait for them.
+      for (let i = 0; i < 50 && (await jobsNow()).length < expected; i++) await sleep(20);
+      return (await jobsNow()).sort((a, b) => a.timestamp - b.timestamp);
+    }
+    const names = async (m: Match, expected: number) =>
+      (await toldOf(m, expected)).map((j) => `${j.data.kind} ${j.data.marker}`).sort();
+
+    it('a match scored live queues each thing once, 20 seconds later', async () => {
+      const m = await mkMatch();
+      const ops = wholeMatch(m);
+      await sync(m, ops);
+      const all = [
+        'fullTime once',
+        'kickoff once',
+        'lineups once',
+        'periodEnd 1',
+        'periodEnd 2',
+        'score 1-0',
+        'score 2-0',
+      ];
+      expect(await names(m, all.length)).toEqual(all);
+      for (const job of await toldOf(m, all.length)) {
+        expect(job.id).toBe(notifyJobId(job.data));
+        expect(job.opts.delay).toBe(20_000);
+        expect(Object.keys(job.data).sort()).toEqual([
+          'at',
+          'fixtureId',
+          'kind',
+          'marker',
+          'organisationId',
+        ]);
+      }
+      // The same batch again: nothing new.
+      await news.obliterate({ force: true });
+      await sync(m, ops);
+      await sleep(200);
+      expect(await toldOf(m, 0)).toEqual([]);
+    });
+
+    it('says when it happened, by the clock of the server', async () => {
+      const m = await mkMatch();
+      const phoneNow = Date.now() + 3 * HOUR;
+      await sync(m, [{ ...goal(m), at: phoneNow - 4 * 60_000 }], { sentAt: phoneNow });
+      const [job] = await toldOf(m, 1);
+      const at = Date.parse(job?.data.at ?? '');
+      expect(Math.abs(at - (Date.now() - 4 * 60_000))).toBeLessThan(10_000);
+    });
+
+    it('a match sent hours later queues only its full time', async () => {
+      const m = await mkMatch();
+      const at = Date.now() - 2 * HOUR;
+      await sync(
+        m,
+        wholeMatch(m).map((o) => ({ ...o, at })),
+      );
+      expect(await names(m, 1)).toEqual(['fullTime once']);
+      const late = await mkMatch();
+      await sync(
+        late,
+        wholeMatch(late).map((o) => ({ ...o, at: Date.now() - 13 * HOUR })),
+      );
+      await sleep(200);
+      expect(await names(late, 0)).toEqual([]);
+    });
+
+    it('a correction of the scorer is no new goal; one of the team is another score', async () => {
+      const m = await mkMatch();
+      const first = goal(m);
+      await sync(m, [first]);
+      expect(await names(m, 1)).toEqual(['score 1-0']);
+      await news.obliterate({ force: true });
+
+      const second = goal(m, { playerId: m.p2, replaces: { eventOpId: first.opId } });
+      await sync(m, [op('void', { eventOpId: first.opId }), second]);
+      await sleep(200);
+      expect(await names(m, 0)).toEqual([]);
+
+      await sync(m, [
+        op('void', { eventOpId: second.opId }),
+        goal(m, { teamId: m.awayId, playerId: m.q1, replaces: { eventOpId: second.opId } }),
+      ]);
+      expect(await names(m, 1)).toEqual(['score 0-1']);
+    });
+
+    it('finishing again half a day later only corrects the match', async () => {
+      const m = await mkMatch();
+      await sync(m, [lineup(m), clock(), goal(m), op('finish')]);
+      expect(await names(m, 3)).toContain('fullTime once');
+      await news.obliterate({ force: true });
+      await sync(m, [op('finish')]);
+      expect(await names(m, 1)).toEqual(['fullTime once']);
+
+      await news.obliterate({ force: true });
+      await db.scoringOp.updateMany({
+        where: { fixtureId: m.fixtureId, kind: 'finish' },
+        data: { createdAt: new Date(Date.now() - 13 * HOUR) },
+      });
+      await sync(m, [op('finish')]);
+      await sleep(200);
+      expect(await names(m, 0)).toEqual([]);
+    });
+
+    it('rejected operations, typed results and events of the web queue nothing', async () => {
+      const m = await mkMatch();
+      await sync(m, [goal(m, { type: 'nonsense' })]);
+      await post(`/fixtures/${m.fixtureId}/events`, {
+        type: 'goal',
+        teamId: m.homeId,
+        playerId: m.p1,
+        clockMs: 1000,
+      });
+      await typeResult(m);
+      await sleep(200);
+      expect(await names(m, 0)).toEqual([]);
+    });
+
+    it('with Redis away the goal is saved and answered all the same', async () => {
+      const m = await mkMatch();
+      const down = await createApp({ ...loadConfig(), REDIS_URL: 'redis://127.0.0.1:1' });
+      const announce = jest.spyOn(down.get(NotifyQueueService), 'announce');
+      try {
+        const res = await request(down.getHttpServer())
+          .post(`/v1/orgs/${orgId}/scoring/fixtures/${m.fixtureId}/sync`)
+          .set(...as(scorer))
+          .send({ deviceId: 'phone-a', sentAt: Date.now(), ops: [goal(m)] })
+          .expect(200);
+        expect(outcomes(res.body as SyncBody)).toEqual(['applied']);
+        expect((res.body as SyncBody).state.homeScore).toBe(1);
+        expect(announce).toHaveBeenCalledTimes(1);
+        expect(announce.mock.calls[0]?.[0]).toHaveLength(1);
+      } finally {
+        await down.close();
+      }
     });
   });
 

@@ -142,8 +142,9 @@ pnpm --filter @ss/worker build && pnpm --filter @ss/worker start   # or: pnpm --
 ```
 
 It reads `DATABASE_URL`, `REDIS_URL`, `QUEUE_PREFIX` (must equal the API's),
-`WORKER_HEALTH_PORT` and `STANDINGS_SWEEP_SECONDS` from the root `.env`, and
-exits at once with a clear message if `DATABASE_URL` or `REDIS_URL` is missing.
+`WORKER_HEALTH_PORT`, `STANDINGS_SWEEP_SECONDS`, `PUSH_PROVIDER` and
+`EXPO_ACCESS_TOKEN` (both below) from the root `.env`, and exits at once with a
+clear message if `DATABASE_URL` or `REDIS_URL` is missing.
 `GET /health` on the health port answers 200 while Redis is reachable and 503 when it is not.
 `SIGTERM`/`Ctrl-C` stops it taking jobs, lets running ones finish, then closes
 Redis, the database and the health server.
@@ -163,6 +164,23 @@ is lost: each read of a stale table queues the job again, and as soon as the
 worker starts it works through the queue and the tables turn `stale: false`,
 normally within a second or two. If Redis itself is down, results are still
 saved; the job is queued on a later read once Redis is back.
+
+### Match notifications
+
+When a phone that scores a match sends what happened, the API queues it (queue
+`notifications`) once it is saved. The worker takes it 20 seconds later, reads the
+match again, and if it is still true, tells the phones that follow a team, the
+competition or the match (queue `push`, one job per 100 phones). Results typed in
+on the web announce nothing, and nothing names a player.
+
+| Variable            | Default | Meaning                                                                                                     |
+| ------------------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `PUSH_PROVIDER`     | `log`   | `log` sends nothing: the worker's log says how many messages there would be. `expo` sends them through Expo |
+| `EXPO_ACCESS_TOKEN` | unset   | Access token of the Expo project, if it requires one. Only used with `expo`                                 |
+
+Without Redis or a running worker, scoring goes on. A notification that Redis did
+not take is lost, and one that waited too long for a worker (10 minutes, a full
+time 12 hours) is dropped.
 
 ### The mobile app
 

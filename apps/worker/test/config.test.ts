@@ -27,6 +27,21 @@ describe('worker config', () => {
     );
   });
 
+  it('only logs notifications unless PUSH_PROVIDER says expo', () => {
+    expect(loadWorkerConfig(ok).PUSH_PROVIDER).toBe('log');
+    expect(loadWorkerConfig({ ...ok, PUSH_PROVIDER: 'expo' }).PUSH_PROVIDER).toBe('expo');
+    expect(() => loadWorkerConfig({ ...ok, PUSH_PROVIDER: 'other' })).toThrow(/PUSH_PROVIDER/);
+  });
+
+  it('takes an optional EXPO_ACCESS_TOKEN, and never repeats a bad one', () => {
+    expect(loadWorkerConfig(ok).EXPO_ACCESS_TOKEN).toBeUndefined();
+    expect(loadWorkerConfig({ ...ok, EXPO_ACCESS_TOKEN: '' }).EXPO_ACCESS_TOKEN).toBeUndefined();
+    expect(loadWorkerConfig({ ...ok, EXPO_ACCESS_TOKEN: 'abc' }).EXPO_ACCESS_TOKEN).toBe('abc');
+    const bad = () => loadWorkerConfig({ ...ok, EXPO_ACCESS_TOKEN: 'two words' });
+    expect(bad).toThrow(/EXPO_ACCESS_TOKEN/);
+    expect(bad).not.toThrow(/two words/);
+  });
+
   it('fails fast, naming each missing variable', () => {
     expect(() => loadWorkerConfig({})).toThrow(/DATABASE_URL/);
     expect(() => loadWorkerConfig({})).toThrow(/REDIS_URL/);

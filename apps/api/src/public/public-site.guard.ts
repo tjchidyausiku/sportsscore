@@ -6,7 +6,7 @@ import {
   type NotFoundException,
 } from '@nestjs/common';
 import { validateSlug } from '@ss/core';
-import type { Prisma, TenantPrismaClient } from '@ss/db';
+import { hasPublicSite, type Prisma, type TenantPrismaClient } from '@ss/db';
 import type { Request } from 'express';
 import { notFound } from '../club/common';
 import { PrismaService } from '../prisma.service';
@@ -41,7 +41,7 @@ export function publicSiteOf(
   prisma: PrismaService,
   org: Prisma.OrganisationGetPayload<{ select: typeof SITE_ORG_SELECT }>,
 ): PublicSiteCtx | null {
-  if (!org.siteSettings?.publishedAt || validateSlug(org.slug) !== 'ok') return null;
+  if (!org.siteSettings || !hasPublicSite(org)) return null;
   return {
     db: prisma.forOrg(org.id),
     orgId: org.id,

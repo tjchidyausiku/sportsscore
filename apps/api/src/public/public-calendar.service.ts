@@ -1,14 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { buildCalendar, type CalendarEvent } from '@ss/core';
-import type { Prisma } from '@ss/db';
+import { PUBLIC_ENTRY, PUBLIC_FIXTURE, type Prisma } from '@ss/db';
 import { createTranslator, DEFAULT_LOCALE, isLocale, type Translator } from '@ss/i18n';
 import type { SportRegistry } from '@ss/sport-engine';
 import { isId, notFound } from '../club/common';
 import { DIVISION_NOT_FOUND, TEAM_NOT_FOUND } from '../competitions/common';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
-import { NOT_ARCHIVED, PublicMatchesService } from './public-matches.service';
+import { PublicMatchesService } from './public-matches.service';
 import { siteNotFound, type PublicSiteCtx } from './public-site.guard';
-import { PUBLIC_ENTRY } from './public-teams.service';
 import { PUBLIC_CALENDAR_SELECT, type PublicFixture } from './views';
 
 /** A feed starts this far back, and holds no more matches than this. */
@@ -63,7 +62,7 @@ export class PublicCalendarService {
    */
   async feed(site: PublicSiteCtx, query: Record<string, unknown>): Promise<string> {
     const and: Prisma.FixtureWhereInput[] = [
-      NOT_ARCHIVED,
+      PUBLIC_FIXTURE,
       { kickoffAt: { gte: new Date(Date.now() - PAST_DAYS * DAY_MS) } },
     ];
     // What the feed is limited to, first in its name: calendar apps cut long names short.

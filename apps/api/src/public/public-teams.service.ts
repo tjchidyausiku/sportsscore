@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { localParts } from '@ss/core';
-import type { Prisma } from '@ss/db';
+import { PUBLIC_ENTRY } from '@ss/db';
 import { isId, notFound } from '../club/common';
 import { compareText, TEAM_NOT_FOUND } from '../competitions/common';
 import { currentSeason } from './current-season';
@@ -16,12 +16,6 @@ import {
   type PublicTeamListItem,
 } from './views';
 import { loadPublicPlayers } from './visibility';
-
-/** Entries that make a team public: its competition and the team itself are not archived. */
-export const PUBLIC_ENTRY = {
-  division: { season: { competition: { archivedAt: null } } },
-  team: { archivedAt: null },
-} as const satisfies Prisma.DivisionEntryWhereInput;
 
 @Injectable()
 export class PublicTeamsService {

@@ -6,10 +6,12 @@ import {
   Injectable,
 } from '@nestjs/common';
 import type { Role, ScoringOp as ScoringOpRow } from '@ss/db';
+import type { NotifyJob } from '@ss/jobs';
 import type { SportRegistry } from '@ss/sport-engine';
 import { audit, notFound, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, lockFixture } from '../competitions/common';
 import { LivePublisher } from '../live/live-publisher.service';
+import { NotifyQueueService } from '../live/notify-queue.service';
 import {
   assertPlayable,
   divisionOfFixture,
@@ -25,6 +27,7 @@ import { StandingsQueueService } from '../matches/standings-queue.service';
 import { RESULT_ROLES } from '../orgs/role-grants';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import { syncSchema, type ScoringOp, type SyncInput } from './dto';
+import { newsOf } from './news';
 import { PackService, scoreOfResult, scorerName, type ScoringState } from './pack.service';
 
 export interface OpResult {
@@ -83,6 +86,15 @@ interface Batch {
   mayScore: boolean;
   /** It does more than set lineups, so no other phone may hold the match. */
   scores: boolean;
+  /** What followers may be told, of the operations that have committed. */
+  news: NotifyJob[];
+}
+
+/** What is left to do once an operation has committed. */
+interface Applied {
+  /** The divisions whose table must be computed again. */
+  bumped: BumpedDivision[];
+  news: NotifyJob[];
 }
 
 function parse(body: unknown): SyncInput {
@@ -117,6 +129,7 @@ export class SyncService {
     private readonly queue: StandingsQueueService,
     private readonly packs: PackService,
     private readonly live: LivePublisher,
+    private readonly notify: NotifyQueueService,
   ) {}
 
   /**
@@ -136,6 +149,7 @@ export class SyncService {
       serverTime: (at) => new Date(receivedAt - Math.max(0, input.sentAt - at)),
       mayScore,
       scores: mayScore && input.ops.some((op) => op.kind !== 'lineup'),
+      news: [],
     };
     if (batch.scores) await this.enter(batch, input.ops, input.takeOver ?? false);
     const results: OpResult[] = [];
@@ -146,6 +160,7 @@ export class SyncService {
       // operation may have been applied by a request that failed before it came to this.
       const applied = results.some((r) => r.outcome !== 'rejected');
       if (applied) this.live.changed(ctx.orgId, fixtureId);
+      this.notify.announce(batch.news);
     }
     return { results, state: await this.packs.state(ctx, fixtureId) };
   }
@@ -203,9 +218,9 @@ export class SyncService {
 
   private async answer(batch: Batch, op: ScoringOp): Promise<OpResult> {
     if (op.kind !== 'lineup' && !batch.mayScore) return this.reject(batch, op, FORBIDDEN);
-    let bumped: BumpedDivision[];
+    let applied: Applied;
     try {
-      bumped = await this.applyOnce(batch, op);
+      applied = await this.applyOnce(batch, op);
     } catch (err) {
       if (err instanceof AlreadyAnswered) return err.result;
       if (err instanceof TakenOverException) throw err;
@@ -213,12 +228,12 @@ export class SyncService {
       if (key === null) throw err;
       return this.reject(batch, op, key);
     }
-    await enqueueBumped(this.queue, batch.ctx.orgId, bumped);
+    batch.news.push(...applied.news);
+    await enqueueBumped(this.queue, batch.ctx.orgId, applied.bumped);
     return { opId: op.opId, outcome: 'applied' };
   }
 
-  /** The divisions whose table must be computed again, once this has committed. */
-  private applyOnce(batch: Batch, op: ScoringOp): Promise<BumpedDivision[]> {
+  private applyOnce(batch: Batch, op: ScoringOp): Promise<Applied> {
     const { ctx, fixtureId } = batch;
     return ctx.db.$transaction(async (tx) => {
       // Lock order: the division before the fixture. A repeated finish rolls this back.
@@ -230,11 +245,17 @@ export class SyncService {
       if (before) throw new AlreadyAnswered(before);
       // A finish earlier in the batch, or an admin, may have released the match.
       if (takesMatch(op)) await this.claim(tx, batch);
-      await this.apply(tx, batch, op, bumped[0]?.version ?? 0);
+      const news = await newsOf(
+        tx,
+        { organisationId: ctx.orgId, fixtureId },
+        op,
+        batch.serverTime(op.at),
+        () => this.apply(tx, batch, op, bumped[0]?.version ?? 0),
+      );
       await tx.scoringOp.create({
         data: { organisationId: ctx.orgId, fixtureId, opId: op.opId, kind: op.kind },
       });
-      return bumped;
+      return { bumped, news };
     });
   }
 

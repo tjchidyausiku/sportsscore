@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { Prisma } from '@ss/db';
+import { PUBLIC_FIXTURE, type Prisma } from '@ss/db';
 import {
   periodOf,
   type SportDefinition,
@@ -41,11 +41,6 @@ const PAST_MEETINGS = 5;
 /** A match still in play stays in the upcoming view this long after its kickoff. */
 const LIVE_UPCOMING_MS = 24 * 60 * 60 * 1000;
 const INVALID_LIMIT = 'fixtures.invalidLimit';
-
-/** Fixtures whose competition is not archived: ANDed onto every fixture query here. */
-export const NOT_ARCHIVED = {
-  division: { season: { competition: { archivedAt: null } } },
-} as const satisfies Prisma.FixtureWhereInput;
 
 /** The query string as it came: anything may be missing, repeated or nested. */
 export type RawFixturesQuery = Record<string, unknown>;
@@ -94,7 +89,7 @@ export class PublicMatchesService {
     const after = parseCursor(query.cursor);
     const { divisionId, teamId } = query;
 
-    const and: Prisma.FixtureWhereInput[] = [NOT_ARCHIVED];
+    const and: Prisma.FixtureWhereInput[] = [PUBLIC_FIXTURE];
     // Whatever cannot be found, for whatever reason, has no fixtures.
     if (divisionId !== undefined) {
       if (!isId(divisionId)) return { items: [], nextCursor: null };
@@ -160,7 +155,7 @@ export class PublicMatchesService {
   private async row(site: PublicSiteCtx, id: string): Promise<PublicFixtureRow> {
     if (!isId(id)) throw notFound(FIXTURE_NOT_FOUND);
     const row = await site.db.fixture.findFirst({
-      where: { AND: [{ id }, NOT_ARCHIVED] },
+      where: { AND: [{ id }, PUBLIC_FIXTURE] },
       select: PUBLIC_FIXTURE_SELECT,
     });
     if (!row) throw notFound(FIXTURE_NOT_FOUND);
@@ -172,7 +167,7 @@ export class PublicMatchesService {
     const meetings = await site.db.fixture.findMany({
       where: {
         AND: [
-          NOT_ARCHIVED,
+          PUBLIC_FIXTURE,
           { status: 'COMPLETED', kickoffAt: { lt: row.kickoffAt } },
           {
             OR: [

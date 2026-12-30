@@ -1,0 +1,149 @@
+import { visibleTargets, type PrismaClient } from '@ss/db';
+import { NOTIFICATIONS_QUEUE, type NotifyJob } from '@ss/jobs';
+import type { SportRegistry } from '@ss/sport-engine';
+import { Queue, UnrecoverableError, Worker, type Job } from 'bullmq';
+import type Redis from 'ioredis';
+import { within } from '../deadline';
+import { describeFailure } from '../worker';
+import { readNews } from './news';
+import { PushRequestError, type PushSender } from './push-sender';
+import { readReceipts, type ReceiptsJob } from './receipts';
+import {
+  PHONES_PER_REQUEST,
+  PUSH_QUEUE,
+  pushJobOptions,
+  sendJobId,
+  sendNews,
+  type PushJob,
+  type SendJob,
+} from './send';
+
+export interface NotificationOptions {
+  /** An ioredis connection with `maxRetriesPerRequest: null`. */
+  connection: Redis;
+  prefix: string;
+  prisma: PrismaClient;
+  registry: SportRegistry;
+  sender: PushSender;
+  log?: (line: string) => void;
+  /** The first pause before a failed request is sent again; each next one is twice as long. */
+  retryMs?: number;
+}
+
+const CLOSE_DEADLINE_MS = 5000;
+
+/**
+ * Finds the phones to tell, and queues one job per 100 of them, all at once or none.
+ * Gives how many phones, or null when there is nothing to announce.
+ */
+async function announce(
+  { prisma, registry, retryMs }: NotificationOptions,
+  queue: Queue<PushJob>,
+  job: NotifyJob,
+): Promise<number | null> {
+  const news = await readNews(prisma, registry, job);
+  if (!news) return null;
+  // Already queued: by an earlier attempt of this job, or by an earlier finish of the match.
+  if (await queue.getJob(sendJobId(job, news.version, 0))) return null;
+
+  const targets = await visibleTargets(news.db, news.targets);
+  if (targets.length === 0) return null;
+  const follows = await news.db.follow.findMany({
+    where: {
+      OR: targets.map(({ kind, targetId }) => ({ kind, targetId })),
+      device: { pushToken: { not: null } },
+    },
+    select: { deviceId: true },
+    distinct: ['deviceId'],
+    orderBy: { deviceId: 'asc' },
+  });
+  const requests: SendJob[] = [];
+  for (let at = 0; at < follows.length; at += PHONES_PER_REQUEST) {
+    const deviceIds = follows.slice(at, at + PHONES_PER_REQUEST).map((f) => f.deviceId);
+    requests.push({ news: job, version: news.version, deviceIds });
+  }
+  await queue.addBulk(
+    requests.map((data, i) => ({
+      name: 'send',
+      data,
+      opts: pushJobOptions(sendJobId(job, news.version, i), retryMs),
+    })),
+  );
+  return follows.length;
+}
+
+/**
+ * BullMQ keeps the message of a failure in Redis, and the errors of Prisma can hold the
+ * tokens of a query. So only text that is known to be safe leaves a job.
+ */
+async function safely<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (err) {
+    if (err instanceof UnrecoverableError || err instanceof PushRequestError) throw err;
+    throw new Error(describeFailure(err));
+  }
+}
+
+async function receipts({ prisma, sender }: NotificationOptions, job: ReceiptsJob) {
+  try {
+    return `${await readReceipts(prisma, sender, job)} phone(s) without the app`;
+  } catch (err) {
+    if (err instanceof PushRequestError && err.outcome === 'never') {
+      throw new UnrecoverableError(err.message);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Starts the two workers behind the notifications: one takes what the API reports and
+ * decides whom to tell, the other makes the requests to the push service. They log ids
+ * and counts only, never a token or a player.
+ */
+export function startNotifications(opts: NotificationOptions): { close(): Promise<void> } {
+  const log = opts.log ?? ((line: string): void => console.log(line));
+  const { connection, prefix } = opts;
+  const pushQueue = new Queue<PushJob>(PUSH_QUEUE, { connection, prefix });
+  pushQueue.on('error', (err) => log(`push queue error: ${describeFailure(err)}`));
+
+  const news = new Worker<NotifyJob, number | null>(
+    NOTIFICATIONS_QUEUE,
+    (job) => safely(announce(opts, pushQueue, job.data)),
+    { connection, prefix, concurrency: 4 },
+  );
+  news.on('completed', (job, phones) => {
+    log(`notification ${job.id ?? '?'} ${phones === null ? 'skipped' : `for ${phones} phone(s)`}`);
+    // Its id must be free: a goal that was undone may be followed by one that counts.
+    if (phones === null) job.remove().catch(() => undefined);
+  });
+
+  const pushes = new Worker<PushJob, string>(
+    PUSH_QUEUE,
+    (job) =>
+      safely(
+        job.name === 'receipts'
+          ? receipts(opts, job.data as ReceiptsJob)
+          : sendNews(opts, pushQueue, job as Job<SendJob>),
+      ),
+    { connection, prefix, concurrency: 4 },
+  );
+  pushes.on('completed', (job, outcome) => log(`push ${job.id ?? '?'}: ${outcome}`));
+
+  for (const worker of [news, pushes] as Worker[]) {
+    worker.on('failed', (job, err) => {
+      const attempts = job?.attemptsMade ?? 0;
+      // `safely` made the message safe, or it is BullMQ's own.
+      log(`${worker.name} job ${job?.id ?? '?'} failed (attempt ${attempts}): ${err.message}`);
+    });
+    worker.on('error', (err) => log(`${worker.name} worker error: ${describeFailure(err)}`));
+  }
+
+  return {
+    /** Takes no more jobs and waits for the running ones, which may still use the queue. */
+    async close(): Promise<void> {
+      await Promise.all([news.close(), pushes.close()]);
+      await within(pushQueue.close(), CLOSE_DEADLINE_MS).catch(() => undefined);
+    },
+  };
+}

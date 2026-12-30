@@ -1,12 +1,10 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { FollowKind, Prisma, type TenantPrismaClient } from '@ss/db';
+import { Prisma, visibleTargets, type FollowKind, type FollowTarget } from '@ss/db';
 import { randomBytes } from 'node:crypto';
 import { isId, prismaCode } from '../club/common';
 import { compareText } from '../competitions/common';
 import { PrismaService } from '../prisma.service';
-import { NOT_ARCHIVED } from '../public/public-matches.service';
 import { publicSiteOf, SITE_ORG_SELECT, type PublicSiteCtx } from '../public/public-site.guard';
-import { PUBLIC_ENTRY } from '../public/public-teams.service';
 import { DeviceAuth, hashSecret } from './device-auth';
 import type { FollowDto, RegisterDeviceDto, UpdateDeviceDto } from './dto';
 
@@ -27,13 +25,8 @@ export interface FollowView {
   targetId: string;
 }
 
-interface Target {
-  kind: FollowKind;
-  targetId: string;
-}
-
 /** A follow the public site can show, with the organisation it is in. */
-type VisibleFollow = Target & { site: PublicSiteCtx };
+type VisibleFollow = FollowTarget & { site: PublicSiteCtx };
 
 const unauthorized = (): UnauthorizedException =>
   new UnauthorizedException({ message: UNAUTHORIZED });
@@ -46,46 +39,16 @@ const isConflict = (err: unknown): boolean =>
   ['P2002', 'P2034'].includes(prismaCode(err) ?? '') ||
   (err instanceof Prisma.PrismaClientUnknownRequestError && err.message.includes('40P01'));
 
-/** Which of the ids are teams, competitions or fixtures the public site shows. */
-const VISIBLE: Record<FollowKind, (db: TenantPrismaClient, ids: string[]) => Promise<string[]>> = {
-  TEAM: async (db, ids) =>
-    (
-      await db.divisionEntry.findMany({
-        where: { ...PUBLIC_ENTRY, teamId: { in: ids } },
-        select: { teamId: true },
-        distinct: ['teamId'],
-      })
-    ).map((e) => e.teamId),
-  COMPETITION: async (db, ids) =>
-    (
-      await db.competition.findMany({
-        where: { id: { in: ids }, archivedAt: null },
-        select: { id: true },
-      })
-    ).map((c) => c.id),
-  FIXTURE: async (db, ids) =>
-    (
-      await db.fixture.findMany({
-        where: { AND: [{ id: { in: ids } }, NOT_ARCHIVED] },
-        select: { id: true },
-      })
-    ).map((f) => f.id),
-};
-
 /** Of the targets asked for in one organisation, those it shows, each once. */
 async function visibleIn(
   site: PublicSiteCtx,
-  targets: readonly Target[],
+  targets: readonly FollowTarget[],
 ): Promise<VisibleFollow[]> {
-  const byKind = await Promise.all(
-    Object.values(FollowKind).map(async (kind) => {
-      const ids = targets.filter((t) => t.kind === kind && isId(t.targetId)).map((t) => t.targetId);
-      if (ids.length === 0) return [];
-      const found = await VISIBLE[kind](site.db, ids);
-      return found.map((targetId) => ({ site, kind, targetId }));
-    }),
+  const visible = await visibleTargets(
+    site.db,
+    targets.filter((t) => isId(t.targetId)),
   );
-  return byKind.flat();
+  return visible.map((target) => ({ site, ...target }));
 }
 
 const toViews = (follows: readonly VisibleFollow[]): FollowView[] =>
@@ -214,7 +177,7 @@ export class DevicesService {
    */
   private async visible(
     where: Prisma.OrganisationWhereInput,
-    targetsOf: (org: { id: string; slug: string }) => readonly Target[],
+    targetsOf: (org: { id: string; slug: string }) => readonly FollowTarget[],
   ): Promise<VisibleFollow[][]> {
     const orgs = await this.prisma.organisation.findMany({ where, select: SITE_ORG_SELECT });
     const visible: VisibleFollow[][] = [];

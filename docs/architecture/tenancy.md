@@ -78,6 +78,11 @@ a row may outlive its target, or its site may be unpublished, so whoever reads
 follows checks that the target is still public. Anything that acts on follows
 (notifications) starts from `organisationId`, with that organisation's client.
 
+The worker does so in `apps/worker/src/notify/`: it finds the follows of a match with
+the scoped client, then reads and clears push tokens by device id on the unscoped one.
+Push tokens stay in the database: never in a job, an error or a log. Messages name no
+player, whatever the site shows.
+
 ## Public routes
 
 `/v1/public/...` needs no login. It is read-only. Only here and over the live
@@ -101,6 +106,8 @@ fails when its routes and the router's differ.
 
 **What may be read**
 
+- What makes a site, a team or a fixture public is defined in
+  `packages/db/src/public.ts`, for the API and the worker's notifications alike.
 - Nothing of an archived competition: every query for its seasons, divisions,
   fixtures and tables filters on `archivedAt`, also the queries behind a filter
   (`teamId`, `divisionId`). A team is listed only while it is not archived and is
