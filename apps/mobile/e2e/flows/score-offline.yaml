@@ -1,0 +1,170 @@
+# A scorer signs in, the server goes away in the middle of the match, and the app is closed by
+# force. What was logged reaches the server once, by itself, when it is back.
+# Played by ../run-e2e.mjs, which gives EMAIL, PASSWORD and CONTROL_URL.
+appId: app.sportsscore.mobile
+name: score-offline
+---
+- launchApp:
+    clearState: true
+    permissions:
+      notifications: unset
+# The first start after an installation can take a minute.
+- extendedWaitUntil:
+    visible: Your teams will be here
+    timeout: 180000
+
+- tapOn: Score.*
+- extendedWaitUntil:
+    visible: Log in to score matches
+    timeout: 20000
+- tapOn: Log in
+- extendedWaitUntil:
+    visible: Show password
+    timeout: 20000
+- tapOn: Email
+- inputText: ${EMAIL}
+- tapOn: Password
+- inputText: ${PASSWORD}
+- pressKey: Enter
+# iOS itself offers to keep the password, a moment after the list is there. Not on every device.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: Save Password\?
+          timeout: 30000
+          optional: true
+      - runFlow:
+          when:
+            visible: Save Password\?
+          commands:
+            - tapOn: Not Now
+            - extendedWaitUntil:
+                notVisible: Save Password\?
+                timeout: 20000
+
+- extendedWaitUntil:
+    visible: Msasa Rovers v Kopje United.*
+    timeout: 60000
+- tapOn: Msasa Rovers v Kopje United.*
+
+# Lineups, of both teams.
+- extendedWaitUntil:
+    visible: Lineups, Msasa Rovers.*not chosen yet.*
+    timeout: 30000
+- tapOn: Lineups, Msasa Rovers.*
+- extendedWaitUntil:
+    visible: 9 Tariro Example.*Not in the lineup
+    timeout: 20000
+- tapOn: 9 Tariro Example.*Not in the lineup
+- tapOn: 1 Farai Sample.*Not in the lineup
+- scrollUntilVisible:
+    element: Everyone else on the bench
+- tapOn: Everyone else on the bench
+- scrollUntilVisible:
+    element: Kopje United
+    direction: UP
+- tapOn: Kopje United
+- extendedWaitUntil:
+    visible: 9 Rudo Example.*Not in the lineup
+    timeout: 20000
+- tapOn: 9 Rudo Example.*Not in the lineup
+- tapOn: 1 Tendai Sample.*Not in the lineup
+- scrollUntilVisible:
+    element: Save lineups
+- tapOn: Save lineups
+- extendedWaitUntil:
+    visible: No changes to save.
+    timeout: 20000
+# iOS says Back, Android says Navigate up.
+- tapOn: Back|Navigate up
+- extendedWaitUntil:
+    visible: Lineups, Msasa Rovers. 2 starting, 1 on the bench.*Kopje United. 2 starting.*
+    timeout: 20000
+
+# With a connection: the start and the first goal.
+- tapOn: Score this match
+- extendedWaitUntil:
+    visible: Start the match
+    timeout: 20000
+- tapOn: Start the match
+- extendedWaitUntil:
+    visible: 1st half
+    timeout: 20000
+- runFlow: log-goal.yaml
+- extendedWaitUntil:
+    visible: Msasa Rovers 1, Kopje United 0
+    timeout: 20000
+- extendedWaitUntil:
+    visible: Up to date
+    timeout: 60000
+
+# Without one: a goal, its undo, and another.
+- runScript:
+    file: tell.js
+    env:
+      DO: stop-api
+- runFlow: log-goal.yaml
+- extendedWaitUntil:
+    visible: Msasa Rovers 2, Kopje United 0
+    timeout: 20000
+- assertVisible: Saved on this phone · 1 to send
+- tapOn: 'Undo: Goal, 9 Tariro Example.*'
+- extendedWaitUntil:
+    visible: Msasa Rovers 1, Kopje United 0
+    timeout: 20000
+- runFlow: log-goal.yaml
+- extendedWaitUntil:
+    visible: Msasa Rovers 2, Kopje United 0
+    timeout: 20000
+- assertVisible: Saved on this phone · 3 to send
+
+# Closed by force, not only sent to the back.
+- stopApp
+- launchApp:
+    stopApp: false
+    permissions:
+      notifications: unset
+- extendedWaitUntil:
+    visible: Your teams will be here
+    timeout: 120000
+- tapOn: Score.*
+- extendedWaitUntil:
+    visible: Msasa Rovers v Kopje United.*3 to send.*
+    timeout: 60000
+- tapOn: Msasa Rovers v Kopje United.*
+- extendedWaitUntil:
+    visible: Score this match
+    timeout: 30000
+- tapOn: Score this match
+- extendedWaitUntil:
+    visible: Msasa Rovers 2, Kopje United 0
+    timeout: 30000
+- assertVisible: 1st half
+- assertVisible: Saved on this phone · 3 to send
+
+- tapOn: Finish match
+- extendedWaitUntil:
+    visible: Finish the match\?
+    timeout: 20000
+- tapOn: Yes, finish
+- extendedWaitUntil:
+    visible: Not official yet.*
+    timeout: 20000
+- assertVisible: Saved on this phone · 4 to send
+
+# The connection is back. Nobody touches the phone.
+- runScript:
+    file: tell.js
+    env:
+      DO: start-api
+- extendedWaitUntil:
+    visible: Up to date
+    timeout: 120000
+- assertVisible: This is the official result.
+- assertVisible: Msasa Rovers 2, Kopje United 0
+- runScript:
+    file: tell.js
+    env:
+      DO: check-result

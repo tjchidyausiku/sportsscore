@@ -20,7 +20,8 @@ website address: `msasa-valley` for `msasa-valley.example.com`. It is lower case
 /64), unless the operator has chosen another number. Over the limit you get
 `429` with `{"message":"rate.limited"}` and a `Retry-After` header: wait that
 many seconds. A phone of the Sports Score app sends its own credential in
-`x-device` and has that limit to itself; other clients need not send anything.
+`x-device` and has that limit to itself (see [Phones](#phones-and-x-device)); other
+clients need not send anything.
 
 **Caching.** A successful answer carries `Cache-Control: public, max-age=30` (the
 operator may change the number). Keep it that long instead of asking again.
@@ -559,6 +560,31 @@ may miss steps in between, never the latest state. A connection is closed
 when it has not finished taking what we sent within 30 seconds, when it does not
 answer a ping within 60 seconds (Socket.IO clients answer by themselves), or when
 it keeps sending messages without reading the answers.
+
+## Phones and `x-device`
+
+This is how the Sports Score app tells us which phone is asking. It needs no account
+and says nothing about a person. A website does not need it, and its pages cannot
+register: the browser does not let them.
+
+**Registering.** Send a `POST` to `/v1/devices` with
+`{ "platform": "ios", "locale": "en" }`. `platform` is `ios` or `android`, `locale` is
+`en`, `sn` or `nd`. The answer is `{ "deviceId": "...", "secret": "..." }`. Keep both:
+the secret is given only once. One address can register 300 phones an hour, unless the
+operator has chosen another number; more get `429`.
+
+**Sending it.** The credential is the two with a dot between them, `<deviceId>.<secret>`:
+
+- Requests send it as the header `x-device`.
+- Sockets send it when they connect: add `auth: { 'x-device': credential }` to the
+  options of `io` above.
+
+The phone then has the limits of a phone, for requests and for live matches. A
+credential we do not know is no error: the request or connection just counts for its
+address.
+
+The app's other routes under `/v1/devices`, for what a phone follows and its
+notifications, are not part of this guide.
 
 ## Widgets
 

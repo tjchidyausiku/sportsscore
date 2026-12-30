@@ -11,7 +11,9 @@
     "build": "EXPO_NO_TELEMETRY=1 dotenv -e ../../.env -- expo export --platform all --output-dir dist",
     "lint": "eslint . --ext .ts,.tsx",
     "typecheck": "tsc --noEmit",
-    "test": "NODE_OPTIONS=--disable-warning=ExperimentalWarning jest"
+    "test": "NODE_OPTIONS=--disable-warning=ExperimentalWarning jest",
+    "e2e:ios": "node e2e/run-e2e.mjs ios",
+    "e2e:android": "node e2e/run-e2e.mjs android"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

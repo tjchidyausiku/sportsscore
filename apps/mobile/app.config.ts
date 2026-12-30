@@ -30,6 +30,15 @@ function projectId(): string | null {
   return id;
 }
 
+/** For the end-to-end tests: an Android build that may use http://, with localhost only. */
+function allowsLocalhostHttp(): boolean {
+  if (process.env.ALLOW_LOCALHOST_HTTP !== '1') return false;
+  if (process.env.APP_ENV === 'production') {
+    throw new Error('ALLOW_LOCALHOST_HTTP is for test builds, never for a production build');
+  }
+  return true;
+}
+
 export default (): ExpoConfig => {
   const project = projectId();
   const services = process.env.GOOGLE_SERVICES_FILE?.trim();
@@ -77,6 +86,7 @@ export default (): ExpoConfig => {
           enableRemoteNotifications: project !== null,
         },
       ],
+      ...(allowsLocalhostHttp() ? ['./plugins/with-localhost-http'] : []),
     ],
     extra: { apiUrl: apiUrl(), ...(project && { eas: { projectId: project } }) },
   };

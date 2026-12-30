@@ -1,0 +1,79 @@
+# Somebody without an account finds a league, follows a team, and sees a goal as it is scored.
+# Played by ../run-e2e.mjs, which gives LEAGUE and CONTROL_URL.
+appId: app.sportsscore.mobile
+name: fan-live
+---
+- launchApp:
+    clearState: true
+    permissions:
+      notifications: unset
+- extendedWaitUntil:
+    visible: Find a club or league
+    timeout: 180000
+- tapOn: Find a club or league
+- extendedWaitUntil:
+    visible: Name of a club or league
+    timeout: 20000
+- tapOn: Name of a club or league
+- inputText: ${LEAGUE}
+- extendedWaitUntil:
+    visible: ${LEAGUE}, League
+    timeout: 30000
+# While it was typed, leagues of earlier runs matched too and pushed this one behind the keyboard.
+- extendedWaitUntil:
+    notVisible: (?!${LEAGUE}).*, League
+    timeout: 30000
+- tapOn: ${LEAGUE}, League
+
+- extendedWaitUntil:
+    visible: Msasa Rovers v Kopje United.*
+    timeout: 30000
+- tapOn: Msasa Rovers v Kopje United.*
+- extendedWaitUntil:
+    visible: 'Team: Msasa Rovers'
+    timeout: 30000
+- tapOn: 'Team: Msasa Rovers'
+- extendedWaitUntil:
+    visible: Follow Msasa Rovers
+    timeout: 30000
+- tapOn: Follow Msasa Rovers
+# Only a build that can receive notifications asks this.
+- runFlow:
+    when:
+      visible: Hear about your matches\?
+    commands:
+      - tapOn: Not now
+- extendedWaitUntil:
+    visible: Following Msasa Rovers. Tap to stop
+    timeout: 20000
+
+- scrollUntilVisible:
+    element: Msasa Rovers v Kopje United.*
+- tapOn: Msasa Rovers v Kopje United.*
+- extendedWaitUntil:
+    visible: Msasa Rovers 0, Kopje United 0
+    timeout: 30000
+
+# Without a connection for live scores the page asks every 30 seconds, so this shows that it works.
+- runScript:
+    file: tell.js
+    env:
+      DO: log-goal
+- extendedWaitUntil:
+    visible: Msasa Rovers 1, Kopje United 0
+    timeout: 5000
+- runScript:
+    file: tell.js
+    env:
+      DO: goal-seen
+
+# What is followed is still there after a new start, and on the first page.
+- stopApp
+- launchApp:
+    stopApp: false
+    permissions:
+      notifications: unset
+- extendedWaitUntil:
+    visible: Live now
+    timeout: 120000
+- assertVisible: Msasa Rovers v Kopje United, 1 – 0, Live.*

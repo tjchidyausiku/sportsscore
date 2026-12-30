@@ -1,3 +1,7 @@
+import type { ExpoConfig } from 'expo/config';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { CHANNEL } from '@/push/channel';
 import config from '../app.config';
 
@@ -87,5 +91,61 @@ it('talks to this computer in any other build, unless told otherwise', () => {
   expect(build('preview', '').extra).toEqual({ apiUrl: 'http://localhost:4000' });
   expect(build(undefined, 'http://192.168.0.5:4001').extra).toEqual({
     apiUrl: 'http://192.168.0.5:4001',
+  });
+});
+
+describe('http:// on Android', () => {
+  const PLUGIN = './plugins/with-localhost-http';
+  const { ALLOW_LOCALHOST_HTTP } = process.env;
+  afterEach(() => {
+    delete process.env.ALLOW_LOCALHOST_HTTP;
+    if (ALLOW_LOCALHOST_HTTP !== undefined) process.env.ALLOW_LOCALHOST_HTTP = ALLOW_LOCALHOST_HTTP;
+  });
+  function pluginsWith(value: string | undefined, appEnv?: string) {
+    delete process.env.ALLOW_LOCALHOST_HTTP;
+    if (value !== undefined) process.env.ALLOW_LOCALHOST_HTTP = value;
+    return build(appEnv, 'https://api.example.com').plugins;
+  }
+
+  it('stays blocked unless a test build asks for it', () => {
+    expect(pluginsWith(undefined)).not.toContain(PLUGIN);
+    expect(pluginsWith('')).not.toContain(PLUGIN);
+    expect(pluginsWith('0')).not.toContain(PLUGIN);
+    expect(pluginsWith(undefined, 'production')).not.toContain(PLUGIN);
+    expect(pluginsWith('1')).toContain(PLUGIN);
+  });
+
+  it('cannot be allowed in a production build', () => {
+    expect(() => pluginsWith('1', 'production')).toThrow('ALLOW_LOCALHOST_HTTP');
+  });
+
+  it('is allowed to this computer only', async () => {
+    type Mod = (given: object) => Promise<{ modResults: unknown }>;
+    const plugin = jest.requireActual<
+      (app: ExpoConfig) => { mods: { android: Record<string, Mod> } }
+    >('../plugins/with-localhost-http');
+    const app = plugin({ name: 'Test', slug: 'test' });
+    const platformProjectRoot = mkdtempSync(join(tmpdir(), 'ss-android-'));
+    const run = (mod: string, modResults: object) =>
+      app.mods.android[mod]?.({ ...app, modResults, modRequest: { platformProjectRoot } });
+    try {
+      const application = { $: { 'android:name': '.MainApplication' } };
+      await run('manifest', { manifest: { application: [application] } });
+      expect(application.$).toEqual({
+        'android:name': '.MainApplication',
+        'android:networkSecurityConfig': '@xml/localhost_http',
+      });
+      await run('dangerous', {});
+      const rules = readFileSync(
+        join(platformProjectRoot, 'app/src/main/res/xml/localhost_http.xml'),
+        'utf8',
+      );
+      expect(rules.match(/<domain [^>]*>[^<]*/g)).toEqual([
+        '<domain includeSubdomains="false">localhost',
+      ]);
+      expect(rules).toContain('<base-config cleartextTrafficPermitted="false" />');
+    } finally {
+      rmSync(platformProjectRoot, { recursive: true });
+    }
   });
 });

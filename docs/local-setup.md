@@ -205,17 +205,38 @@ The first native build needs about 10 GB of free disk space. The folders `ios` a
 `android` are generated from `app.config.ts` and git-ignored: change the config, not them.
 The app uses the libraries' `dist/` folders, so run `pnpm build` after changing one.
 
-| Variable               | Default                 | Meaning                                                                                  |
-| ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------- |
-| `EXPO_PUBLIC_API_URL`  | `http://localhost:4000` | The API's address, fixed when the app is built. Everyone who has the app can read it     |
-| `APP_ENV`              | unset                   | `production` makes the build fail unless `EXPO_PUBLIC_API_URL` is set and starts `https` |
-| `EXPO_PROJECT_ID`      | unset                   | The id of our project at Expo. Without it the app cannot receive notifications           |
-| `GOOGLE_SERVICES_FILE` | unset                   | The Firebase file for notifications on Android, seen from `apps/mobile`                  |
+| Variable               | Default                 | Meaning                                                                                                                                                    |
+| ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EXPO_PUBLIC_API_URL`  | `http://localhost:4000` | The API's address, fixed when the app is built. Everyone who has the app can read it                                                                       |
+| `APP_ENV`              | unset                   | `production` makes the build fail unless `EXPO_PUBLIC_API_URL` is set and starts `https`                                                                   |
+| `EXPO_PROJECT_ID`      | unset                   | The id of our project at Expo. Without it the app cannot receive notifications                                                                             |
+| `GOOGLE_SERVICES_FILE` | unset                   | The Firebase file for notifications on Android, seen from `apps/mobile`                                                                                    |
+| `ALLOW_LOCALHOST_HTTP` | unset                   | `1` lets an Android release build use `http://localhost`, and no other `http://` address. Only for the end-to-end tests; refused with `APP_ENV=production` |
 
-With the API on another port, set the address in `.env` or in the same command
-(`EXPO_PUBLIC_API_URL=http://localhost:4001 pnpm --filter @ss/mobile ios`). `localhost` is the
-Mac only for the iOS Simulator: an Android emulator reaches it as `http://10.0.2.2:4000`,
-a real phone as `http://<the Mac's address in your network>:4000`.
+**On a simulator.** With the API running, `ios` or `android` as above is all. The iOS Simulator
+reaches the Mac as `localhost`. An Android emulator does not: build with
+`EXPO_PUBLIC_API_URL=http://10.0.2.2:4000`. With the API on another port, set the address in
+`.env` or in the same command
+(`EXPO_PUBLIC_API_URL=http://localhost:4001 pnpm --filter @ss/mobile ios`).
+
+**On a phone in the same Wi-Fi.** For a phone, `localhost` is the phone itself, so the app needs
+the Mac's address. `ipconfig getifaddr en0` prints it.
+
+1. Connect the phone by cable. An iPhone needs **Developer Mode** (Settings, Privacy & Security)
+   and an Apple ID in Xcode under **Signing & Capabilities**; an Android phone needs **USB
+   debugging**.
+2. Build with that address, and choose the phone from the list:
+
+   ```bash
+   EXPO_PUBLIC_API_URL=http://<address>:4000 pnpm --filter @ss/mobile ios --device
+   EXPO_PUBLIC_API_URL=http://<address>:4000 pnpm --filter @ss/mobile android --device
+   ```
+
+3. Allow the Mac's firewall and the phone to use the local network, if they ask.
+
+If it finds no server, open `http://<address>:4000/health` in the phone's browser. When the Mac
+gets another address, build again. An Android **release** build refuses every `http://` address;
+the commands above make a debug build, which does not.
 
 Its tests run in Node and need no API, simulator or phone.
 `pnpm --filter @ss/mobile build` writes both JavaScript bundles to `dist/`, which shows that the
@@ -283,6 +304,55 @@ works and CI uses the same script. Extra arguments reach Playwright, e.g.
 directly skips the build and would test stale output. It runs against the **dev** database: it applies migrations and the seed but
 never resets it, and uses unique emails/slugs per run. It reads invitation
 emails from Mailpit, so Mailpit must be running.
+
+### The app on a simulator
+
+Two flows play the real app with [Maestro](https://docs.maestro.dev). They are not part of
+`pnpm test:e2e`:
+
+- `score-offline`: a scorer loses the API in the middle of a match, the app is closed by force,
+  and everything still arrives once when the API is back.
+- `fan-live`: a fan follows a team and sees a goal within 5 seconds.
+
+```bash
+brew install mobile-dev-inc/tap/maestro     # needs Java 17 or later; plain `maestro` is another program
+pnpm --filter @ss/mobile e2e:ios            # an iPhone simulator, started if none is
+pnpm --filter @ss/mobile e2e:android        # an emulator that is running, with ANDROID_HOME set
+```
+
+If you already have Java, add `--ignore-dependencies` to the `brew` command so that it does not
+upgrade it. PostgreSQL and Redis must be running. After the command you can name one flow, and:
+
+| Option                            | Effect                                                                     |
+| --------------------------------- | -------------------------------------------------------------------------- |
+| `--device <id>` (or `E2E_DEVICE`) | Uses that simulator or emulator                                            |
+| `--build-only`                    | Only builds the app                                                        |
+| `--skip-build`                    | Uses the app of the last run. Not after a change to the app or a library   |
+| `E2E_DERIVED_DATA=<folder>` (iOS) | Where Xcode builds, instead of `.data/e2e-mobile/ios`. It takes about 3 GB |
+
+Each run builds the app, starts its **own** API (:4300) and worker (health :4310) with the queue
+prefix `ss-e2e-mobile`, and stops them at the end. It uses the **dev** database like the web e2e:
+it applies migrations and the seed, never resets it, and makes a new league each time. It
+installs the app and clears its data on that simulator. Logs and Maestro's screenshots are in
+`.data/e2e-mobile/logs`.
+
+An Android run generates `apps/mobile/android` anew, for the test API. Run
+`npx expo prebuild --clean --platform android` in `apps/mobile` before you build another app from it.
+
+**The APK from GitHub.** The workflow `mobile.yml` plays both flows on an emulator and keeps the
+APK for 7 days (`sportsscore-test-apk`). It is for trying out, not for publishing: it is signed
+with the public debug key. It runs on nearly every phone (`arm64-v8a`) and on emulators on a PC
+(`x86_64`). It only talks to `http://localhost:4300`, which on a phone is the phone itself, so
+**being in the same Wi-Fi is not enough**: it opens, but finds no server. Connect the phone by
+cable, with USB debugging on, and lead that address to your computer:
+
+```bash
+adb install app-release.apk
+adb reverse tcp:4300 tcp:4300
+PORT=4300 API_URL=http://localhost:4300 pnpm --filter @ss/api start     # after pnpm build
+```
+
+Without a cable, build the app yourself with the Mac's address, as described above.
 
 The worker's own tests (`pnpm --filter @ss/worker test`) also use
 `sportsscore_test`: they refuse any database that is not a test database, apply
