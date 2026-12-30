@@ -36,6 +36,13 @@ export function listRange(org: MatchOrg, now: number): { from: string; to: strin
   return { from: addDays(date, -LIST_DAYS), to: addDays(date, LIST_DAYS) };
 }
 
+/** How many days `date` is after `today`; both YYYY-MM-DD. */
+export const daysAfter = (date: string, today: string): number =>
+  Math.round((Date.parse(date) - Date.parse(today)) / DAY_MS);
+
+export const wordFor = (days: number): MatchDay['when'] =>
+  days === 0 ? 'today' : days === 1 ? 'tomorrow' : days === -1 ? 'yesterday' : 'date';
+
 /** Today first, then the days to come, then past days with the latest first. */
 export function groupMatches(matches: readonly ListedMatch[], now: number): MatchDay[] {
   const days = new Map<string, MatchDay & { order: number }>();
@@ -49,9 +56,8 @@ export function groupMatches(matches: readonly ListedMatch[], now: number): Matc
     const today = todays.get(timezone) ?? localParts(new Date(now), timezone).date;
     todays.set(timezone, today);
     const { date } = localParts(new Date(match.fixture.kickoffAt), timezone);
-    const away = Math.round((Date.parse(date) - Date.parse(today)) / DAY_MS);
-    const when =
-      away === 0 ? 'today' : away === 1 ? 'tomorrow' : away === -1 ? 'yesterday' : 'date';
+    const away = daysAfter(date, today);
+    const when = wordFor(away);
     // Organisations in two timezones can disagree about which day is today.
     const key = `${when} ${date}`;
     const day = days.get(key) ?? { when, date, data: [], order: away >= 0 ? away : 1e6 - away };

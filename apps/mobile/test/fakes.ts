@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { SqlDb, SqlValue } from '@ss/scoring';
+import type { LiveClientOptions, LiveMatch, LiveStatus } from '@ss/sdk/live';
 import type { NetworkState } from 'expo-network';
 
 /** The edges of the app: everything here stands in for the phone or the network. */
@@ -185,7 +186,62 @@ export async function fakeFetch(url: string, init: RequestInit): Promise<Respons
   } as Response;
 }
 
+// --- Live scores ---------------------------------------------------------------------
+
+/** One connection for live scores, as `createLiveClient` gives it. */
+export interface FakeSocket {
+  options: LiveClientOptions;
+  /** The site of each match it watches now. */
+  watched: Map<string, string>;
+  closed: boolean;
+  /** The server says something about the connection. */
+  status(status: LiveStatus): void;
+  /** The server sends a match, asked for or not. */
+  send(match: LiveMatch): void;
+}
+
+export const live = {
+  /** Every connection that was made, the latest last. */
+  sockets: [] as FakeSocket[],
+  open: () => live.sockets.filter((socket) => !socket.closed),
+  /** The connection there is now. */
+  socket(): FakeSocket {
+    const [only, second] = live.open();
+    if (!only || second) throw new Error(`${live.open().length} connections are open`);
+    return only;
+  },
+};
+
+export function fakeLiveClient(options: LiveClientOptions) {
+  const socket: FakeSocket = {
+    options,
+    watched: new Map(),
+    closed: false,
+    status: (status) => {
+      if (!socket.closed) options.onStatus?.(status);
+    },
+    send: (match) => {
+      if (!socket.closed) options.onMatch(match);
+    },
+  };
+  live.sockets.push(socket);
+  options.onStatus?.('connecting');
+  return {
+    watch(slug: string, ids: readonly string[]) {
+      for (const id of ids) socket.watched.set(id, slug);
+    },
+    unwatch(ids: readonly string[]) {
+      for (const id of ids) socket.watched.delete(id);
+    },
+    close() {
+      socket.closed = true;
+      socket.watched.clear();
+    },
+  };
+}
+
 export function resetFakes(): void {
+  live.sockets.length = 0;
   databases.clear();
   disk.broken = null;
   disk.busy = Promise.resolve();

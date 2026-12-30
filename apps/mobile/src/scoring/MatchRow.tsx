@@ -6,7 +6,7 @@ import { GAP, TARGET, usePalette } from '@/theme';
 import { Icon, Text, type IconName } from '@/ui';
 import type { ListedMatch } from './matches';
 
-function Tag(props: { text: string; ground: string; ink: string; icon?: IconName }) {
+export function Tag(props: { text: string; ground: string; ink: string; icon?: IconName }) {
   const { text, ground, ink, icon } = props;
   return (
     <View

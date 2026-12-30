@@ -35,6 +35,11 @@ jest.mock('expo-network', () => {
   return { useNetworkState: () => useSyncExternalStore(watch, () => network.state) };
 });
 
+jest.mock('@ss/sdk/live', () => ({
+  createLiveClient: jest.requireActual<typeof import('./fakes')>('./fakes').fakeLiveClient,
+  MAX_WATCHED_MATCHES: 50,
+}));
+
 jest.mock('expo-keep-awake', () => ({ useKeepAwake: jest.fn() }));
 
 jest.mock('expo-haptics', () => ({

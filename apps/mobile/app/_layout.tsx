@@ -41,6 +41,11 @@ function Screens() {
   return (
     <Stack screenOptions={{ headerBackTitle: t('mobile.back'), headerTransparent: false }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="org/[slug]" options={{ title: t('mobile.org.title') }} />
+      <Stack.Screen name="team/[slug]/[teamId]" options={{ title: t('mobile.team.title') }} />
+      <Stack.Screen name="match/[slug]/[fixtureId]" options={{ title: t('mobile.match.title') }} />
+      <Stack.Screen name="news/[slug]/[postSlug]" options={{ title: t('mobile.news.title') }} />
+      <Stack.Screen name="+not-found" options={{ title: t('mobile.missing.title') }} />
       <Stack.Screen name="sign-in" options={{ title: t('auth.login') }} />
       <Stack.Screen
         name="scoring/[orgId]/[fixtureId]/index"

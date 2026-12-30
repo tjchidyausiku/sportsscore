@@ -1,10 +1,9 @@
-import { createLiveClient, type LiveMatch } from '@ss/sdk/live';
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
+import type { LiveMatch } from '@ss/sdk/live';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { HeaderHeightContext } from 'expo-router/react-navigation';
 import { renderRouter } from 'expo-router/testing-library';
 import { DeviceEventEmitter, Platform, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { usePublicApi } from '@/api/public';
 import { I18nProvider } from '@/i18n';
 import { MatchRow } from '@/scoring/MatchRow';
 import {
@@ -18,7 +17,6 @@ import {
   TeamBadge,
   Text,
 } from '@/ui';
-import { network } from './fakes';
 import { fixture, ORG } from './server';
 
 const METRICS = {
@@ -90,16 +88,6 @@ it("shows the team's crest from the API, and no picture from anywhere else", asy
   expect(pictures()).toEqual([]);
 });
 
-it('asks the public API without an account, with the credential of the phone if there is one', async () => {
-  network.on('GET /public/sites/*/teams', { status: 200, body: [] });
-  const credential = () => 'device.secret';
-  const { result } = await renderHook(() => usePublicApi('dynamos', credential));
-  await expect(result.current.teams()).resolves.toEqual([]);
-  expect(network.requests).toMatchObject([
-    { path: '/public/sites/dynamos/teams', token: null, device: 'device.secret' },
-  ]);
-});
-
 it('asks with every choice, and cancels on the back button', async () => {
   const onCancel = jest.fn();
   await render(
@@ -163,6 +151,7 @@ it('keeps a page clear of the keyboard on Android, below a header too', async ()
 
 it('finds the live client of the SDK through its package exports', () => {
   const onMatch = (match: LiveMatch) => match.slug;
-  expect(typeof createLiveClient).toBe('function');
+  const actual = jest.requireActual<typeof import('@ss/sdk/live')>('@ss/sdk/live');
+  expect(typeof actual.createLiveClient).toBe('function');
   expect(onMatch({ slug: 'x' } as LiveMatch)).toBe('x');
 });

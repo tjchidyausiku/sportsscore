@@ -3,6 +3,7 @@ import { randomUUID } from 'expo-crypto';
 import { openDatabaseAsync } from 'expo-sqlite';
 import { apiUrl } from './config';
 import { openKeyValue, type KeyValue } from './db/key-value';
+import { openFan, type Fan } from './fan/fan';
 import type { LanguageChoice } from './i18n';
 import { createOpenMatches, mayScoreIn, type OpenMatches } from './scoring/openMatch';
 import { deletePictures } from './scoring/pictures';
@@ -15,6 +16,7 @@ export interface Booted {
   session: Session;
   scoring: ScoringSync;
   openMatches: OpenMatches;
+  fan: Fan;
   language: LanguageChoice;
 }
 
@@ -27,7 +29,8 @@ export interface Booted {
  */
 export async function boot(): Promise<Booted> {
   const store = await openStore(await openDatabaseAsync('scoring.db'), { newId: randomUUID });
-  const kv = await openKeyValue(await openDatabaseAsync('app.db'));
+  const db = await openDatabaseAsync('app.db');
+  const kv = await openKeyValue(db);
   // Nothing waits for it, and what fails is tried at the next start.
   void deletePictures(kv).catch(() => {});
   let deviceId = await kv.get<string>('deviceId');
@@ -49,6 +52,7 @@ export async function boot(): Promise<Booted> {
       scoring,
       mayScore: (orgId) => mayScoreIn(session.state().orgs, orgId),
     }),
+    fan: await openFan({ db, kv, baseUrl }),
     language: (await kv.get<LanguageChoice>('language')) ?? 'system',
   };
 }

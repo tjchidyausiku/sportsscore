@@ -1,7 +1,7 @@
 import { clockAt, type ClockState, type NewOp } from '@ss/scoring';
 import { periodWindow, type SportDefinition } from '@ss/sport-engine';
 import { useEffect, useState } from 'react';
-import { AppState, View } from 'react-native';
+import { AppState, View, type TextStyle } from 'react-native';
 import { useI18n } from '@/i18n';
 import { Banner, Button, ConfirmSheet, Sheet, SheetSteps, Text, TextField } from '@/ui';
 import { FinishMatch } from './FinishMatch';
@@ -14,14 +14,22 @@ const TICK_MS = 250;
 
 /**
  * The running clock. Each tick reads the phone's time, so one that comes late or not at all
- * changes nothing. Only this text is drawn again.
+ * changes nothing. Only this text is drawn again. `now` gives the time that the clock counts
+ * in; pass a stable function.
  */
-export function ClockFace({ def, clock }: { def: SportDefinition; clock: ClockState }) {
-  const read = () => clockAt(def, clock, Date.now()).label;
+export function ClockFace(props: {
+  def: SportDefinition;
+  clock: ClockState;
+  now?: () => number;
+  /** For a small one, in a list. */
+  style?: TextStyle;
+}) {
+  const { def, clock, now = Date.now, style } = props;
+  const read = () => clockAt(def, clock, now()).label;
   const [, setLabel] = useState(read);
   useEffect(() => {
     if (!clock.running) return;
-    const tick = () => setLabel(clockAt(def, clock, Date.now()).label);
+    const tick = () => setLabel(clockAt(def, clock, now()).label);
     let timer: ReturnType<typeof setInterval> | undefined;
     const go = () => {
       clearInterval(timer);
@@ -37,12 +45,15 @@ export function ClockFace({ def, clock }: { def: SportDefinition; clock: ClockSt
       clearInterval(timer);
       subscription.remove();
     };
-  }, [def, clock]);
+  }, [def, clock, now]);
   return (
     <Text
       testID="clock"
       numberOfLines={1}
-      style={{ fontSize: 34, lineHeight: 40, fontWeight: '700', fontVariant: ['tabular-nums'] }}
+      style={[
+        { fontSize: 34, lineHeight: 40, fontWeight: '700', fontVariant: ['tabular-nums'] },
+        style,
+      ]}
     >
       {read()}
     </Text>

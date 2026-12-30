@@ -14,6 +14,8 @@ import {
 import { AppState } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { boot, type Booted } from './boot';
+import type { Fan } from './fan/fan';
+import { FanRuntime } from './fan/FanRuntime';
 import { I18nProvider, phoneTranslator, type LanguageChoice } from './i18n';
 import type { OpenMatches } from './scoring/openMatch';
 import type { ScoringSync } from './scoring/sync';
@@ -110,6 +112,7 @@ function Running({ app, children }: { app: Booted; children: ReactNode }) {
   return (
     <I18nProvider initial={language} onChoice={rememberLanguage}>
       <Context.Provider value={value}>
+        <FanRuntime fan={app.fan} />
         {children}
         {asking && (
           <SignOutSheet
@@ -170,6 +173,8 @@ export function useSession(): SessionView {
 
 export const useStore = (): ScoringStore => useApp().store;
 export const useScoring = (): ScoringSync => useApp().scoring;
+/** What needs no account: see `src/fan`. */
+export const useFan = (): Fan => useApp().fan;
 export const useKeyValue = () => useApp().kv;
 /** For `MatchGate`; screens of a match use `useMatch`. */
 export const useOpenMatches = (): OpenMatches => useApp().openMatches;

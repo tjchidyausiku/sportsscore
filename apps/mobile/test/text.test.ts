@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FixtureStatus } from '@ss/sdk';
+import type { FixtureStatus, OrgType, TeamGender } from '@ss/sdk';
+import type { MissingWhat } from '@/fan/Missing';
 import type { MatchDay } from '@/scoring/matches';
 import { SPORTS } from '@ss/sports';
 import { statsOf } from '@/scoring/report';
@@ -14,6 +15,15 @@ const STATUSES: Record<FixtureStatus, true> = {
   CANCELLED: true,
   ABANDONED: true,
 };
+const ORGS: Record<OrgType, true> = { LEAGUE: true, CLUB: true, FEDERATION: true };
+const GENDERS: Record<TeamGender, true> = { MEN: true, WOMEN: true, MIXED: true, OPEN: true };
+const MISSING: Record<MissingWhat, true> = {
+  link: true,
+  org: true,
+  match: true,
+  team: true,
+  post: true,
+};
 const DAYS: Record<Exclude<MatchDay['when'], 'date'>, true> = {
   today: true,
   tomorrow: true,
@@ -23,6 +33,9 @@ const DAYS: Record<Exclude<MatchDay['when'], 'date'>, true> = {
 const BUILT: Record<string, string[]> = {
   'fixtures.status.': Object.keys(STATUSES),
   'mobile.matches.': Object.keys(DAYS),
+  'mobile.missing.': Object.keys(MISSING),
+  'orgs.type.': Object.keys(ORGS),
+  'teams.gender.': Object.keys(GENDERS),
   'mobile.stat.': SPORTS.list().flatMap(statsOf),
 };
 
@@ -35,7 +48,8 @@ it('has a text for every key', () => {
       .map((name) => join(root, dir, name)),
   );
   const code = files.map((file) => readFileSync(file, 'utf8')).join('\n');
-  const areas = 'mobile|auth|common|errors|orgs|fixtures|players|results|scoring';
+  const areas =
+    'mobile|auth|common|errors|orgs|fixtures|players|results|scoring|public|standings|teams';
   const keys = new Set(
     [...code.matchAll(new RegExp(`'((?:${areas})\\.[\\w.]+)'`, 'g'))].map((m) => m[1] as string),
   );
@@ -49,8 +63,8 @@ it('has a text for every key', () => {
   resetMissingKeyWarnings();
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   const t = createTranslator('en');
-  // The name of a file, not of a text.
-  keys.delete('scoring.db');
+  // Names of files, not of texts.
+  for (const file of ['scoring.db', 'public.png']) keys.delete(file);
   for (const key of keys) t(key);
   expect(warn.mock.calls).toEqual([]);
   warn.mockRestore();

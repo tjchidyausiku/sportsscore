@@ -85,6 +85,18 @@ function periodName(t: Translator, { periods: { count } }: SportDefinition, peri
   return t(count === 4 ? 'mobile.period.quarter' : 'mobile.period.other', { number: period });
 }
 
+/** "1st half", "1st half, paused" or "1st half ended" */
+export function clockWords(
+  t: Translator,
+  def: SportDefinition,
+  { period: number, periodEnded, running }: Pick<ClockState, 'period' | 'periodEnded' | 'running'>,
+): string {
+  if (number === 0) return t('mobile.clock.notStarted');
+  const period = periodName(t, def, number);
+  if (periodEnded) return t('mobile.clock.ended', { period });
+  return running ? period : t('mobile.clock.paused', { period });
+}
+
 /** An operation that the server refused may have a time that the sport does not have. */
 function minuteOf(def: SportDefinition, at: { period?: number | null; clockMs: number }) {
   try {
@@ -154,12 +166,7 @@ export function useWords(view: Pick<MatchView, 'match' | 'pack' | 'def'>): Words
           : t('mobile.live.minute', { minute }),
       event: ({ minute, added, ...e }) => tell({ ...e, at: { minute, added } }),
       period: (period) => periodName(t, def, period),
-      clock({ period: number, periodEnded, running }) {
-        if (number === 0) return t('mobile.clock.notStarted');
-        const period = words.period(number);
-        if (periodEnded) return t('mobile.clock.ended', { period });
-        return running ? period : t('mobile.clock.paused', { period });
-      },
+      clock: (clock) => clockWords(t, def, clock),
       role: (role) =>
         role === 'REFEREE'
           ? t('mobile.signOff.referee')

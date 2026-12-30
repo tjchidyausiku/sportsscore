@@ -1,6 +1,12 @@
 import { HeaderHeightContext } from 'expo-router/react-navigation';
 import { useContext, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  View,
+  type ScrollViewProps,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GAP, usePalette } from '@/theme';
 
@@ -10,10 +16,12 @@ export interface ScreenProps {
   scroll?: boolean;
   /** Space above, where no navigator's header keeps clear of the status bar. */
   top?: number;
+  /** For a page that can be pulled down. */
+  refreshControl?: ScrollViewProps['refreshControl'];
 }
 
 /** A page: its margins, clear of notches and of the keyboard. */
-export function Screen({ children, scroll = true, top = 0 }: ScreenProps) {
+export function Screen({ children, scroll = true, top = 0, refreshControl }: ScreenProps) {
   const c = usePalette();
   const { left, right, bottom } = useSafeAreaInsets();
   const header = useContext(HeaderHeightContext) ?? 0;
@@ -34,6 +42,7 @@ export function Screen({ children, scroll = true, top = 0 }: ScreenProps) {
       ]}
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
+      refreshControl={refreshControl}
     >
       {children}
     </ScrollView>

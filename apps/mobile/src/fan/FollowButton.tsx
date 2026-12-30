@@ -1,0 +1,22 @@
+import type { Follow } from '@ss/sdk';
+import { View } from 'react-native';
+import { useI18n } from '@/i18n';
+import { Banner, Button } from '@/ui';
+import { useFollowing } from './useFollowing';
+
+export function FollowButton({ name, follow }: { name: string; follow: Follow }) {
+  const { t } = useI18n();
+  const { isOn, press, error } = useFollowing();
+  const on = isOn([follow]);
+  return (
+    <View style={{ gap: 12 }}>
+      <Button
+        kind={on ? 'secondary' : 'primary'}
+        label={t(on ? 'mobile.follow.on' : 'mobile.follow.start')}
+        accessibilityLabel={t(on ? 'mobile.follow.stopThis' : 'mobile.follow.startThis', { name })}
+        onPress={() => press([follow])}
+      />
+      {error && <Banner tone="error" text={error} />}
+    </View>
+  );
+}
