@@ -232,6 +232,45 @@ export interface PublicNewsQuery {
   limit?: number;
 }
 
+/** A published organisation as the directory lists it. */
+export interface PublicDirectoryItem {
+  slug: string;
+  name: string;
+  type: OrgType;
+  /** A path such as `/media/<key>`, served by every web host. */
+  logoUrl: string | null;
+}
+
+export interface PublicDirectoryQuery {
+  /** Every word must be in the name; at most 100 characters. */
+  q?: string;
+  /** The previous page's `nextCursor`, unchanged. */
+  cursor?: string;
+  /** 1 to 50, default 20. */
+  limit?: number;
+}
+
+export interface PublicLeaderRow {
+  /** Equal values share a rank: 1, 2, 2, 4. */
+  rank: number;
+  player: PublicPlayer;
+  team: PublicTeamRef;
+  value: number;
+}
+
+export interface PublicLeaderBoard {
+  /** e.g. `goals` */
+  stat: string;
+  labelKey: string;
+  /** At most 20, best first; empty when there is nobody to name. */
+  rows: PublicLeaderRow[];
+}
+
+export interface PublicLeaders {
+  /** The sport's boards, in its order. */
+  boards: PublicLeaderBoard[];
+}
+
 export interface PublicClientOptions {
   /** API origin, e.g. `http://localhost:4000`; the `/v1` prefix is added here. */
   baseUrl: string;
@@ -269,6 +308,9 @@ export function createPublicClient(options: PublicClientOptions) {
   }
 
   return {
+    /** The published organisations, by name. */
+    directory: (query?: PublicDirectoryQuery) =>
+      get<Page<PublicDirectoryItem>>(`/directory${qs(query)}`),
     site: (slug: string) => {
       const site = `/sites/${seg(slug)}`;
       return {
@@ -279,6 +321,8 @@ export function createPublicClient(options: PublicClientOptions) {
         fixture: (id: string) => get<PublicMatch>(`${site}/fixtures/${seg(id)}`),
         standings: (divisionId: string) =>
           get<PublicStandings>(`${site}/divisions/${seg(divisionId)}/standings`),
+        leaders: (divisionId: string) =>
+          get<PublicLeaders>(`${site}/divisions/${seg(divisionId)}/leaders`),
         teams: () => get<PublicTeamListItem[]>(`${site}/teams`),
         team: (id: string) => get<PublicTeam>(`${site}/teams/${seg(id)}`),
         /** Newest first. */

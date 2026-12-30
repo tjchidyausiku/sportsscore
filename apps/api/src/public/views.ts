@@ -212,6 +212,30 @@ export interface PublicNewsPost {
   publishedAt: string;
 }
 
+export interface PublicDirectoryItem {
+  slug: string;
+  name: string;
+  type: OrgType;
+  logoUrl: string | null;
+}
+
+export interface PublicDirectoryPage {
+  items: PublicDirectoryItem[];
+  nextCursor: string | null;
+}
+
+export interface PublicLeaderRow {
+  /** Equal values share a rank. */
+  rank: number;
+  player: PublicPlayer;
+  team: PublicTeamRef;
+  value: number;
+}
+
+export interface PublicLeaders {
+  boards: { stat: string; labelKey: string; rows: PublicLeaderRow[] }[];
+}
+
 export const PUBLIC_ORG_SELECT = {
   slug: true,
   name: true,
@@ -231,6 +255,20 @@ export const PUBLIC_SETTINGS_SELECT = {
   xUrl: true,
   youtubeUrl: true,
 } as const satisfies Prisma.SiteSettingsSelect;
+
+/** What a list of sites shows of each. */
+export const PUBLIC_DIRECTORY_SELECT = {
+  slug: true,
+  name: true,
+  type: true,
+  logoUrl: true,
+} as const satisfies Prisma.OrganisationSelect;
+
+export const PUBLIC_STAT_SELECT = {
+  playerId: true,
+  teamId: true,
+  stats: true,
+} as const satisfies Prisma.PlayerMatchStatSelect;
 
 export const PUBLIC_COMPETITION_SELECT = {
   id: true,
@@ -354,6 +392,12 @@ export function toPublicSite(
       youtube: settings.youtubeUrl,
     },
   };
+}
+
+export function toPublicDirectoryItem(
+  org: Prisma.OrganisationGetPayload<{ select: typeof PUBLIC_DIRECTORY_SELECT }>,
+): PublicDirectoryItem {
+  return { slug: org.slug, name: org.name, type: org.type, logoUrl: org.logoUrl };
 }
 
 export function toPublicDivision(

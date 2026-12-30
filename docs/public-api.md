@@ -29,19 +29,20 @@ are cached for a year. A site that is taken offline disappears once that time ha
 passed, except its images: each can still be fetched by its own address until the
 organisation replaces or removes it.
 
-**Paging.** The fixtures and news lists answer `{"items": [...], "nextCursor": ...}`.
+**Paging.** The directory, fixtures and news lists answer
+`{"items": [...], "nextCursor": ...}`.
 For the next page, send `nextCursor` back as `cursor`, unchanged, with the same
-other parameters. `null` means there are no more. `limit` is 1 to 100, default 20.
-The other lists are not paged.
+other parameters. `null` means there are no more. `limit` is 1 to 100 (1 to 50 for
+the directory), default 20. The other lists are not paged.
 
 **Errors.** The body is `{"message": "<key>"}`. The key is stable; it is not text
 for your users.
 
-| Status | Keys                                                                                                                                              |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `fixtures.invalidView`, `fixtures.invalidLimit`, `fixtures.invalidCursor`, `news.invalidLimit`, `news.invalidCursor`                              |
-| 404    | `sites.notFound` (no such site, or not published), `fixtures.notFound`, `divisions.notFound`, `teams.notFound`, `news.notFound`, `media.notFound` |
-| 429    | `rate.limited`                                                                                                                                    |
+| Status | Keys                                                                                                                                                                                                |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `fixtures.invalidView`, `fixtures.invalidLimit`, `fixtures.invalidCursor`, `news.invalidLimit`, `news.invalidCursor`, `directory.invalidQuery`, `directory.invalidLimit`, `directory.invalidCursor` |
+| 404    | `sites.notFound` (no such site, or not published), `fixtures.notFound`, `divisions.notFound`, `teams.notFound`, `news.notFound`, `media.notFound`                                                   |
+| 429    | `rate.limited`                                                                                                                                                                                      |
 
 A path that is not in this guide also gives 404, in a different shape.
 
@@ -74,6 +75,33 @@ archived. Those stay in the lineups and events of past matches.
 ## Routes
 
 The examples use an invented league. Some are shortened with `...`.
+
+### Finding sites
+
+`GET /v1/public/directory`
+
+Every organisation that has published a website, by name.
+
+| Parameter         | Meaning                                                                                |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| `q`               | At most 100 characters. Every word must be somewhere in the name; case does not matter |
+| `limit`, `cursor` | Paging; `limit` is at most 50                                                          |
+
+`?q=valley&limit=1`:
+
+```json
+{
+  "items": [
+    {
+      "slug": "msasa-valley",
+      "name": "Msasa Valley League",
+      "type": "LEAGUE",
+      "logoUrl": "/media/1504f08e-b588-4696-86b7-094e49a2e1a6.webp"
+    }
+  ],
+  "nextCursor": null
+}
+```
 
 ### The site
 
@@ -296,6 +324,45 @@ Show the `columns` in their order, taking each row's number from `values`; they
 differ between sports and seasons. `tables` and `computedAt` are `null` until the
 table has been worked out once. `adjustments` are point changes by the organisers,
 already counted in `overall`. `teams` are all teams of the division.
+
+### A division's leading players
+
+`GET /v1/public/sites/:slug/divisions/:id/leaders`
+
+```json
+{
+  "boards": [
+    {
+      "stat": "goals",
+      "labelKey": "sports.football.leader.goals",
+      "rows": [
+        {
+          "rank": 1,
+          "player": { "id": "cmxzv135n001gksbzddy1clo8", "name": "Tariro Example" },
+          "team": {
+            "id": "cmxzv133w000mksbznqz4p018",
+            "name": "Msasa Rovers",
+            "gender": "MEN",
+            "ageGroup": null,
+            "logoUrl": null
+          },
+          "value": 7
+        }
+      ]
+    },
+    { "stat": "assists", "labelKey": "sports.football.leader.assists", "rows": [] }
+  ]
+}
+```
+
+There is one board for each thing the sport ranks players by, added up over the
+completed matches of the division that were scored event by event: a result typed
+in as a final score has no player statistics. Each board has at most 20 rows,
+best first, and leaves out zeros. Equal values share a `rank` (1, 2, 2, 4) and are
+in name order; a tie at the twentieth place is cut in that order. A player who
+played for two teams of the division has a row for each. Players who may not be
+named are left out before ranking, so the ranks show no gap. A sport without
+leaders has no boards. `labelKey` is a translation key, not text.
 
 ### Teams
 

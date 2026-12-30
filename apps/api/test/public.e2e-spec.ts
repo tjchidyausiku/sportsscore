@@ -6,10 +6,14 @@ import request from 'supertest';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
 import { StandingsQueueService } from '../src/matches/standings-queue.service';
+import { PublicDirectoryService } from '../src/public/public-directory.service';
+import { PublicLeadersService } from '../src/public/public-leaders.service';
 import { PublicMatchesService } from '../src/public/public-matches.service';
 import type { PublicSiteCtx } from '../src/public/public-site.guard';
 import { PublicSitesService } from '../src/public/public-sites.service';
 import { loadPublicPlayers } from '../src/public/visibility';
+import type { PrismaService } from '../src/prisma.service';
+import { SPORT_REGISTRY } from '../src/sports/sport-registry.provider';
 import { bearer, listRoutes, registerUser, uniqueSlug, type RegisteredUser } from './helpers';
 
 const NOT_FOUND = { message: 'sites.notFound' };
@@ -195,6 +199,151 @@ describe('Public API', () => {
       await patchSite({ published: false });
       expect((await http().get(url()).expect(404)).body).toEqual(NOT_FOUND);
       expect((await http().get(`${url()}/competitions`).expect(404)).body).toEqual(NOT_FOUND);
+    });
+  });
+
+  describe('the directory', () => {
+    interface Item {
+      slug: string;
+      name: string;
+      type: string;
+      logoUrl: string | null;
+    }
+    interface Listing {
+      items: Item[];
+      nextCursor: string | null;
+    }
+
+    /** A word no other organisation of this run has, so that a search finds only these. */
+    let word: string;
+    let count = 0;
+    beforeEach(() => {
+      word = `dir${Date.now().toString(36)}x${++count}`;
+    });
+
+    async function addOrg(name: string, more: { slug?: string; published?: boolean } = {}) {
+      const org = await db.organisation.create({
+        data: { type: 'CLUB', name, slug: more.slug ?? uniqueSlug('dir'), countryCode: 'ZW' },
+      });
+      await db.siteSettings.create({
+        data: {
+          organisationId: org.id,
+          publishedAt: more.published === false ? null : new Date(),
+        },
+      });
+      return org;
+    }
+    const get = async (query: Record<string, string> = {}): Promise<Listing> =>
+      (await http().get('/v1/public/directory').query(query).expect(200)).body as Listing;
+    const names = async (q: string): Promise<string[]> =>
+      (await get({ q })).items.map((i) => i.name);
+
+    it('the directory lists published sites only, and an unpublished one disappears', async () => {
+      await patchSite({ published: true });
+      await db.organisation.update({
+        where: { id: orgId },
+        data: { name: `${word} Shown`, logoUrl: '/media/logo.webp', primaryColor: '#000000' },
+      });
+      await addOrg(`${word} Hidden`, { published: false });
+      await db.organisation.create({
+        data: { type: 'CLUB', name: `${word} Unsaved`, slug: uniqueSlug('dir'), countryCode: 'ZW' },
+      });
+      // An organisation from before its slug was reserved has no site.
+      const old = await db.organisation.upsert({
+        where: { slug: 'blog' },
+        create: { type: 'CLUB', name: `${word} Reserved`, slug: 'blog', countryCode: 'ZW' },
+        update: { name: `${word} Reserved` },
+      });
+      await db.siteSettings.upsert({
+        where: { organisationId: old.id },
+        create: { organisationId: old.id, publishedAt: new Date() },
+        update: { publishedAt: new Date() },
+      });
+
+      const res = await http().get('/v1/public/directory').query({ q: word }).expect(200);
+      expect(res.body).toEqual({
+        items: [{ slug, name: `${word} Shown`, type: 'LEAGUE', logoUrl: '/media/logo.webp' }],
+        nextCursor: null,
+      });
+      expect(res.headers['cache-control']).toBe('public, max-age=1');
+
+      await patchSite({ published: false });
+      expect((await get({ q: word })).items).toEqual([]);
+    });
+
+    it('every word of q must match, whatever its case', async () => {
+      await addOrg(`${word} Harare City`);
+      await addOrg(`${word} Harare United`);
+      expect(await names(`  CITY  ${word.toUpperCase()} hara `)).toEqual([`${word} Harare City`]);
+      expect(await names(`${word} city united`)).toEqual([]);
+      expect(await names(`${word} harare`)).toHaveLength(2);
+    });
+
+    it('takes the wildcards of a pattern as plain characters', async () => {
+      await addOrg(`${word} 100% Club`);
+      await addOrg(`${word} Under_Dogs`);
+      await addOrg(`${word} Back\\Slash`);
+      await addOrg(`${word} Plain 1000`);
+      expect(await names(`${word} %`)).toEqual([`${word} 100% Club`]);
+      expect(await names(`${word} _`)).toEqual([`${word} Under_Dogs`]);
+      expect(await names(`${word} \\`)).toEqual([`${word} Back\\Slash`]);
+      expect(await names(`${word} 100%`)).toEqual([`${word} 100% Club`]);
+    });
+
+    it('goes by name, then slug, a page at a time', async () => {
+      const slugs = [uniqueSlug('dir-a'), uniqueSlug('dir-b'), uniqueSlug('dir-c')];
+      await addOrg(`${word} Twin`, { slug: slugs[1] });
+      await addOrg(`${word} Twin`, { slug: slugs[2] });
+      await addOrg(`${word} Twin`, { slug: slugs[0] });
+      const first = await addOrg(`${word} Alpha`);
+      const want = [first.slug, ...slugs];
+
+      expect((await get({ q: word })).items.map((i) => i.slug)).toEqual(want);
+      for (const limit of ['1', '2', '3']) {
+        const got: string[] = [];
+        let cursor: string | null = null;
+        do {
+          const page: Listing = await get({ q: word, limit, ...(cursor ? { cursor } : {}) });
+          got.push(...page.items.map((i) => i.slug));
+          cursor = page.nextCursor;
+        } while (cursor !== null && got.length <= want.length);
+        expect(got).toEqual(want);
+      }
+      expect((await get({ q: word, limit: '4' })).nextCursor).toBeNull();
+    });
+
+    it('lists all without a q, 20 at a time, at most 50', async () => {
+      for (let i = 0; i < 51; i++) await addOrg(`${word} ${i}`);
+      const all = await get();
+      expect(all.items).toHaveLength(20);
+      expect(all.nextCursor).not.toBeNull();
+      expect(await get({ q: '   ' })).toEqual(all);
+      expect((await get({ q: word, limit: '50' })).items).toHaveLength(50);
+    });
+
+    const cursor = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    it.each([
+      ['limit=0', 'directory.invalidLimit'],
+      ['limit=51', 'directory.invalidLimit'],
+      ['limit=x', 'directory.invalidLimit'],
+      ['cursor=', 'directory.invalidCursor'],
+      ['cursor=%25%25', 'directory.invalidCursor'],
+      [`cursor=${cursor('x')}`, 'directory.invalidCursor'],
+      [`cursor=${cursor({ n: 'a' })}`, 'directory.invalidCursor'],
+      [`cursor=${cursor({ n: 'a\u0000', s: 'b' })}`, 'directory.invalidCursor'],
+      [`cursor=a&cursor=b`, 'directory.invalidCursor'],
+      [`q=${'a'.repeat(101)}`, 'directory.invalidQuery'],
+      ['q=a&q=b', 'directory.invalidQuery'],
+      ['q[a]=b', 'directory.invalidQuery'],
+      ['q=%00', 'directory.invalidQuery'],
+    ])('%s is 400 %s', async (query, message) => {
+      const res = await http().get(`/v1/public/directory?${query}`).expect(400);
+      expect(res.body).toEqual({ message });
+      expect(res.headers['cache-control']).toBe('no-store');
+    });
+
+    it('takes a q of 100 characters', async () => {
+      await get({ q: ` ${'a'.repeat(100)} ` });
     });
   });
 
@@ -451,7 +600,7 @@ describe('Public API', () => {
         await work();
         return (await settled()) - before;
       };
-      return { site, queriesOf, close: () => counting.$disconnect() };
+      return { site, counting, queriesOf, close: () => counting.$disconnect() };
     }
 
     const read = async <T>(path: string): Promise<T> =>
@@ -842,6 +991,211 @@ describe('Public API', () => {
           adjustments: [],
         });
         expect(enqueue).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('leaders', () => {
+      interface Row {
+        rank: number;
+        player: Named;
+        team: { id: string; name: string };
+        value: number;
+      }
+      interface Boards {
+        boards: { stat: string; labelKey: string; rows: Row[] }[];
+      }
+      const path = (divisionId = league.divisionId) => `/divisions/${divisionId}/leaders`;
+      const boards = async (divisionId?: string) => (await read<Boards>(path(divisionId))).boards;
+      const rows = async (stat = 'goals', divisionId?: string): Promise<Row[]> =>
+        (await boards(divisionId)).find((b) => b.stat === stat)!.rows;
+      /** `[rank, first name, value]` of each row. */
+      const table = async (stat = 'goals') =>
+        (await rows(stat)).map((r) => [r.rank, r.player.name.split(' ')[0], r.value]);
+
+      const played = (more: object = {}) =>
+        addFixture('2026-06-01T12:00:00Z', { status: 'COMPLETED', ...more });
+      const addStat = (
+        fixtureId: string,
+        playerId: string,
+        stats: Record<string, number>,
+        teamId = home,
+      ) =>
+        db.playerMatchStat.create({
+          data: { organisationId: orgId, fixtureId, playerId, teamId, minutesPlayed: 90, stats },
+        });
+      /** Players of one completed match, by first name, with their goals. */
+      async function scorers(goals: Record<string, number>, more: object = {}) {
+        const fixtureId = await played();
+        const ids: Record<string, string> = {};
+        for (const [name, value] of Object.entries(goals)) {
+          ids[name] = await addPlayer(name, more);
+          await addStat(fixtureId, ids[name]!, { goals: value });
+        }
+        return ids;
+      }
+
+      it('leaders add up every match of the division', async () => {
+        const [first, second] = [await played(), await played()];
+        const tariro = await addPlayer('Tariro');
+        const chipo = await addPlayer('Chipo', { displayName: 'CM' });
+        await addStat(first, tariro, { goals: 2, assists: 0, yellowCards: 1 });
+        await addStat(second, tariro, { goals: 1 });
+        await addStat(second, chipo, { goals: 1, assists: 2 }, away);
+        // Not counted: a match without a result, and another division's.
+        for (const status of ['LIVE', 'ABANDONED', 'SCHEDULED']) {
+          await addStat(await played({ status }), tariro, { goals: 10 });
+        }
+        const other = await addCompetition('Other', [home, away]);
+        await addStat(await played({ divisionId: other.divisionId }), tariro, { goals: 7 });
+
+        const ref = (id: string, name: string) => ({
+          id,
+          name,
+          gender: 'MEN',
+          ageGroup: null,
+          logoUrl: null,
+        });
+        const res = await http().get(`${url()}${path()}`).expect(200);
+        expect(res.headers['cache-control']).toBe('public, max-age=1');
+        expect(res.body).toEqual({
+          boards: [
+            {
+              stat: 'goals',
+              labelKey: 'sports.football.leader.goals',
+              rows: [
+                {
+                  rank: 1,
+                  player: { id: tariro, name: 'Tariro Moyo' },
+                  team: ref(home, 'Home FC'),
+                  value: 3,
+                },
+                {
+                  rank: 2,
+                  player: { id: chipo, name: 'CM' },
+                  team: ref(away, 'Away FC'),
+                  value: 1,
+                },
+              ],
+            },
+            {
+              stat: 'assists',
+              labelKey: 'sports.football.leader.assists',
+              rows: [
+                {
+                  rank: 1,
+                  player: { id: chipo, name: 'CM' },
+                  team: ref(away, 'Away FC'),
+                  value: 2,
+                },
+              ],
+            },
+          ],
+        });
+        expect((await rows('goals', other.divisionId)).map((r) => r.value)).toEqual([7]);
+      });
+
+      it('a player of two teams has a row for each', async () => {
+        const tariro = await addPlayer('Tariro');
+        await addStat(await played(), tariro, { goals: 2 });
+        await addStat(await played(), tariro, { goals: 1 }, away);
+        expect((await rows()).map((r) => [r.rank, r.team.id, r.value])).toEqual([
+          [1, home, 2],
+          [2, away, 1],
+        ]);
+      });
+
+      it('ties share a rank: 1, 2, 2, 4', async () => {
+        await scorers({ Dudu: 1, Chipo: 3, Anesu: 5, Bongani: 3, Edgar: 0 });
+        expect(await table()).toEqual([
+          [1, 'Anesu', 5],
+          [2, 'Bongani', 3],
+          [2, 'Chipo', 3],
+          [4, 'Dudu', 1],
+        ]);
+      });
+
+      it('gives 20 rows at most, a tie at the edge cut by name', async () => {
+        const goals: Record<string, number> = {};
+        for (let i = 10; i < 29; i++) goals[`P${i}`] = 100 - i;
+        await scorers({ ...goals, Zed: 1, Abel: 1, Mary: 1 });
+        const got = await table();
+        expect(got).toHaveLength(20);
+        expect(got[19]).toEqual([20, 'Abel', 1]);
+      });
+
+      it('a player who may not be named is left out, and ranks do not show the gap', async () => {
+        const ids = await scorers({ Open: 2 });
+        const fixtureId = await played();
+        const unnamed = [
+          await addPlayer('Hidden', { hiddenFromPublic: true }),
+          await addPlayer('Child', CHILD),
+          await addPlayer('Ageless', { dateOfBirth: null, wasInAgeGroupTeam: true }),
+        ];
+        for (const id of unnamed) await addStat(fixtureId, id, { goals: 9, assists: 9 });
+
+        expect(await table()).toEqual([[1, 'Open', 2]]);
+        const raw = (await http().get(`${url()}${path()}`).expect(200)).text;
+        for (const hidden of [...unnamed, 'Hidden', 'Child', 'Ageless']) {
+          expect(raw).not.toContain(hidden);
+        }
+        expect(raw).toContain(ids.Open);
+        // A board that only they are on is there, and empty.
+        expect(await rows('assists')).toEqual([]);
+      });
+
+      it('with player names off, boards are empty', async () => {
+        await scorers({ Tariro: 2 });
+        await patchSite({ showPlayers: false });
+        expect((await boards()).map((b) => [b.stat, b.rows])).toEqual([
+          ['goals', []],
+          ['assists', []],
+        ]);
+      });
+
+      it('asks as many queries for many players and clubs as for one', async () => {
+        await patchSite({ published: true });
+        const { site, counting, queriesOf, close } = countingSite();
+        const leaders = new PublicLeadersService(app.get(SPORT_REGISTRY));
+        const directory = new PublicDirectoryService({
+          organisation: counting.organisation,
+          forOrg: (id: string) => tenantScoped(counting, id),
+        } as unknown as PrismaService);
+        const boardsQueries = () => queriesOf(() => leaders.get(site, league.divisionId));
+        // Without a date of birth, so that age-group teams are looked up too.
+        const ageless = { dateOfBirth: null };
+        try {
+          await scorers({ One: 1 }, ageless);
+          const one = await boardsQueries();
+          const listedOne = await queriesOf(() => directory.list({ limit: '1' }));
+          await scorers({ Two: 2, Three: 3, Four: 4, Five: 5 }, ageless);
+          expect(await boardsQueries()).toBe(one);
+          expect(await queriesOf(() => directory.list({ limit: '50' }))).toBe(listedOne);
+          expect(one).toBeGreaterThan(0);
+          expect(listedOne).toBeGreaterThan(0);
+        } finally {
+          await close();
+        }
+      });
+
+      it('a sport that is gone has no boards', async () => {
+        await scorers({ Tariro: 2 });
+        await db.competition.update({
+          where: { id: league.competitionId },
+          data: { sport: 'quidditch' },
+        });
+        expect(await boards()).toEqual([]);
+      });
+
+      it('is 404 for an unknown, archived or foreign division', async () => {
+        for (const id of ['nope', 'c'.repeat(25)]) {
+          expect(await missing(path(id))).toEqual(DIVISION_404);
+        }
+        const theirs = league.divisionId;
+        await archive(league.competitionId);
+        expect(await missing(path(theirs))).toEqual(DIVISION_404);
+        await newOrg();
+        await patchSite({ published: true });
+        expect(await missing(path(theirs))).toEqual(DIVISION_404);
       });
     });
 
@@ -1320,6 +1674,12 @@ describe('Public API', () => {
       // Nothing else is limited.
       await http(a).get('/v1/me').expect(401);
       await http(a).get('/health').expect(200);
+    });
+
+    it('limits the directory too', async () => {
+      const a = await limited();
+      const got = await statuses(a, LIMIT + 1, undefined, '/v1/public/directory');
+      expect(got).toEqual([200, 200, 200, 429]);
     });
 
     it("the web server's token is not limited", async () => {

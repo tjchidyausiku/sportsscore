@@ -121,12 +121,16 @@ describe('Privacy sweep of the public API', () => {
 
   /** Every public route as registered, with a request for the seeded organisation. */
   const PUBLIC_ROUTES: Record<string, (siteSlug: string) => string> = {
+    // Not of one site: asked for this organisation by name.
+    '/v1/public/directory': () => '/v1/public/directory?q=Sweep+League',
     '/v1/public/sites/:slug': (s) => `/v1/public/sites/${s}`,
     '/v1/public/sites/:slug/competitions': (s) => `/v1/public/sites/${s}/competitions`,
     '/v1/public/sites/:slug/fixtures': (s) => `/v1/public/sites/${s}/fixtures`,
     '/v1/public/sites/:slug/fixtures/:id': (s) => `/v1/public/sites/${s}/fixtures/${fixtureId}`,
     '/v1/public/sites/:slug/divisions/:id/standings': (s) =>
       `/v1/public/sites/${s}/divisions/${divisionId}/standings`,
+    '/v1/public/sites/:slug/divisions/:id/leaders': (s) =>
+      `/v1/public/sites/${s}/divisions/${divisionId}/leaders`,
     '/v1/public/sites/:slug/teams': (s) => `/v1/public/sites/${s}/teams`,
     '/v1/public/sites/:slug/teams/:id': (s) => `/v1/public/sites/${s}/teams/${teamId}`,
     '/v1/public/sites/:slug/calendar.ics': (s) => `/v1/public/sites/${s}/calendar.ics`,
@@ -490,6 +494,20 @@ describe('Privacy sweep of the public API', () => {
       ADULT_NAME,
     ]);
     expect(match.pastMeetings).toHaveLength(1);
+  });
+
+  it('names only the visible adult among the leaders, first', async () => {
+    const { boards } = JSON.parse(
+      (await raw(`/v1/public/sites/${slug}/divisions/${divisionId}/leaders`)).body,
+    ) as { boards: { rows: { rank: number; player: { name: string } }[] }[] };
+    const named = boards.map((b) => b.rows.map((r) => [r.rank, r.player.name]));
+    expect(named).toEqual([[[1, ADULT_NAME]], [[1, ADULT_NAME]]]);
+  });
+
+  it('the directory holds the published organisation, not the unpublished one', async () => {
+    const read = async (q: string) => (await raw(`/v1/public/directory?q=${q}`)).body;
+    expect(await read('Sweep+League')).toContain(slug);
+    expect(await read('Other+League')).toBe('{"items":[],"nextCursor":null}');
   });
 
   it.each(READS.filter(([route]) => route.includes(':slug')))(

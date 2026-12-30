@@ -91,8 +91,10 @@ fails when its routes and the router's differ.
   `@UseGuards(RateLimitGuard, PublicSiteGuard)`, in that order, so that guessing
   at slugs is limited too, and `@UseInterceptors(PublicCacheInterceptor)`.
   Handlers reach tenant data only through `@Site()`'s `db`.
-- `GET /public/media/:key` is the one route with no site: rate limited only, and
-  it serves uploaded logos and crests by their unguessable key.
+- Two routes have no site and are rate limited only. `GET /public/media/:key`
+  serves uploaded logos and crests by their unguessable key.
+  `GET /public/directory` lists the organisations for which `publicSiteOf` finds a
+  site: slug, name, type and logo, nothing else.
 - An unknown, reserved, malformed or unpublished slug always gets the same
   **404 `sites.notFound`**. A row that is hidden, foreign or missing gives its
   area's `notFound` key, the same for all three.
