@@ -125,6 +125,8 @@ function createOpenMatch(deps: {
   mayScore: (orgId: string) => boolean;
   onStart: (match: OpenMatch) => void;
   onStop: () => void;
+  /** Something was saved when nobody had the match open any more. */
+  onLate: () => void;
 }): OpenMatch {
   const { store, scoring, userId, orgId, fixtureId, mayScore } = deps;
   const listeners = new Set<() => void>();
@@ -325,7 +327,9 @@ function createOpenMatch(deps: {
     }
     // Not every phone has it, and nothing depends on it.
     impactAsync(ImpactFeedbackStyle.Light).catch(() => {});
-    void send();
+    // The match may have been closed meanwhile, and then nothing here would try again.
+    if (listeners.size === 0) deps.onLate();
+    else void send();
     return added;
   }
 
@@ -417,8 +421,8 @@ export interface OpenMatches {
   get(userId: string, orgId: string, fixtureId: string): OpenMatch;
   /** Whether it is on screen, or below what is. Then it sends its own actions. */
   isOpen(userId: string, fixtureId: string): boolean;
-  /** Tells when a match is no longer open. */
-  onClose(listener: () => void): () => void;
+  /** Tells when a match that is not open may have something to send. */
+  onLeft(listener: () => void): () => void;
 }
 
 export function createOpenMatches(deps: {
@@ -428,7 +432,8 @@ export function createOpenMatches(deps: {
   mayScore: (orgId: string) => boolean;
 }): OpenMatches {
   const open = new Map<string, OpenMatch>();
-  const closing = new Set<() => void>();
+  const leaving = new Set<() => void>();
+  const tellLeft = () => leaving.forEach((tell) => tell());
   const keyOf = (...ids: string[]) => JSON.stringify(ids);
   /** User and match of those in `open`. */
   const active = new Set<string>();
@@ -449,15 +454,21 @@ export function createOpenMatches(deps: {
           onStop: () => {
             open.delete(key);
             active.delete(keyOf(userId, fixtureId));
-            for (const tell of closing) tell();
+            tellLeft();
+          },
+          onLate: () => {
+            // It may be open again, and has read the phone before this was saved.
+            const now = open.get(key);
+            if (now) void now.load();
+            else tellLeft();
           },
         })
       );
     },
     isOpen: (userId, fixtureId) => active.has(keyOf(userId, fixtureId)),
-    onClose(listener) {
-      closing.add(listener);
-      return () => closing.delete(listener);
+    onLeft(listener) {
+      leaving.add(listener);
+      return () => leaving.delete(listener);
     },
   };
 }

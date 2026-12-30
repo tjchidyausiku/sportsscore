@@ -7,6 +7,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -97,17 +98,23 @@ function Running({ app, children }: { app: Booted; children: ReactNode }) {
     return () => subscription.remove();
   }, [session]);
 
-  const signOut = useCallback(async () => {
-    // Nothing is sent behind the question: the answer may be to delete it.
-    const release = sender.hold();
-    try {
-      const { user } = session.state();
-      const unsent = user ? await store.unsentCount(user.id) : 0;
-      if (unsent === 0) return await session.end();
-      await new Promise<void>((done, fail) => setAsking({ unsent, done, fail }));
-    } finally {
-      release();
+  const leaving = useRef<Promise<void> | null>(null);
+  const signOut = useCallback(() => {
+    async function leave(): Promise<void> {
+      // Nothing is sent behind the question: the answer may be to delete it.
+      const release = sender.hold();
+      try {
+        const { user } = session.state();
+        const unsent = user ? await store.unsentCount(user.id) : 0;
+        if (unsent === 0) return await session.end();
+        await new Promise<void>((done, fail) => setAsking({ unsent, done, fail }));
+      } finally {
+        release();
+        leaving.current = null;
+      }
     }
+    // Two taps in the same moment are one question.
+    return (leaving.current ??= leave());
   }, [session, sender, store]);
 
   const rememberLanguage = useCallback(

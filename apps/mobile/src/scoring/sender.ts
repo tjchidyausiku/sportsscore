@@ -1,12 +1,10 @@
 import { AppState } from 'react-native';
 import type { Session } from '@/session/session';
 import { RETRY_MS, type OpenMatches } from './openMatch';
-import type { ScoringSync } from './sync';
+import { spread, type ScoringSync } from './sync';
 
 /** The longest pause between two attempts. */
 const MAX_PAUSE_MS = 60_000;
-/** Many phones get their connection back in the same moment. */
-const SPREAD_MS = 3000;
 
 /**
  * Sends what waits on this phone while the app is in front, whatever page is on screen. An open
@@ -46,8 +44,6 @@ export function createSender(deps: {
    * them over and over is no use. They wait until something changes.
    */
   const stuck = new Set<string>();
-
-  const spread = () => Math.random() * SPREAD_MS;
 
   function plan(delay: number): void {
     clearTimeout(timer);
@@ -98,8 +94,8 @@ export function createSender(deps: {
           user = userId();
           wake();
         }),
-        // What it could not send is this one's now.
-        openMatches.onClose(() => wake()),
+        // What it could not send, or saves only now, is this one's.
+        openMatches.onLeft(() => wake()),
       ];
       wake();
       return () => {

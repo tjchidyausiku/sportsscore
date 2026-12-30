@@ -8,6 +8,10 @@ import { eachLimited } from './limited';
 export const SYNC_MS = 20_000;
 /** After the server said that there were too many requests. */
 const BUSY_MS = 60_000;
+/** Many phones get their connection back, or the same refusal, in the same moment. */
+const SPREAD_MS = 3000;
+/** In whole milliseconds, as timers count: a fraction more would make one fire too early. */
+export const spread = (): number => Math.floor(Math.random() * SPREAD_MS);
 
 export interface ScoringSync {
   /**
@@ -105,7 +109,7 @@ export function createScoringSync(deps: {
           getAccessToken: () => token,
           fetch: async (...request) => {
             const answer = await ask(...request);
-            if (answer.status === 429) busyUntil = Date.now() + BUSY_MS;
+            if (answer.status === 429) busyUntil = Date.now() + BUSY_MS + spread();
             return answer;
           },
         }),
@@ -169,8 +173,9 @@ export function createScoringSync(deps: {
   }
 
   /**
-   * The matches that got no answer when they were last tried. They come after the others: one
-   * that the server cannot answer must not stand in the way of the rest.
+   * The matches that got no answer when they were last tried, the longest ago first. They come
+   * after the others and in this order: those that the server cannot answer must not stand in
+   * the way of the rest, also when all of them failed once.
    */
   const late = new Set<string>();
 
@@ -192,13 +197,15 @@ export function createScoringSync(deps: {
     if (token === 'offline') return tell('offline');
     if (token === null) return tell('signedOut');
     let going = true;
-    matches.sort((a, b) => Number(late.has(a)) - Number(late.has(b)));
+    const failed = [...late];
+    // Those that did not fail are at -1.
+    matches.sort((a, b) => failed.indexOf(a) - failed.indexOf(b));
     await eachLimited(matches, 3, async (fixtureId) => {
       if (!going || signal?.aborted || userId() !== of || !wanted(fixtureId)) return;
       const outcome = await sync(fixtureId, { signal });
       if (outcome === 'offline' || outcome === 'signedOut') going = false;
+      late.delete(fixtureId);
       if (outcome === 'offline') late.add(fixtureId);
-      else late.delete(fixtureId);
       tell(outcome, fixtureId);
     });
   }
@@ -242,7 +249,7 @@ export function createScoringSync(deps: {
     },
 
     // Never longer than that, also when the phone's clock was set back.
-    pause: () => Math.min(Math.max(busyUntil - Date.now(), 0), BUSY_MS),
+    pause: () => Math.min(Math.max(busyUntil - Date.now(), 0), BUSY_MS + SPREAD_MS),
 
     onAnswer(listener) {
       answered.add(listener);

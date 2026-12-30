@@ -1,5 +1,5 @@
 import { localParts } from '@ss/core';
-import { LINEUP_ROLES, type OrgWithRoles, type ScoringFixture } from '@ss/sdk';
+import { LINEUP_ROLES, type OrgWithRoles, type ScoringFixture, type ScoringState } from '@ss/sdk';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How far the list looks back and ahead. */
@@ -67,6 +67,18 @@ export function groupMatches(matches: readonly ListedMatch[], now: number): Matc
   return [...days.values()]
     .sort((a, b) => a.order - b.order)
     .map(({ when, date, data }) => ({ when, date, data }));
+}
+
+/** The match with the status and the result of a newer answer about it. */
+export function withState(fixture: ScoringFixture, state: ScoringState): ScoringFixture {
+  const { status, resultSource, officialScore: official } = state;
+  return {
+    ...fixture,
+    status,
+    resultSource,
+    homeResult: official && { score: official.home },
+    awayResult: official && { score: official.away },
+  };
 }
 
 /** Whether to keep the match for use without a signal, before anybody opens it. */

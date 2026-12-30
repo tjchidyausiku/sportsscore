@@ -2,7 +2,7 @@ import type { ScoringOp } from '@ss/sdk';
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { boot } from '@/boot';
-import { appState, network, type FakeRequest } from './fakes';
+import { appState, disk, network, type FakeRequest } from './fakes';
 import {
   advance,
   button,
@@ -19,6 +19,7 @@ import {
   signedIn,
   start,
   SYNC,
+  twice,
 } from './play';
 import { fixture, pack, serve } from './server';
 
@@ -263,6 +264,86 @@ it('one match that the server cannot answer does not hold up the others for ever
   expect(await waiting()).toBe(3);
 });
 
+describe('after an outage in which every match failed', () => {
+  async function outage(): Promise<void> {
+    const many = Array.from({ length: 8 }, (_, i) =>
+      fixture(`m${i}`, `Home ${i}`, `Away ${i}`, `2026-12-23T1${i}:00:00.000Z`),
+    );
+    serve({ fixtures: many });
+    await phoneWith(...many.map((of): [typeof FOOTBALL, number] => [of, 1]));
+    const normal = network.routes.get(SYNC) as (r: FakeRequest) => never;
+    network.on(SYNC, { status: 503 });
+    await open('/settings');
+    await advance(5 * MINUTE);
+    network.on(SYNC, (r) => (/m[012]\//.test(r.path) ? { status: 500 } : normal(r)));
+  }
+
+  it('the matches that go on failing do not hold up the others', async () => {
+    await outage();
+    await advance(5 * MINUTE);
+    expect(await waiting()).toBe(3);
+  });
+
+  it('nor when it is sent before signing out', async () => {
+    await outage();
+    await press('Log out');
+    // Each time it goes on to those that failed longest ago.
+    for (let i = 0; i < 4; i++) {
+      await press('Send now');
+      await advance(1000);
+    }
+    expect(await waiting()).toBe(3);
+  });
+});
+
+it('too many requests: phones do not all come back in the same moment', async () => {
+  const random = jest.spyOn(Math, 'random').mockReturnValue(0.9);
+  try {
+    await phoneWith([FOOTBALL, 1], [NETBALL, 1]);
+    network.on(SYNC, { status: 429 });
+    // One is open, which sends its own.
+    await open(`/scoring/o1/${NETBALL.id}`);
+    await advance(1000);
+    const before = network.sent(SYNC).length;
+    await advance(60_500);
+    expect(network.sent(SYNC)).toHaveLength(before);
+    await advance(3000);
+    expect(network.sent(SYNC).length).toBeGreaterThanOrEqual(before + 2);
+  } finally {
+    random.mockRestore();
+  }
+});
+
+it.each(['no answer', 'an answer'])(
+  'a correction that is saved just after the match was closed is sent, with %s at first',
+  async (first) => {
+    const server = football(running());
+    const goalOf = { kind: 'event' as const, type: 'goal', teamId: FOOTBALL.home.id };
+    server.apply({ ...goalOf, opId: 'g1', at: 0, playerId: 'h9', period: 1, clockMs: MINUTE });
+    server.applied.length = 0;
+    await signedIn();
+    const { sender, openMatches } = await boot();
+    const stop = sender.start();
+    const match = openMatches.get('u1', 'o1', FOOTBALL.id);
+    const close = match.subscribe(() => {});
+    await advance(1000);
+    const normal = network.routes.get(SYNC) as (r: FakeRequest) => never;
+    if (first === 'no answer') network.on(SYNC, { status: 503 });
+    disk.readMs = 10;
+    const done = match.correct({ opId: 'g1', eventId: null }, { playerId: 'h7' });
+    await advance(5);
+    close();
+    await advance(2000);
+    disk.readMs = 0;
+    expect(await done).toBe(true);
+    network.on(SYNC, normal);
+    await advance(MINUTE);
+    expect(server.applied).toHaveLength(2);
+    expect(await waiting()).toBe(0);
+    stop();
+  },
+);
+
 it('with nothing waiting there is no request, however long and often the app is used', async () => {
   await phoneWith([FOOTBALL, 0]);
   await open();
@@ -379,7 +460,90 @@ describe('the user', () => {
   });
 });
 
+describe('two taps on "Log out" in the same moment', () => {
+  it('ask once, and sending goes on after Cancel', async () => {
+    await phoneWith([FOOTBALL, 1]);
+    network.on(SYNC, { status: 503 });
+    await open('/settings');
+    await advance(1000);
+    await twice('Log out');
+    serve({ fixtures: MATCHES });
+    await press('Cancel');
+    expect(button('Log out')).toBeEnabled();
+    await advance(5000);
+    expect(await waiting()).toBe(0);
+    // It can be asked again.
+    await press('Log out');
+    expect(screen.queryByText(/^Logged in as/)).toBeNull();
+  });
+});
+
 describe('the list of matches', () => {
+  /** A live match whose finish waits, and a list that fails once it was read. */
+  async function finishedHere() {
+    const live = { ...FOOTBALL, status: 'LIVE' as const };
+    const server = football(ended(2, 47), live);
+    network.on(LISTS, { status: 200, body: [live] });
+    await start('/live', live);
+    const normal = network.routes.get(SYNC) as (r: FakeRequest) => never;
+    network.on(SYNC, { status: 503 });
+    await press('Finish match');
+    await press('Yes, finish');
+    await restart('/score');
+    expect(screen.getByText('Finished on this phone · 1 to send')).toBeOnTheScreen();
+    network.on(SYNC, normal);
+    return { live, server };
+  }
+  const row = () => button(/^Dynamos v CAPS/).props.accessibilityLabel as string;
+
+  it('has the result that the server answered, also when the list then fails', async () => {
+    await finishedHere();
+    network.on(LISTS, { status: 503 });
+    await advance(20_000);
+    expect(await waiting()).toBe(0);
+    expect(row()).toMatch(/^Dynamos v CAPS, 0/);
+    expect(screen.queryByText('Live')).toBeNull();
+    // Also after a restart without a connection.
+    network.down = true;
+    await restart('/score');
+    await advance(1000);
+    expect(row()).toMatch(/^Dynamos v CAPS, 0/);
+    expect(screen.queryByText('Live')).toBeNull();
+  });
+
+  it('is never plain "Live" while the list is slow', async () => {
+    const { live } = await finishedHere();
+    network.on(LISTS, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 9000));
+      return { status: 200, body: [{ ...live, status: 'COMPLETED' }] };
+    });
+    for (let i = 0; i < 60; i++) {
+      await advance(500);
+      expect(screen.queryByText('Live')).toBeNull();
+    }
+    expect(await waiting()).toBe(0);
+  });
+
+  it('has a result that was corrected on the web later, once the list has it', async () => {
+    const { live } = await finishedHere();
+    network.on(LISTS, { status: 503 });
+    await advance(20_000);
+    expect(row()).toMatch(/^Dynamos v CAPS, 0/);
+    network.on(LISTS, {
+      status: 200,
+      body: [{ ...live, status: 'COMPLETED', homeResult: { score: 4 }, awayResult: { score: 1 } }],
+    });
+    // A phone whose clock was set back must see it too.
+    jest.setSystemTime(Date.now() - 3 * 60 * MINUTE);
+    await status('background');
+    await status('active');
+    await advance(5000);
+    expect(row()).toMatch(/^Dynamos v CAPS, 4/);
+    await restart('/score');
+    network.down = true;
+    expect(row()).toMatch(/^Dynamos v CAPS, 4/);
+  });
+
   it('loses the mark by itself, and then has the result', async () => {
     const live = { ...FOOTBALL, status: 'LIVE' as const };
     const server = football(ended(2, 47), live);

@@ -1,4 +1,4 @@
-import { ApiError, type ScoringFixture } from '@ss/sdk';
+import { ApiError, type ScoringFixture, type ScoringState } from '@ss/sdk';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -12,6 +12,7 @@ import {
   scoringOrgs,
   type ListedMatch,
   type MatchDay,
+  withState,
 } from './matches';
 
 /** Coming back to the list asks the server again only after this long. */
@@ -19,8 +20,14 @@ const FRESH_MS = 60_000;
 /** Several matches are often sent one after another. They are worth one question. */
 const SETTLE_MS = 500;
 
-/** The last answer for each organisation, and when it was asked for. */
-type Lists = Record<string, { at: number; fixtures: ScoringFixture[] }>;
+/** The revision of each match that the phone has saved. */
+type Revisions = Record<string, number>;
+/**
+ * The last answer for each organisation, when it was asked for, and what the phone knew of the
+ * matches then. A match that it knows a later revision of has changed since; the phone's clock,
+ * which may be wrong, has no part in that.
+ */
+type Lists = Record<string, { at: number; fixtures: ScoringFixture[]; seen?: Revisions }>;
 interface Saved {
   userId: string;
   lists: Lists;
@@ -61,6 +68,8 @@ export function useMatches(): MatchList {
 
   const [lists, setLists] = useState<Lists>({});
   const [unsent, setUnsent] = useState<ReadonlyMap<string, number>>(new Map());
+  /** What the phone last heard of each match that it has saved. */
+  const [states, setStates] = useState<ReadonlyMap<string, ScoringState>>(new Map());
   const [finished, setFinished] = useState<ReadonlySet<string>>(new Set());
   const [problems, setProblems] = useState<ReadonlyMap<string, number>>(new Map());
   /** Matches with something unsent or refused. The list may not have them. */
@@ -99,10 +108,12 @@ export function useMatches(): MatchList {
     const waiting = new Map<string, number>();
     const refused = new Map<string, number>();
     const ends = new Set<string>();
+    const heard = new Map<string, ScoringState>();
     const matches: ListedMatch[] = [];
     let broken = false;
     try {
-      for (const { orgId, fixture, timezone } of await store.packs(userId)) {
+      for (const { orgId, fixture, timezone, state } of await store.packs(userId)) {
+        heard.set(fixture.id, state);
         const mine = await store.pending(fixture.id, userId);
         const ops = mine.length;
         const mistakes = (await store.problems(fixture.id)).filter((p) => p.userId === userId);
@@ -111,7 +122,7 @@ export function useMatches(): MatchList {
         if (mistakes.length > 0) refused.set(fixture.id, mistakes.length);
         if (ops === 0 && mistakes.length === 0) continue;
         const org = orgs.find((o) => o.id === orgId) ?? { id: orgId, name: '', timezone };
-        matches.push({ org, fixture });
+        matches.push({ org, fixture: withState(fixture, state) });
       }
     } catch {
       broken = true;
@@ -122,6 +133,7 @@ export function useMatches(): MatchList {
     if (broken) return;
     setUnsent(waiting);
     setFinished(ends);
+    setStates(heard);
     setProblems(refused);
     setKept(matches);
   }, [store, userId, orgs]);
@@ -156,6 +168,15 @@ export function useMatches(): MatchList {
     accepted.current = turns;
     setLists(own);
 
+    // Before asking: what the phone hears after this may be newer than the answer.
+    let seen: Revisions | undefined;
+    try {
+      const packs = await store.packs(userId);
+      seen = Object.fromEntries(packs.map(({ fixture, state }) => [fixture.id, state.revision]));
+    } catch {
+      broken = true;
+    }
+
     let complete = true;
     const near: ListedMatch[] = [];
     await Promise.all(
@@ -166,7 +187,7 @@ export function useMatches(): MatchList {
           const newest = accepted.current.get(org.id);
           if (current.current !== userId || newest === undefined || newest > turn) return;
           accepted.current.set(org.id, turn);
-          known.current = { ...known.current, [org.id]: { at: now, fixtures } };
+          known.current = { ...known.current, [org.id]: { at: now, fixtures, seen } };
           setLists(known.current);
           for (const fixture of fixtures) if (isNear(fixture, now)) near.push({ org, fixture });
         } catch {
@@ -197,7 +218,7 @@ export function useMatches(): MatchList {
       }
     });
     if (current.current === userId && (broken || latest())) setListBroken(broken);
-  }, [api, kv, mine, scoring, userId]);
+  }, [api, kv, mine, scoring, store, userId]);
 
   const lookAgain = useCallback(() => {
     void count();
@@ -240,14 +261,19 @@ export function useMatches(): MatchList {
 
   const days = useMemo(() => {
     const listed = mine.flatMap((org) =>
-      (lists[org.id]?.fixtures ?? []).map((fixture) => ({ org, fixture })),
+      (lists[org.id]?.fixtures ?? []).map((fixture) => {
+        const seen = lists[org.id]?.seen;
+        const state = states.get(fixture.id);
+        const newer = state && seen && state.revision > (seen[fixture.id] ?? -1);
+        return { org, fixture: newer ? withState(fixture, state) : fixture };
+      }),
     );
     const ids = new Set(listed.map(({ fixture }) => fixture.id));
     return groupMatches(
       [...listed, ...kept.filter(({ fixture }) => !ids.has(fixture.id))],
       Date.now(),
     );
-  }, [mine, lists, kept]);
+  }, [mine, lists, states, kept]);
   const times = Object.values(lists).map(({ at }) => at);
 
   return {
