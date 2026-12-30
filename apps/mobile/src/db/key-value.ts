@@ -9,7 +9,8 @@ export interface KeyValue {
 }
 
 /**
- * - `deviceId`: this phone's id for scoring; for good.
+ * - `deviceId`: this phone's id for scoring, as long as it is this phone: see `openPhoneId`.
+ * - `deviceMarked`: whether SecureStore was given that id.
  * - `language`: the choice in Settings.
  * - `profile`: who is signed in, and their organisations.
  * - `matches`: the last match list.
@@ -21,6 +22,7 @@ export interface KeyValue {
  */
 export type Key =
   | 'deviceId'
+  | 'deviceMarked'
   | 'language'
   | 'profile'
   | 'matches'

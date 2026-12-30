@@ -56,6 +56,11 @@ export default (): ExpoConfig => {
       bundleIdentifier: 'app.sportsscore.mobile',
       supportsTablet: true,
       config: { usesNonExemptEncryption: false },
+      // Unlike Android below, iOS puts the databases in the phone's backups, with the squads of
+      // the saved matches: neither Expo nor expo-sqlite has a setting against it. A phone that
+      // gets such a backup makes itself a new id for scoring and deletes the saved matches (see
+      // src/scoring/phoneId.ts), but the names are in the backup itself. To be decided before
+      // the first release: docs/local-setup.md, "Before the app goes live".
     },
     android: {
       // Firebase brings the notifications to Android.

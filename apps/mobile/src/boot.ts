@@ -6,6 +6,7 @@ import { openKeyValue, type KeyValue } from './db/key-value';
 import { openFan, type Fan } from './fan/fan';
 import type { LanguageChoice } from './i18n';
 import { createOpenMatches, mayScoreIn, type OpenMatches } from './scoring/openMatch';
+import { openPhoneId } from './scoring/phoneId';
 import { deletePictures } from './scoring/pictures';
 import { createSender, type Sender } from './scoring/sender';
 import { createScoringSync, type ScoringSync } from './scoring/sync';
@@ -35,11 +36,7 @@ export async function boot(): Promise<Booted> {
   const kv = await openKeyValue(db);
   // Nothing waits for it, and what fails is tried at the next start.
   void deletePictures(kv).catch(() => {});
-  let deviceId = await kv.get<string>('deviceId');
-  if (deviceId === null) {
-    deviceId = randomUUID();
-    await kv.set('deviceId', deviceId);
-  }
+  const deviceId = await openPhoneId(kv, store);
   const baseUrl = apiUrl();
   const session = createSession({ store, kv, baseUrl });
   await session.restore();

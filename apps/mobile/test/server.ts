@@ -136,7 +136,8 @@ export function serve({ orgs = [ORG], fixtures = [] as ScoringFixture[], me = ME
 }
 
 /** All that SecureStore holds, as text. */
-export const secrets = (): string => [...secure.items.values()].join('\n');
+export const secrets = (): string =>
+  [...secure.items].flatMap(([key, value]) => (key === 'scoringPhone' ? [] : [value])).join('\n');
 
 type Entry = ScoringPack['state']['lineups']['home'][number];
 

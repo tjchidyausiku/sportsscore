@@ -64,6 +64,7 @@ export const disk = {
     return db;
   },
   open: (name: string): SqlDb => adapt(disk.raw(name)),
+  wipe: (): void => databases.clear(),
   /** Everything stored, as text. */
   dump(): string {
     let text = '';

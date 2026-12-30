@@ -272,6 +272,17 @@ receive notifications, and it asks for no permission. To turn them on:
 Then follow something in the app and choose **Turn on notifications**. Settings shows whether
 it worked. Use a real phone, since a simulator does not always get a token.
 
+#### Before the app goes live
+
+**Names in iPhone backups.** The app keeps the matches a scorer opened, with the names in the
+squads, until up to 14 days after they were last used. Some of those are children's names. On
+Android they stay out of the phone's backups. On an iPhone they are part of them, in iCloud or
+on a computer, and the app cannot prevent that with the settings that Expo offers. A phone
+that gets the backup of another deletes those matches at its first start, except those with
+something unsent or refused, but the backup itself keeps them. Keeping them out needs a small
+native module that excludes the app's `SQLite` folder from backups. Decide on that before the
+first release, and until then say it in the privacy policy.
+
 **Keep the dev server on localhost only.** `next dev` embeds server-side
 values, including the session token, in React's development debug payloads.
 Never expose a dev server on a network or tunnel; the production build
