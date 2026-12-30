@@ -149,7 +149,8 @@ function server(name, port) {
           (res) => res.ok,
           () => false,
         );
-      while (!(await healthy())) {
+      // An answer does not count when ours has ended: then another program gave it.
+      while (!((await healthy()) && running.has(child))) {
         if (!running.has(child) || Date.now() > until) {
           throw new Error(`the ${name} did not start: see ${LOGS}/${name}.log`);
         }
@@ -271,6 +272,8 @@ async function main() {
   await run('pnpm', ['--filter', '@ss/db', 'db:deploy']);
   await run('pnpm', ['--filter', '@ss/db', 'db:seed']);
   const [api, worker] = [server('api', API_PORT), server('worker', WORKER_PORT)];
+  // Again: the build took long.
+  await checkPorts();
   await Promise.all([api.start(), worker.start()]);
 
   // Not before the build: it needs the libraries' dist folders.

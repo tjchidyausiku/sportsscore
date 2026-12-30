@@ -54,7 +54,9 @@ name: fan-live
     visible: Msasa Rovers 0, Kopje United 0
     timeout: 30000
 
-# Without a connection for live scores the page asks every 30 seconds, so this shows that it works.
+# Without a connection for live scores the page asks about every 30 seconds instead. That could fall
+# in these 5 seconds by chance, so one run that passes does not prove the connection; without it
+# most runs fail here.
 - runScript:
     file: tell.js
     env:

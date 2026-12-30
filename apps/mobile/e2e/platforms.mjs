@@ -11,6 +11,8 @@ const APP_ID = 'app.sportsscore.mobile';
 const buildEnv = (apiUrl) => ({
   EXPO_PUBLIC_API_URL: apiUrl,
   EXPO_NO_TELEMETRY: '1',
+  // Uncommitted changes are no reason to ask: prebuild writes only what git ignores.
+  EXPO_NO_GIT_STATUS: '1',
   EXPO_PROJECT_ID: undefined,
   GOOGLE_SERVICES_FILE: undefined,
   APP_ENV: undefined,
