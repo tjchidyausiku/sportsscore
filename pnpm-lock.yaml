@@ -286,6 +286,12 @@ importers:
       '@ss/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
+      '@ss/sport-engine':
+        specifier: workspace:*
+        version: link:../../packages/sport-engine
+      '@ss/sports':
+        specifier: workspace:*
+        version: link:../../packages/sports/registry
       next:
         specifier: ^15
         version: 15.5.31(@playwright/test@1.66.1)(@types/node@22.20.8)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

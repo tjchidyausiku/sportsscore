@@ -1,11 +1,13 @@
 'use server';
 
-import { FIXTURE_STATUSES, type SideResult } from '@ss/sdk';
+import { createHash } from 'node:crypto';
+import { FIXTURE_STATUSES, type ScoringState, type SideResult } from '@ss/sdk';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { serverApi } from '@/lib/api';
 import {
   attempt,
+  attemptWith,
   changedOrNull,
   changedValue,
   invalid,
@@ -30,6 +32,25 @@ function sideOf(values: Record<string, string>, side: 'home' | 'away'): SideResu
   return typeof result.score === 'number' ? (result as SideResult) : null;
 }
 
+/** Stands for one scorer on one phone, without giving the phone's id to the browser. */
+const scorerMark = ({ deviceId, name }: NonNullable<ScoringState['holder']>): string =>
+  createHash('sha256')
+    .update(JSON.stringify([deviceId, name]))
+    .digest('hex');
+
+/**
+ * What stands between a typed result and saving it, or null. While a phone scores the match,
+ * the person must have agreed to end that, for this very scorer. Whoever agreed, and then
+ * finds the match finished, has not yet seen the result that they would replace.
+ */
+function objection({ status, holder }: ScoringState, confirmed: string): FormState | null {
+  if (status === 'LIVE' && holder) {
+    const confirm = scorerMark(holder);
+    return confirm === confirmed ? null : { scorer: { name: holder.name, confirm } };
+  }
+  return confirmed && status === 'COMPLETED' ? { error: 'fixtures.finishedMeanwhile' } : null;
+}
+
 export async function saveResult(
   locale: string,
   orgId: string,
@@ -42,10 +63,15 @@ export async function saveResult(
   const home = sideOf(values, 'home');
   const away = sideOf(values, 'away');
   if (!home || !away) return invalid(values);
-  const failed = await attempt(lang, values, async () =>
-    (await serverApi({ canSetCookies: true })).fixtures.setResult(orgId, fixtureId, { home, away }),
-  );
-  if (failed) return failed;
+  const outcome = await attemptWith(lang, values, async () => {
+    const api = await serverApi({ canSetCookies: true });
+    const { state } = await api.scoring.pack(orgId, fixtureId);
+    const stopped = objection(state, values.confirmScorer ?? '');
+    if (!stopped) await api.fixtures.setResult(orgId, fixtureId, { home, away });
+    return stopped;
+  });
+  if ('failed' in outcome) return outcome.failed;
+  if (outcome.result) return { ...outcome.result, values };
   redirect(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}?saved=1`);
 }
 

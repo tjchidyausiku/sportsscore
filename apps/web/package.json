@@ -28,6 +28,8 @@
     "@ss/core": "workspace:*",
     "@ss/i18n": "workspace:*",
     "@ss/sdk": "workspace:*",
+    "@ss/sport-engine": "workspace:*",
+    "@ss/sports": "workspace:*",
     "next": "^15",
     "react": "^19",
     "react-dom": "^19",

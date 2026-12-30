@@ -1,11 +1,13 @@
 import type { ClockState, LocalEvent, Problem } from '@ss/scoring';
 import type { SignOffRole } from '@ss/sdk';
 import { matchMinute, type SportDefinition } from '@ss/sport-engine';
-import type { Translator } from '@ss/i18n';
+import { clockWords, periodName } from '@ss/i18n';
 import { useMemo } from 'react';
 import { useI18n } from '@/i18n';
 import { CannotFinish, type Player, type Side } from './rules';
 import type { MatchView } from './useMatch';
+
+export { clockWords };
 
 /** The texts of the reasons that a phone may be given; others get a general sentence. */
 const REASONS = new Set([
@@ -73,28 +75,6 @@ export interface Words {
   failure(err: unknown): string;
   /** What the server refused. */
   problem(problem: Problem): string;
-}
-
-function periodName(t: Translator, { periods: { count } }: SportDefinition, period: number) {
-  if (period > count) {
-    return period === count + 1
-      ? t('mobile.period.extra')
-      : t('mobile.period.extraMore', { number: period - count });
-  }
-  if (count === 2) return t(period === 1 ? 'mobile.period.half1' : 'mobile.period.half2');
-  return t(count === 4 ? 'mobile.period.quarter' : 'mobile.period.other', { number: period });
-}
-
-/** "1st half", "1st half, paused" or "1st half ended" */
-export function clockWords(
-  t: Translator,
-  def: SportDefinition,
-  { period: number, periodEnded, running }: Pick<ClockState, 'period' | 'periodEnded' | 'running'>,
-): string {
-  if (number === 0) return t('mobile.clock.notStarted');
-  const period = periodName(t, def, number);
-  if (periodEnded) return t('mobile.clock.ended', { period });
-  return running ? period : t('mobile.clock.paused', { period });
 }
 
 /** An operation that the server refused may have a time that the sport does not have. */

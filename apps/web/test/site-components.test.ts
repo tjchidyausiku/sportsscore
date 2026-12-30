@@ -111,6 +111,47 @@ describe('FixtureList', () => {
     expect(show({ status })).toMatch(new RegExp(`^Thu 24 Dec 2026 · 00:30 ${label} `));
   });
 
+  const live = {
+    home: 1,
+    away: 2,
+    period: 2,
+    running: true,
+    periodEnded: false,
+    elapsedMs: 60_000,
+    asOf: '2026-12-23T22:30:00.000Z',
+  };
+  it.each([
+    ['in play', {}, 'football', 'Live, 2nd half'],
+    ['paused', { running: false }, 'football', 'Live, 2nd half'],
+    [
+      'at a break',
+      { period: 1, running: false, periodEnded: true },
+      'football',
+      'Live, 1st half ended',
+    ],
+    ['in extra time', { period: 3 }, 'football', 'Live, Extra time'],
+    ['in quarters', {}, 'netball', 'Live, Quarter 2'],
+    ['without a clock', { period: 0, running: false }, 'football', 'Live'],
+    ['of a sport no longer known', {}, 'chess', 'Live'],
+  ])('shows the score of a match %s, and how far it is', (_, change, sport, label) => {
+    expect(show({ status: 'LIVE', sport, live: { ...live, ...change } })).toMatch(
+      new RegExp(`· 00:30 ${label} D Dynamos 1 H Highlanders 2 `),
+    );
+  });
+
+  it('shows no loser while the match is on, and no score without one', () => {
+    const html = renderToStaticMarkup(
+      createElement(FixtureList, {
+        fixtures: [fixture({ status: 'LIVE', live })],
+        timezone: 'Africa/Harare',
+        locale: 'en',
+        t,
+      }),
+    );
+    expect(html.match(/tabular-nums font-bold/g)).toHaveLength(2);
+    expect(show({ status: 'LIVE' })).toContain('Live D Dynamos H Highlanders');
+  });
+
   it('says a result is awaited only after kickoff, and nothing about a finished match', () => {
     expect(show({ kickoffAt: '2020-01-01T10:00:00Z' })).toContain('Awaiting result');
     expect(show({ kickoffAt: '2999-01-01T10:00:00Z' })).not.toMatch(/Awaiting|Scheduled/);

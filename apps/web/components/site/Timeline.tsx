@@ -1,6 +1,9 @@
 import type { Translator } from '@ss/i18n';
 import type { PublicTimelineEvent } from '@ss/sdk';
 
+/** An event of a match. Only the workspace is given those that were corrected. */
+export type TimelineItem = PublicTimelineEvent & { corrected?: boolean };
+
 /** The players of an event, as far as they may be named. */
 function players(event: PublicTimelineEvent, t: Translator): string | null {
   const first = event.player?.name;
@@ -23,7 +26,7 @@ export function Timeline({
   away,
   t,
 }: {
-  events: PublicTimelineEvent[];
+  events: TimelineItem[];
   /** The teams' names as shown. */
   home: string;
   away: string;
@@ -47,6 +50,11 @@ export function Timeline({
                 {names && ` · ${names}`}
               </span>
               <span className="text-xs text-slate-600">{event.side === 'home' ? home : away}</span>
+              {event.corrected && (
+                <span className="text-xs font-medium text-amber-900">
+                  {t('fixtures.corrected')}
+                </span>
+              )}
             </span>
           </li>
         );

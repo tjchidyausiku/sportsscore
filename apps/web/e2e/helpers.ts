@@ -1,6 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import http, { type IncomingHttpHeaders } from 'node:http';
 import { expect, type Page } from '@playwright/test';
-import { createApiClient, type ApiClient, type Org, type Role } from '@ss/sdk';
+import {
+  createApiClient,
+  type ApiClient,
+  type Org,
+  type Role,
+  type ScoringOp,
+  type SyncResult,
+} from '@ss/sdk';
 import { API_URL, WEB_URL } from './servers.cjs';
 
 export const PASSWORD = 'correct-horse-battery';
@@ -88,6 +96,55 @@ export async function inviteAndReadLink(
   expect(path).toMatch(/^\/invite\/[A-Za-z0-9_-]{43}$/);
   return path;
 }
+
+/** A second user of the organisation, invited as `role`. */
+export async function memberViaApi(
+  owner: TestUser,
+  org: Org,
+  tag: string,
+  role: Role,
+): Promise<TestUser> {
+  const email = uniqueEmail('member', role.toLowerCase());
+  const { accessToken } = await client().auth.register({
+    displayName: tag,
+    email,
+    password: PASSWORD,
+  });
+  const link = await inviteAndReadLink(owner.api, org.id, email, role);
+  const api = client(accessToken);
+  await api.orgs.acceptInvite(link.split('/').at(-1)!);
+  return { email, api };
+}
+
+type OpOf<T> = T extends unknown ? Omit<T, 'opId' | 'at'> & { opId?: string } : never;
+
+/** What the app sends for these actions, from the phone `deviceId`, taking the match over. */
+export async function scoreOnPhone(
+  { api }: TestUser,
+  org: Org,
+  fixtureId: string,
+  deviceId: string,
+  ops: OpOf<ScoringOp>[],
+): Promise<SyncResult> {
+  const now = Date.now();
+  const sent = await api.scoring.sync(org.id, fixtureId, {
+    deviceId,
+    takeOver: true,
+    sentAt: now,
+    ops: ops.map((op) => ({ opId: randomUUID(), ...op, at: now })),
+  });
+  expect(sent.results.map((r) => r.error ?? r.outcome)).toEqual(ops.map(() => 'applied'));
+  return sent;
+}
+
+/** The clock of a match; it runs unless the period has ended. */
+export const clock = (period: number, elapsedMinutes = 0, periodEnded = false) => ({
+  kind: 'clock' as const,
+  period,
+  running: !periodEnded,
+  periodEnded,
+  elapsedMs: elapsedMinutes * 60_000,
+});
 
 /** SITE_DOMAIN is the e2e web server's own host (see servers.cjs). */
 export const siteHost = (slug: string) => `${slug}.${new URL(WEB_URL).host}`;

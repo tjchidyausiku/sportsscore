@@ -3,7 +3,16 @@ import type { AddressInfo } from 'node:net';
 import { expect, test, type FrameLocator, type Page } from '@playwright/test';
 import type { Org } from '@ss/sdk';
 import { embedSnippet, WIDGETS } from '../lib/embed';
-import { leagueWithOwner, login, rawRequest, run, siteAddress, siteHost } from './helpers';
+import {
+  clock,
+  leagueWithOwner,
+  login,
+  rawRequest,
+  run,
+  scoreOnPhone,
+  siteAddress,
+  siteHost,
+} from './helpers';
 import { WEB_URL } from './servers.cjs';
 import { get, league, publish, withoutScripts, type League } from './site-helpers';
 
@@ -339,6 +348,26 @@ test('the countdown ticks, and after kickoff says the match has started', async 
   await expect(page.getByRole('status').locator('..')).toHaveText('The match has started');
   await expect(timer).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test('a match live since before midnight stays on the scoreboard', async ({ browser }) => {
+  const { owner, org, l } = await published('midnight');
+  // Yesterday, but less than a day ago whatever the time is now.
+  const late = await l.match(0, 2, -1, '23:59');
+  await scoreOnPhone(owner, org, late.id, 'phone-1', [clock(2, 40)]);
+  await withoutScripts(browser, async (plain) => {
+    await expect
+      .poll(async () => {
+        await plain.goto(siteAddress(org.slug, '/embed/scoreboard'));
+        return plain.getByRole('heading', { level: 1 }).textContent();
+      })
+      .toBe('Live now');
+    await expect(plain.getByRole('listitem')).toHaveCount(1);
+    await expect(plain.getByRole('listitem')).toContainText(
+      /Dynamos FC\s*0\s*CU\s*CAPS United\s*0/,
+    );
+    await expect(plain.getByText('Live, 2nd half', { exact: true })).toBeVisible();
+  });
 });
 
 test('an unknown widget, a foreign division or an unpublished site shows a short unavailable message', async ({

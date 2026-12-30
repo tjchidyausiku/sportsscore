@@ -55,6 +55,20 @@ describe('matchJsonLd', () => {
     });
   });
 
+  it('says nothing of the score of a live match', () => {
+    const live = {
+      home: 71,
+      away: 72,
+      period: 2,
+      running: true,
+      periodEnded: false,
+      elapsedMs: 0,
+      asOf: '2026-12-23T22:30:00.000Z',
+    };
+    const value = matchJsonLd(match({ status: 'LIVE', live }), SITE, url);
+    expect(value).toEqual(matchJsonLd(match({ status: 'LIVE' }), SITE, url));
+  });
+
   it('leaves out a missing venue and every player, and tells namesakes apart', () => {
     const player = { id: 'p1', name: 'Tendai Moyo' };
     const entry = { player, starter: true, shirtNumber: 9, position: 'FWD' };

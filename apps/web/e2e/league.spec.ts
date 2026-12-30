@@ -1,10 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ApiClient, DivisionView, FixtureView, SeasonView, TeamView } from '@ss/sdk';
 import {
+  clock,
   inviteAndReadLink,
   leagueWithOwner as makeLeague,
   login,
+  memberViaApi,
   registerViaApi as makeUser,
+  scoreOnPhone,
 } from './helpers';
 import { WEB_URL } from './servers.cjs';
 
@@ -695,6 +699,177 @@ test('teams that share a name are told apart wherever both can appear', async ({
   expect(await owner.api.standings.adjustments(org.id, division.id)).toMatchObject([
     { teamId: juniorId, delta: -1 },
   ]);
+});
+
+const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
+
+test('the admin match page says who is scoring, and shows events and sign-offs', async ({
+  page,
+  browser,
+}) => {
+  const { owner, org } = await leagueWithOwner('details');
+  const { fixtures } = await league(owner.api, org.id, 'football', ['Alpha FC', 'Bravo FC']);
+  const fixture = fixtures[0]!;
+  const { home, away } = fixture;
+  const url = `/en/orgs/${org.id}/fixtures/${fixture.id}`;
+  const scorer = await memberViaApi(owner, org, 'Rudo Scorer', 'SCORER');
+  const player = async (firstName: string, teamId: string) => {
+    const { id } = await owner.api.players.create(org.id, {
+      firstName,
+      lastName: 'Moyo',
+      gender: 'MALE',
+    });
+    await owner.api.fixtures.setLineup(org.id, fixture.id, teamId, [
+      { playerId: id, starter: true, position: 'FWD' },
+    ]);
+    return id;
+  };
+  const [tendai, farai] = [await player('Tendai', home.id), await player('Farai', away.id)];
+  await login(page, owner.email);
+  await page.goto(url);
+  await expect(page.getByText('is scoring')).toHaveCount(0);
+  await expect(region(page, 'Match events')).toContainText('No events yet.');
+  await expect(region(page, 'Sign-offs')).toContainText('Nobody has signed off yet.');
+
+  const wrong = randomUUID();
+  const goal = { kind: 'event' as const, type: 'goal', playerId: tendai };
+  await scoreOnPhone(scorer, org, fixture.id, 'phone-1', [
+    clock(1),
+    { ...goal, opId: wrong, teamId: home.id, period: 1, clockMs: 11 * 60_000 },
+    { kind: 'void', eventOpId: wrong },
+    {
+      ...goal,
+      playerId: farai,
+      teamId: away.id,
+      period: 1,
+      clockMs: 11 * 60_000,
+      replaces: { eventOpId: wrong },
+    },
+    clock(2),
+    { ...goal, teamId: home.id, period: 2, clockMs: 46 * 60_000 },
+    // Logged late: stoppage time of the first half comes before the second.
+    { ...goal, teamId: home.id, period: 1, clockMs: 47 * 60_000 },
+  ]);
+  await page.goto(url);
+  await expect(page.getByText('Rudo Scorer is scoring this match on a phone.')).toBeVisible();
+  await expect(region(page, 'Match events').getByRole('listitem')).toHaveText([
+    `12'Goal · Tendai Moyo${home.name}Corrected, no longer counts`,
+    `12'Goal · Farai Moyo${away.name}`,
+    `45+3'Goal · Tendai Moyo${home.name}`,
+    `47'Goal · Tendai Moyo${home.name}`,
+  ]);
+  expect(await page.content()).not.toContain('phone-1');
+
+  // A referee may not see the names of other members.
+  const referee = await memberViaApi(owner, org, 'referee', 'REFEREE');
+  const context = await browser.newContext({ baseURL: WEB_URL });
+  try {
+    const other = await context.newPage();
+    await login(other, referee.email);
+    await other.goto(url);
+    await expect(other.getByRole('heading', { name: `${home.name} v ${away.name}` })).toBeVisible();
+    expect(await other.content()).not.toMatch(/Rudo|is scoring/);
+  } finally {
+    await context.close();
+  }
+
+  await scoreOnPhone(scorer, org, fixture.id, 'phone-1', [
+    { kind: 'finish' },
+    { kind: 'signOff', role: 'REFEREE', name: 'Ref Dube', homeScore: 2, awayScore: 1 },
+    { kind: 'signOff', role: 'HOME_CAPTAIN', name: 'Cap Ncube', homeScore: 2, awayScore: 1 },
+  ]);
+  await page.goto(url);
+  await expect(page.getByText('is scoring')).toHaveCount(0);
+  await expect(region(page, 'Sign-offs').getByRole('listitem')).toHaveText([
+    new RegExp(`^Captain of ${home.name}: Cap Ncube.*\\d{2}:\\d{2}$`),
+    /^Referee: Ref Dube.*\d{2}:\d{2}$/,
+  ]);
+});
+
+test('typing a result while a phone is scoring asks for confirmation first', async ({
+  page,
+  browser,
+}) => {
+  const { owner, org } = await leagueWithOwner('confirm');
+  const first = await memberViaApi(owner, org, 'Rudo Scorer', 'SCORER');
+  const second = await memberViaApi(owner, org, 'Farai Scorer', 'SCORER');
+  const names = ['Alpha FC', 'Bravo FC', 'Coal FC', 'Delta FC'];
+  const { fixtures } = await league(owner.api, org.id, 'football', names);
+  await login(page, owner.email);
+  const plain = await browser.newContext({
+    baseURL: WEB_URL,
+    javaScriptEnabled: false,
+    storageState: await page.context().storageState(),
+  });
+  try {
+    for (const [on, fixture] of [
+      [page, fixtures[0]!],
+      [await plain.newPage(), fixtures[1]!],
+    ] as const) {
+      const { id, home, away } = fixture;
+      const stored = async () => {
+        const { status, homeResult, awayResult } = await owner.api.fixtures.get(org.id, id);
+        return [status, homeResult?.score, awayResult?.score];
+      };
+      await scoreOnPhone(first, org, id, 'phone-1', [clock(1)]);
+      await on.goto(`/en/orgs/${org.id}/fixtures/${id}`);
+      const result = form(on, 'Result');
+      const score = (team: string) => result.getByRole('group', { name: team }).getByLabel('Score');
+      await score(home.name).fill('4');
+      await score(away.name).fill('1');
+      await result.getByRole('button', { name: 'Save result' }).click();
+
+      const confirm = result.getByRole('button', { name: 'Yes, save this result' });
+      const warning = result.getByRole('alert');
+      await expect(warning).toContainText('Rudo Scorer is scoring this match on a phone.');
+      await expect(warning).toContainText('does not change this result');
+      await expect(score(home.name)).toHaveValue('4');
+      await expect(score(away.name)).toHaveValue('1');
+      await expect(result.getByRole('button')).toHaveCount(1);
+      expect(await stored()).toEqual(['LIVE', undefined, undefined]);
+
+      // Somebody else has taken over in the meantime: that was not agreed to.
+      await scoreOnPhone(second, org, id, 'phone-2', [clock(1, 5)]);
+      await confirm.click();
+      await expect(warning).toContainText('Farai Scorer is scoring');
+      expect(await stored()).toEqual(['LIVE', undefined, undefined]);
+
+      await confirm.click();
+      await expect(on.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+      await expect(warning).toHaveCount(0);
+      expect(await stored()).toEqual(['COMPLETED', 4, 1]);
+      // Nobody is scoring now, so a correction asks nothing.
+      await score(away.name).fill('2');
+      await result.getByRole('button', { name: 'Save result' }).click();
+      await expect.poll(stored).toEqual(['COMPLETED', 4, 2]);
+    }
+  } finally {
+    await plain.close();
+  }
+});
+
+test('a result that the phone made official during the warning is not replaced unseen', async ({
+  page,
+}) => {
+  const { owner, org } = await leagueWithOwner('meanwhile');
+  const { fixtures } = await league(owner.api, org.id, 'football', ['Alpha FC', 'Bravo FC']);
+  const { id, home, away } = fixtures[0]!;
+  const homeScore = async () => (await owner.api.fixtures.get(org.id, id)).homeResult?.score;
+  await scoreOnPhone(owner, org, id, 'phone-1', [clock(2)]);
+  await login(page, owner.email);
+  await page.goto(`/en/orgs/${org.id}/fixtures/${id}`);
+  const result = form(page, 'Result');
+  await result.getByRole('group', { name: home.name }).getByLabel('Score').fill('3');
+  await result.getByRole('group', { name: away.name }).getByLabel('Score').fill('1');
+  await result.getByRole('button', { name: 'Save result' }).click();
+  await expect(result.getByRole('alert')).toContainText('is scoring this match');
+  await scoreOnPhone(owner, org, id, 'phone-1', [{ kind: 'finish' }]);
+  await result.getByRole('button', { name: 'Yes, save this result' }).click();
+  await expect(result.getByRole('alert')).toContainText('The match was finished in the meantime');
+  expect(await homeScore()).toBe(0);
+  await result.getByRole('button', { name: 'Save result' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+  expect(await homeScore()).toBe(3);
 });
 
 test('unknown or foreign fixtures, divisions and seasons are not found', async ({ page }) => {

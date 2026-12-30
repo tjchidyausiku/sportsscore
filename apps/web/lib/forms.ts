@@ -12,6 +12,11 @@ export interface FormState {
   problem?: EquationProblem;
   /** Set by an action that stays on its page, once it has saved. */
   saved?: boolean;
+  /**
+   * Set instead of saving a result while a phone scores the match: whose it is ('' when not
+   * known), and what the form must send back to save all the same.
+   */
+  scorer?: { name: string; confirm: string };
   /** The inputs the API refused, so each can show its own message. */
   invalidFields?: string[];
 }

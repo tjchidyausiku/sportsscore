@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { leagueWithOwner, siteAddress } from './helpers';
+import { clock, leagueWithOwner, scoreOnPhone, siteAddress } from './helpers';
 import {
   dayFromNow,
   expectNoSidewaysScroll,
@@ -268,6 +268,74 @@ test('a match page shows score, venue with a map link, lineups, timeline and pas
   ]);
   await expect(main).not.toContainText(/Venue|map|Awaiting/);
   await picture(page, 'match-bare');
+});
+
+test('a live match shows its score and "Live, 2nd half" on the site, match page and scoreboard', async ({
+  browser,
+}) => {
+  const { owner, org } = await leagueWithOwner('pm', 'live');
+  const { division, teams, match, tableReady } = await league(
+    owner,
+    org,
+    ['Dynamos', 'CAPS'],
+    'Cup',
+  );
+  const { id } = await match(0, 1, 0, '00:00');
+  const player = await owner.api.players.create(org.id, {
+    firstName: 'Private',
+    lastName: 'Person',
+    gender: 'MALE',
+  });
+  const goal = (team: number) => ({
+    kind: 'event' as const,
+    type: 'goal',
+    teamId: teams[team]!.id,
+    playerId: player.id,
+    period: 1,
+    clockMs: 60_000,
+  });
+  await scoreOnPhone(owner, org, id, 'phone-1', [
+    clock(1),
+    goal(0),
+    goal(0),
+    goal(1),
+    clock(1, 45, true),
+  ]);
+  await publish(owner, org);
+  const pages = ['/', '/fixtures', `/teams/${teams[0]!.id}`, `/matches/${id}`, '/embed/scoreboard'];
+
+  await withoutScripts(browser, async (page) => {
+    const main = page.getByRole('main');
+    const shows = async (status: string) => {
+      for (const path of pages) {
+        await page.goto(siteAddress(org.slug, path));
+        await expect(main.getByText(status, { exact: true }), path).toBeVisible();
+        // Each team with its own score, for a screen reader too.
+        if (path.startsWith('/matches')) await expect(main).toContainText('2 – 1');
+        else await expect(matches(page), path).toContainText(/Dynamos\s*2\s*C\s*CAPS\s*1/);
+        // Neither the minute nor the person who keeps it.
+        await expect(page.locator('body'), path).not.toContainText(/4[5-9](\+\d+)?'|Completed/);
+        expect(await page.content(), path).not.toMatch(/live-owner|phone-1|Private/);
+        await expectNoSidewaysScroll(page);
+        await picture(page, `live${path.replace(/\W+/g, '-').slice(0, 9)}`);
+      }
+    };
+    await shows('Live, 1st half ended');
+    await scoreOnPhone(owner, org, id, 'phone-1', [clock(2, 2)]);
+    await page.waitForTimeout(1_100);
+    await shows('Live, 2nd half');
+    await expect(page.getByRole('heading', { name: 'Live now' })).toBeVisible();
+
+    // It is not a result: not in the results, nor in the table, nor in the data for search engines.
+    await page.goto(siteAddress(org.slug, '/results'));
+    await expect(main).toContainText('There are no results yet.');
+    await page.goto(siteAddress(org.slug, `/matches/${id}`));
+    const data = await page.locator('script[type="application/ld+json"]').textContent();
+    expect(data).not.toMatch(/score|2nd half/i);
+    await tableReady();
+    const { tables } = await owner.api.standings.get(org.id, division.id);
+    expect(tables?.overall.map((row) => row.values.P)).toEqual([0, 0]);
+  });
 });
 
 test('a match with no result after kickoff says the result is awaited', async ({ page }) => {

@@ -1,6 +1,7 @@
 import type { Locale, Translator } from '@ss/i18n';
 import type { PublicFixture } from '@ss/sdk';
 import { NEW_TAB } from '@/lib/embed';
+import { scoreOf } from '@/lib/match-score';
 import { siteDates } from '@/lib/site-dates';
 import { teamLabels } from '@/lib/team-names';
 import { MatchStatus } from './MatchStatus';
@@ -30,10 +31,10 @@ export function FixtureList({
   return (
     <ul className="divide-y divide-slate-200">
       {fixtures.map((fixture) => {
-        const { home, away, homeResult, awayResult } = fixture;
-        const scored = homeResult !== null && awayResult !== null;
+        const { home, away } = fixture;
+        const score = scoreOf(fixture);
         const side = (team: typeof home, own?: number, other?: number) => {
-          const lost = own !== undefined && other !== undefined && own < other;
+          const lost = score?.final && own !== undefined && other !== undefined && own < other;
           return (
             <div className="flex items-center justify-between gap-3">
               <span className={lost ? 'min-w-0 text-slate-600' : 'min-w-0 font-semibold'}>
@@ -55,8 +56,8 @@ export function FixtureList({
               </time>
               <MatchStatus fixture={fixture} t={t} />
             </div>
-            {side(home, ...(scored ? [homeResult.score, awayResult.score] : []))}
-            {side(away, ...(scored ? [awayResult.score, homeResult.score] : []))}
+            {side(home, score?.home, score?.away)}
+            {side(away, score?.away, score?.home)}
             <div className="flex items-end justify-between gap-3 text-xs">
               <p className="min-w-0 text-slate-600 [overflow-wrap:anywhere]">
                 {[fixture.competitionName, fixture.divisionName, fixture.venue?.name]

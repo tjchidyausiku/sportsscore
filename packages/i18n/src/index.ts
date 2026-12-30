@@ -2,6 +2,8 @@ import en from './locales/en.json';
 import nd from './locales/nd.json';
 import sn from './locales/sn.json';
 
+export { clockWords, periodName, type PeriodRules } from './periods';
+
 export type Locale = 'en' | 'sn' | 'nd';
 export const SUPPORTED_LOCALES: readonly Locale[] = ['en', 'sn', 'nd'] as const;
 export const DEFAULT_LOCALE: Locale = 'en';

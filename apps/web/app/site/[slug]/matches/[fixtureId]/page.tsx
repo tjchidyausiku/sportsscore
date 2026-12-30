@@ -11,6 +11,7 @@ import { siteUrl } from '@/lib/env';
 import { siteText } from '@/lib/i18n';
 import { jsonLd, matchJsonLd } from '@/lib/json-ld';
 import { mapHref } from '@/lib/map-link';
+import { scoreOf } from '@/lib/match-score';
 import { loadItem, loadSite, siteApi } from '@/lib/public-api';
 import { siteDates } from '@/lib/site-dates';
 import { pageMetadata } from '@/lib/site-metadata';
@@ -58,17 +59,18 @@ export default async function MatchPage({ params }: { params: Params }) {
   const dates = siteDates(locale, timezone);
   const names = sideNames(match, t);
   const { homeResult, awayResult, venue, lineups, timeline, pastMeetings } = match;
-  const scored = homeResult !== null && awayResult !== null;
+  const score = scoreOf(match);
   // What the sport counts besides the score, such as tries in rugby.
-  const details = scored
-    ? Object.keys(homeResult).flatMap((field) => {
-        const label = field === 'score' ? null : sideFieldName(match.sport, field, t);
-        const [home, away] = [homeResult[field], awayResult[field]];
-        return label && home !== undefined && away !== undefined
-          ? [{ field, label, home, away }]
-          : [];
-      })
-    : [];
+  const details =
+    homeResult && awayResult
+      ? Object.keys(homeResult).flatMap((field) => {
+          const label = field === 'score' ? null : sideFieldName(match.sport, field, t);
+          const [home, away] = [homeResult[field], awayResult[field]];
+          return label && home !== undefined && away !== undefined
+            ? [{ field, label, home, away }]
+            : [];
+        })
+      : [];
 
   const side = (team: PublicTeamRef, name: string) => (
     <span className="flex min-w-0 flex-col items-center gap-2 self-start text-center">
@@ -118,9 +120,9 @@ export default async function MatchPage({ params }: { params: Params }) {
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 sm:gap-8">
           {side(match.home, names.home)}
-          {scored ? (
+          {score ? (
             <span className="text-3xl font-bold whitespace-nowrap tabular-nums sm:text-5xl">
-              {t('fixtures.score', { home: homeResult.score, away: awayResult.score })}
+              {t('fixtures.score', { home: score.home, away: score.away })}
             </span>
           ) : (
             <span className="text-2xl font-bold tabular-nums sm:text-4xl">

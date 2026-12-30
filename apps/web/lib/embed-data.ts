@@ -28,7 +28,7 @@ export type WidgetData = {
 );
 
 const LIST = 10;
-/** Today's and later matches are read in pages this large, and no more than this many. */
+/** Matches to come, and those still on, are read in pages this large, and no more than this many. */
 const PAGE = 100;
 const MAX_PAGES = 5;
 
@@ -37,7 +37,7 @@ interface Filter {
   teamId?: string;
 }
 
-/** Pages of matches from the start of today, oldest first, until `done` with one. */
+/** Pages of matches from the start of today, and those live since before, oldest first, until `done` with one. */
 async function eachUpcoming(
   api: SiteApi,
   filter: Filter,
