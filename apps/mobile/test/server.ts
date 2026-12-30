@@ -199,6 +199,12 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       const result = { homeResult: { score: homeScore }, awayResult: { score: awayScore } };
       start.fixture = { ...of, ...result, status: 'COMPLETED', resultSource: 'MANUAL' };
     },
+    /** An admin calls the match off on the website, or reinstates it. */
+    setStatus(status: 'POSTPONED' | 'CANCELLED' | 'ABANDONED' | 'SCHEDULED'): void {
+      Object.assign(state, { status, running: false, holder: null });
+      state.revision += 1;
+      start.fixture = { ...start.fixture, status };
+    },
     answer: (): ScoringPack => ({
       ...start,
       state: { ...state, serverNow: new Date().toISOString() },
@@ -270,12 +276,18 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     }
     return null;
   };
+  const ending = ['clock', 'finish', 'signOff'];
+  const held = (op: ScoringOp): boolean =>
+    state.status === 'ABANDONED'
+      ? ending.includes(op.kind)
+      : ['POSTPONED', 'CANCELLED'].includes(state.status) && op.kind !== 'lineup';
   network.on('GET /orgs/*/scoring/fixtures/*', () => ({ status: 200, body: server.answer() }));
   network.on('POST /orgs/*/scoring/fixtures/*/sync', ({ body }) => {
     const results = (body as { ops: ScoringOp[] }).ops.map((op) => {
       if (server.applied.some((a) => a.opId === op.opId)) {
         return { opId: op.opId, outcome: 'duplicate' };
       }
+      if (held(op)) return { opId: op.opId, outcome: 'held' };
       const error = server.refuse(op) ?? broken(op);
       if (error !== null) return { opId: op.opId, outcome: 'rejected', error };
       server.apply(op);

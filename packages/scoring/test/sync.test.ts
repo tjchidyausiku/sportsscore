@@ -1,4 +1,11 @@
-import { ApiError, type EventView, type SyncInput, type SyncResult } from '@ss/sdk';
+import {
+  ApiError,
+  type EventView,
+  type FixtureStatus,
+  type ScoringOp,
+  type SyncInput,
+  type SyncResult,
+} from '@ss/sdk';
 import { football } from '@ss/sports';
 import { describe, expect, it } from 'vitest';
 import { project, syncMatch, type StoredPack, type SyncOutcome } from '../src';
@@ -36,10 +43,14 @@ class FakeServer {
   readonly malformed = new Set<string>();
   readonly rejects = new Map<string, string>();
   heldBy: string | null = null;
+  /** What an admin has set. */
+  status: FixtureStatus = 'LIVE';
+  /** Every operation that was applied, in order. */
+  readonly applied: ScoringOp[] = [];
   typed = false;
   revision = 1;
 
-  readonly scoring = {
+  scoring = {
     sync: async (orgId: string, fixtureId: string, input: SyncInput): Promise<SyncResult> => {
       this.requests.push({ orgId, fixtureId, ...input });
       const fault = this.faults.shift();
@@ -51,14 +62,22 @@ class FakeServer {
         throw new ApiError(409, 'scoring.takenOver', { holderName: this.heldBy });
       }
       this.heldBy = null;
+      const waits =
+        this.status === 'ABANDONED'
+          ? ['clock', 'finish', 'signOff']
+          : this.status === 'POSTPONED'
+            ? ['clock', 'finish', 'signOff', 'event', 'void']
+            : [];
       const results = input.ops.map((op): SyncResult['results'][number] => {
         const { opId } = op;
         const before = this.answers.get(opId);
+        if (before === undefined && waits.includes(op.kind)) return { opId, outcome: 'held' };
         const error = before === undefined ? (this.rejects.get(opId) ?? null) : before;
         this.answers.set(opId, error);
         if (error !== null) return { opId, outcome: 'rejected', error };
         if (before === null) return { opId, outcome: 'duplicate' };
         this.revision += 1;
+        this.applied.push(op);
         if (op.kind === 'event') {
           this.events.push(eventOf(this.events.length + 1, { clientId: opId }));
         }
@@ -76,6 +95,7 @@ class FakeServer {
       serverNow: iso(SERVER_NOW),
       events: [...this.events],
       homeScore: this.events.length,
+      status: this.status,
       ...(this.typed ? TYPED : {}),
     });
   }
@@ -372,6 +392,116 @@ describe('syncMatch', () => {
     expect(await sync()).toBe('synced');
     expect(server.requests).toHaveLength(1);
     expect(await score()).toEqual({ home: 5, away: 4 });
+  });
+
+  describe('a match that an admin called off', () => {
+    const finish = { kind: 'finish' } as const;
+    const kinds = (server: FakeServer) =>
+      server.requests.map((r) => [...new Set(r.ops.map((o) => o.kind))].sort().join());
+
+    it('keeps what is held, asks once, and sends it all after Reinstate', async () => {
+      const { store, server, sync, add, score } = await setUp();
+      server.status = 'POSTPONED';
+      const ops = [
+        await store.add('u1', 'match', clock()),
+        await add(1),
+        await store.add('u1', 'match', finish),
+      ];
+      expect(await sync()).toBe('held');
+      expect(server.requests).toHaveLength(1);
+      expect(await store.pending('match')).toEqual(ops);
+      expect(await store.problems('match')).toEqual([]);
+      expect(await store.unsentCount('u1')).toBe(3);
+      // The scorer goes on seeing what they logged.
+      expect((await store.pack('match'))?.state.status).toBe('POSTPONED');
+      expect(await score()).toEqual({ home: 1, away: 0 });
+
+      server.status = 'SCHEDULED';
+      server.afterApply = () => {
+        throw new Error('socket hang up');
+      };
+      expect(await sync()).toBe('offline');
+      server.afterApply = null;
+      expect(await sync()).toBe('synced');
+      expect(server.applied).toEqual(ops);
+      expect(await store.pending('match')).toEqual([]);
+      expect(await score()).toEqual({ home: 1, away: 0 });
+    });
+
+    it('sends the lineups of a postponed match, wherever they are in the queue', async () => {
+      const { store, server, sync, add } = await setUp();
+      server.status = 'POSTPONED';
+      for (let i = 0; i < 120; i++) await add();
+      const last = await store.add('u1', 'match', {
+        kind: 'lineup',
+        teamId: 'home',
+        entries: [],
+      });
+      expect(await sync()).toBe('held');
+      expect(server.applied).toEqual([last]);
+      expect(kinds(server)).toEqual(['event', 'lineup']);
+      expect(await store.pending('match')).toHaveLength(120);
+    });
+
+    it('of more than 100 on an abandoned match, every action arrives, and nothing overtakes', async () => {
+      const { store, server, sync, add } = await setUp();
+      server.status = 'ABANDONED';
+      const ending: ScoringOp[] = [];
+      for (let i = 0; i < 230; i++) {
+        if (i % 2 === 0) ending.push(await store.add('u1', 'match', clock({ elapsedMs: i })));
+        else await add();
+      }
+      ending.push(await store.add('u1', 'match', finish));
+      // An admin reinstates it between two requests of the run.
+      server.afterApply = () => {
+        server.status = 'LIVE';
+      };
+      expect(await sync()).toBe('held');
+      expect(server.events).toHaveLength(115);
+      expect(kinds(server)).toEqual(['clock,event', 'event']);
+      expect(await store.pending('match')).toEqual(ending);
+      expect(await sync()).toBe('synced');
+      expect(server.applied.filter((o) => o.kind !== 'event')).toEqual(ending);
+      expect(server.events).toHaveLength(115);
+    });
+
+    it('a goal logged while the clock is held still goes out', async () => {
+      const { store, server, sync, add } = await setUp();
+      server.status = 'ABANDONED';
+      const kept = await store.add('u1', 'match', clock());
+      expect(await sync()).toBe('held');
+      const late = await add();
+      expect(await sync()).toBe('held');
+      expect(server.applied).toEqual([late]);
+      expect(await store.pending('match')).toEqual([kept]);
+    });
+
+    it('what is held can be deleted, and then nothing waits', async () => {
+      const { store, server, sync, add } = await setUp();
+      server.status = 'POSTPONED';
+      await add();
+      expect(await sync()).toBe('held');
+      await store.discardUnsent('u1');
+      expect(await sync()).toBe('synced');
+      expect(server.requests).toHaveLength(1);
+    });
+  });
+
+  it('an outcome that this version does not know keeps the operation, without a loop', async () => {
+    const { store, server, sync, add } = await setUp();
+    const [odd] = [await add(1), await add(2)];
+    const api = server.scoring.sync;
+    server.scoring.sync = async (...args) => {
+      const answer = await api(...args);
+      const results = answer.results.map((r) =>
+        r.opId === odd.opId ? { opId: r.opId, outcome: 'later' as 'applied' } : r,
+      );
+      return { ...answer, results };
+    };
+    expect(await sync()).toBe('offline');
+    expect(server.requests).toHaveLength(2);
+    expect(await store.pending('match')).toEqual([odd]);
+    expect(await store.problems('match')).toEqual([]);
   });
 
   it("an answer that is handled late does not set the match's clock back", async () => {

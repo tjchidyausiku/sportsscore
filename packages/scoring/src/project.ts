@@ -20,6 +20,7 @@ import {
   type SportDefinition,
 } from '@ss/sport-engine';
 import { elapsedAt } from './clock';
+import { isHeld } from './held';
 import type { ClockState, LocalEvent, LocalMatch, Problem, StoredPack } from './types';
 
 type Side = 'home' | 'away';
@@ -344,7 +345,8 @@ function toLocalEvent(def: SportDefinition, e: MatchEvent): LocalEvent {
  * no effect here either.
  *
  * Pass every pending operation of the match, whoever logged it (`store.pending(fixtureId)`):
- * a goal must not disappear because someone else signed in on the phone. Pass what the server
+ * a goal must not disappear because someone else signed in on the phone. When some of them wait
+ * for an admin to reinstate the match, it is shown reinstated: it goes on for the scorer. Pass what the server
  * refused too (`store.problems(fixtureId)`): some of the pending ones may depend on it.
  */
 export function project(
@@ -359,8 +361,14 @@ export function project(
     teams: { home: fixture.home.id, away: fixture.away.id },
     serverAheadMs,
   };
+  // A sign-off alone goes on with nothing.
+  const goesOn = isHeld(
+    state.status,
+    pending.filter((op) => op.kind !== 'signOff'),
+  );
   const start: Match = {
-    status: state.status,
+    // What an admin's "Reinstate" makes of it.
+    status: goesOn ? 'SCHEDULED' : state.status,
     resultSource: state.resultSource,
     official: state.officialScore,
     clock: {

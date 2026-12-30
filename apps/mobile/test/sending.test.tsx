@@ -620,3 +620,164 @@ describe('the list of matches', () => {
     expect(screen.queryByText(/to send$/)).toBeNull();
   });
 });
+
+describe('a match that an admin called off', () => {
+  const POSTPONED = /^This match is postponed\. What you logged is kept on this phone/;
+  const UNSENT = /^Saved on this phone · \d+ to send$/;
+  /** Scores a whole match without a signal: 1-0, finished and signed by the referee. */
+  async function scoredOffline() {
+    const server = football();
+    await start();
+    offline();
+    await press('Start the match');
+    await goal();
+    await press('End 1st half');
+    await press('Yes, end it');
+    await advance(600);
+    await press('Start 2nd half');
+    await advance(600);
+    await press('End 2nd half');
+    await press('Yes, end it');
+    await press('Finish match');
+    await press('Yes, finish');
+    await press('Sign off');
+    await fireEvent.press(screen.getByRole('radio', { name: 'Referee' }));
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'R Moyo');
+    await press('Sign off');
+    expect(await waiting()).toBe(7);
+    return server;
+  }
+  const kinds = (ops: ScoringOp[]) => ops.map((op) => op.kind).join(' ');
+  const WHOLE = 'clock event clock clock clock finish signOff';
+  function expectWhole(server: ReturnType<typeof football>) {
+    expect(kinds(server.applied)).toBe(WHOLE);
+    expect(server.state).toMatchObject({
+      status: 'COMPLETED',
+      officialScore: { home: 1, away: 0 },
+      signOffs: [{ name: 'R Moyo' }],
+    });
+  }
+
+  it.each(['/', `/scoring/o1/${FOOTBALL.id}`])(
+    'a whole match scored offline is kept, and arrives by itself after Reinstate (%s)',
+    async (page) => {
+      const server = await scoredOffline();
+      server.setStatus('POSTPONED');
+      back();
+      await restart(page);
+      await advance(10 * MINUTE);
+      // Calmly: about once a minute.
+      const tries = network.sent(SYNC).length;
+      expect(tries).toBeGreaterThanOrEqual(8);
+      expect(tries).toBeLessThanOrEqual(12);
+      expect(server.applied).toEqual([]);
+      expect(await waiting()).toBe(7);
+
+      server.setStatus('SCHEDULED');
+      // The first answer is lost.
+      const answer = network.routes.get(SYNC) as (r: FakeRequest) => never;
+      network.on(SYNC, (request) => {
+        answer(request);
+        network.on(SYNC, answer);
+        return { status: 502 };
+      });
+      await advance(2 * MINUTE);
+      expectWhole(server);
+      expect(await waiting()).toBe(0);
+    },
+  );
+
+  it('says why nothing goes out, and the scorer goes on', async () => {
+    const server = football();
+    await start();
+    offline();
+    await press('Start the match');
+    await goal();
+    server.setStatus('POSTPONED');
+    await act(async () => {
+      back();
+      network.change(network.state);
+    });
+    await advance(5 * MINUTE);
+    expect(screen.getByText(POSTPONED)).toBeOnTheScreen();
+    expect(screen.queryByText(/^No signal/)).toBeNull();
+    expect(screen.queryByText(/^The phone is connected, but/)).toBeNull();
+    expect(screen.queryByText(/can't be scored/)).toBeNull();
+    expect(screen.getByText(UNSENT)).toBeOnTheScreen();
+    // The match is played: nothing of it may be lost from here on either.
+    await goal();
+    expect(screen.getByLabelText('Dynamos 2, CAPS 0')).toBeOnTheScreen();
+    expect(await waiting()).toBe(3);
+
+    server.setStatus('SCHEDULED');
+    await advance(MINUTE + 4000);
+    expect(kinds(server.applied)).toBe('clock event event');
+    expect(screen.queryByText(POSTPONED)).toBeNull();
+    expect(screen.getByText('Up to date')).toBeOnTheScreen();
+  });
+
+  it('without a signal the notice is the same, not that all is sent when it returns', async () => {
+    const server = await scoredOffline();
+    server.setStatus('CANCELLED');
+    back();
+    await restart();
+    await advance(1000);
+    offline();
+    await restart(`/scoring/o1/${FOOTBALL.id}`);
+    await advance(MINUTE);
+    expect(
+      screen.getByText(/^This match is cancelled\. What you logged is kept/),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(/^No signal/)).toBeNull();
+  });
+
+  it('abandoned: actions arrive at once, the clock and the end after Reinstate', async () => {
+    const server = await scoredOffline();
+    server.setStatus('ABANDONED');
+    back();
+    await restart(`/scoring/o1/${FOOTBALL.id}`);
+    await advance(5000);
+    expect(kinds(server.applied)).toBe('event');
+    expect(
+      screen.getByText(/^This match was abandoned\. Goals and other actions/),
+    ).toBeOnTheScreen();
+    expect(await waiting()).toBe(6);
+    server.setStatus('SCHEDULED');
+    await advance(MINUTE + 4000);
+    expect(kinds(server.applied)).toBe('event clock clock clock clock finish signOff');
+    expect(server.state).toMatchObject({ status: 'COMPLETED', signOffs: [{ name: 'R Moyo' }] });
+    expect(await waiting()).toBe(0);
+  });
+
+  it('the list shows what the match is, next to what waits', async () => {
+    const server = await scoredOffline();
+    server.setStatus('POSTPONED');
+    back();
+    await restart('/score');
+    network.on(LISTS, () => ({ status: 200, body: [server.pack.fixture] }));
+    await advance(5000);
+    expect(
+      button(/^Dynamos v CAPS.*Postponed.*Finished on this phone · 7 to send/),
+    ).toBeOnTheScreen();
+  });
+
+  it('signing out warns, says why it cannot be sent, and can delete it', async () => {
+    const server = await scoredOffline();
+    server.setStatus('POSTPONED');
+    back();
+    await restart('/settings');
+    await advance(1000);
+    await press('Log out');
+    expect(screen.getByText(/^7 actions are saved only on this phone/)).toBeOnTheScreen();
+    await press('Send now');
+    await advance(1000);
+    expect(
+      screen.getByText(/because a match is postponed, cancelled or abandoned/),
+    ).toBeOnTheScreen();
+    expect(await waiting()).toBe(7);
+    await press('Delete them');
+    await advance(1000);
+    expect(await waiting()).toBe(0);
+    expect(server.applied).toEqual([]);
+  });
+});

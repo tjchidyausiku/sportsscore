@@ -18,6 +18,12 @@ const TROUBLE: Record<Exclude<SyncView['trouble'], null>, string> = {
   signedOut: 'mobile.sync.signedOut',
 };
 
+const HELD: Record<Exclude<SyncView['held'], null>, string> = {
+  POSTPONED: 'mobile.sync.held.postponed',
+  CANCELLED: 'mobile.sync.held.cancelled',
+  ABANDONED: 'mobile.sync.held.abandoned',
+};
+
 export type Notice = BannerProps & { key: string };
 
 /** What arrives by itself about this phone and its connection, most urgent first. */
@@ -39,6 +45,7 @@ export function useNotices(view: MatchView): Notice[] {
       tone: 'warning',
       text: t('mobile.sync.takenOver', { name: sync.takenOverBy || t('mobile.sync.someone') }),
     },
+    sync.held && { key: 'held', tone: 'info', text: t(HELD[sync.held]) },
     sync.trouble && { key: 'trouble', tone: 'warning', text: t(TROUBLE[sync.trouble]) },
     old === 'forbidden' &&
       sync.trouble !== 'forbidden' && {

@@ -1,6 +1,6 @@
 import { AppState } from 'react-native';
 import type { Session } from '@/session/session';
-import { RETRY_MS, type OpenMatches } from './openMatch';
+import { HELD_MS, RETRY_MS, type OpenMatches } from './openMatch';
 import { spread, type ScoringSync } from './sync';
 
 /** The longest pause between two attempts. */
@@ -62,9 +62,9 @@ export function createSender(deps: {
   async function run(): Promise<void> {
     const own = (round = new AbortController());
     const user = userId();
-    let unanswered = true;
+    let left: 'unanswered' | 'held' | null = 'unanswered';
     try {
-      unanswered = await scoring.syncWaiting({
+      left = await scoring.syncWaiting({
         signal: own.signal,
         skip: (id) => stuck.has(id) || (user !== null && openMatches.isOpen(user, id)),
         onStuck: (id) => stuck.add(id),
@@ -76,11 +76,15 @@ export function createSender(deps: {
     if (again) {
       again = false;
       wake();
-    } else if (unanswered) {
+    } else if (left === 'unanswered') {
       const pause = Math.min(RETRY_MS * 2 ** failures, MAX_PAUSE_MS);
       failures += 1;
       plan(pause + spread());
-    } else failures = 0;
+    } else {
+      failures = 0;
+      // Only an admin can help, and nothing tells the phone when one did.
+      if (left === 'held') plan(HELD_MS + spread());
+    }
   }
 
   return {

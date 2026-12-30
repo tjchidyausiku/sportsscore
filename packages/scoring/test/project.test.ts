@@ -400,19 +400,32 @@ describe('project: events', () => {
     expect(project(netball, pack, [noPosition])).toEqual(project(netball, pack, []));
   });
 
-  it('a postponed or cancelled match takes lineups only', () => {
+  it('a postponed or cancelled match that nobody scored here takes lineups only', () => {
     for (const status of ['POSTPONED', 'CANCELLED'] as const) {
       const m = project(football, stored('match', { status }), [
-        op(goal()),
-        op(clock()),
-        op({ kind: 'finish' }),
         op({ kind: 'lineup', teamId: 'away', entries: [] }),
       ]);
       expect(m).toMatchObject({ status, score: { home: 0, away: 0 }, timeline: [] });
-      expect(m.clock.running).toBe(false);
       expect(m.lineups.away).toEqual([]);
       expect(m.problem).toBe('fixtures.notPlayable');
     }
+  });
+
+  it('what is held for a match that was called off shows as it will be once reinstated', () => {
+    for (const status of ['POSTPONED', 'CANCELLED', 'ABANDONED'] as const) {
+      const pack = stored('match', { status });
+      const live = project(football, pack, [op(clock()), op(goal())]);
+      expect(live).toMatchObject({ status: 'LIVE', score: { home: 1, away: 0 }, problem: null });
+      expect(live.clock.running).toBe(true);
+      const over = project(football, pack, [op(clock()), op(goal()), op({ kind: 'finish' })]);
+      expect(over).toMatchObject({ status: 'COMPLETED', official: { home: 1, away: 0 } });
+    }
+  });
+
+  it('an abandoned match with only actions to send stays abandoned', () => {
+    const m = project(football, stored('match', { status: 'ABANDONED' }), [op(goal())]);
+    expect(m).toMatchObject({ status: 'ABANDONED', score: { home: 1, away: 0 } });
+    expect(m.problem).toBe('scoring.finished');
   });
 });
 
@@ -521,11 +534,6 @@ describe('project: the finish', () => {
       ]).signOffs;
     expect(sign(1)).toHaveLength(1);
     expect(sign(2)).toEqual([]);
-  });
-
-  it('a finish does not complete an abandoned match', () => {
-    const m = project(football, stored('match', { status: 'ABANDONED' }), [finish]);
-    expect(m).toMatchObject({ status: 'ABANDONED', summary: null, problem: 'scoring.finished' });
   });
 });
 

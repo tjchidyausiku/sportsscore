@@ -1,4 +1,5 @@
 import { ApiError, type ApiClient, type ScoringOp, type SyncResult } from '@ss/sdk';
+import { behind } from './held';
 import type { RequestTimes, ScoringStore, SyncOutcome } from './types';
 
 /** The most operations the API takes at once. */
@@ -22,14 +23,21 @@ interface Run {
   promise: Promise<SyncOutcome>;
   /** The next request takes the match over. */
   takeOver: boolean;
+  /**
+   * What the server held in this run, and the kinds that wait for it. The match may be
+   * reinstated between two requests, and what was logged later must not arrive first. So they
+   * are left alone until the next run, which begins with the oldest again.
+   */
+  held: Set<string>;
+  behind: Set<ScoringOp['kind']>;
 }
 
 /** The runs going on, by match. */
 const running = new WeakMap<ScoringStore, Map<string, Run>>();
 
 /**
- * Sends what this user logged for the match, in order, until nothing waits. Safe to call at
- * any time: there is one run at a time per match, and a call during a run joins it.
+ * Sends what this user logged for the match, in order, until nothing waits, or only what the
+ * server holds until an admin reinstates the match. Safe to call at any time: there is one run at a time per match, and a call during a run joins it.
  *
  * It only sends, and makes no request when nothing waits. For the latest state of a match,
  * fetch its pack and save that.
@@ -50,7 +58,13 @@ export function syncMatch(input: SyncMatchInput): Promise<SyncOutcome> {
     current.takeOver ||= takeOver;
     return current.promise;
   }
-  const run: Run = { userId, takeOver, promise: Promise.resolve('synced') };
+  const run: Run = {
+    userId,
+    takeOver,
+    held: new Set(),
+    behind: new Set(),
+    promise: Promise.resolve('synced'),
+  };
   runs.set(fixtureId, run);
   // `send` removes the run itself, as soon as it finds nothing waiting. Any later, and a call
   // could join a run that no longer looks for new operations. No operation falls in between:
@@ -65,8 +79,10 @@ async function send(input: SyncMatchInput, run: Run, end: () => void): Promise<S
   let single = 0;
   try {
     for (;;) {
-      const waiting = await store.pending(fixtureId, userId);
-      if (waiting.length === 0) return 'synced';
+      const pending = await store.pending(fixtureId, userId);
+      if (pending.length === 0) return 'synced';
+      const waiting = pending.filter((op) => !run.held.has(op.opId) && !run.behind.has(op.kind));
+      if (waiting.length === 0) return 'held';
       const batch = waiting.slice(0, single > 0 ? 1 : MAX_BATCH);
       const answer = await request(input, run, batch);
       if (answer === 'malformed') {
@@ -83,7 +99,7 @@ async function send(input: SyncMatchInput, run: Run, end: () => void): Promise<S
 }
 
 /**
- * One request and what follows from it. `settled`: at least one operation was answered.
+ * One request and what follows from it. `settled`: at least one operation was answered, or held.
  * `malformed`: the server refused to read the batch, so nothing in it was applied.
  */
 async function request(
@@ -131,6 +147,12 @@ async function request(
   const answeredAt = times();
   if (!answersSome(result, ops)) return 'offline';
   await store.settle(fixtureId, result.results, result.state, answeredAt);
+  const held = new Set(result.results.flatMap((r) => (r.outcome === 'held' ? [r.opId] : [])));
+  for (const { opId, kind } of ops) {
+    if (!held.has(opId)) continue;
+    run.held.add(opId);
+    for (const later of behind(kind)) run.behind.add(later);
+  }
   return 'settled';
 }
 
@@ -173,6 +195,6 @@ function answersSome(result: SyncResult | undefined, ops: ScoringOp[]): boolean 
   if (!Array.isArray(result?.results) || !result.state) return false;
   const sent = new Set(ops.map((op) => op.opId));
   return result.results.some(
-    (r) => sent.has(r.opId) && ['applied', 'duplicate', 'rejected'].includes(r.outcome),
+    (r) => sent.has(r.opId) && ['applied', 'duplicate', 'rejected', 'held'].includes(r.outcome),
   );
 }

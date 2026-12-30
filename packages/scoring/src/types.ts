@@ -87,9 +87,9 @@ export interface ScoringStore {
   pending(fixtureId: string, userId?: string): Promise<ScoringOp[]>;
   /**
    * Takes in the server's answer, all of it or nothing: answered operations leave the queue,
-   * rejected ones become problems, an accepted
-   * finish takes the place of those refused before it, and the state is kept unless a newer
-   * one is there already.
+   * rejected ones become problems, an accepted finish takes the place of those refused before
+   * it, and the state is kept unless a newer one is there already. Operations that are held, or
+   * have an outcome that this version does not know, stay.
    * `state` is null when the server refused the request itself and gave none.
    */
   settle(
@@ -174,6 +174,7 @@ export interface LocalMatch {
 
 /**
  * - `synced`: nothing of this user's waits any more. Some of it may have become problems.
+ * - `held`: the rest waits until an admin reinstates the match. Try again later, but calmly.
  * - `offline`: no usable answer; try again later.
  * - `signedOut`: the user must sign in again.
  * - `forbidden`: the user has no access to the match (any more).
@@ -182,4 +183,4 @@ export interface LocalMatch {
  * Everything but `synced` keeps what was not answered.
  */
 export type SyncOutcome =
-  'synced' | 'offline' | 'signedOut' | 'forbidden' | { takenOverBy: string };
+  'synced' | 'held' | 'offline' | 'signedOut' | 'forbidden' | { takenOverBy: string };

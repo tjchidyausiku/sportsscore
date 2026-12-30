@@ -31,13 +31,14 @@ export interface ScoringSync {
   /**
    * The same without the matches in `skip`, which is asked again right before each one.
    * `onStuck`: matches that the server does not take from this phone or this user, as it is.
-   * True when something got no answer, so that it is worth trying again later.
+   * `unanswered` when something got no answer, so that it is worth trying again soon; otherwise
+   * `held` when something waits until an admin reinstates its match.
    */
   syncWaiting(options: {
     signal: AbortSignal;
     skip: (fixtureId: string) => boolean;
     onStuck: (fixtureId: string) => void;
-  }): Promise<boolean>;
+  }): Promise<'unanswered' | 'held' | null>;
   /** How long to leave the server alone, in milliseconds, because it has too many requests. */
   pause(): number;
   /** Tells whenever the server has answered for something that waited. */
@@ -232,20 +233,21 @@ export function createScoringSync(deps: {
     async syncWaiting({ signal, skip, onStuck }) {
       const user = userId();
       // Most of the time there is nothing, and reading every match is a lot of work.
-      if (user === null || (await store.unsentCount(user)) === 0) return false;
+      if (user === null || (await store.unsentCount(user)) === 0) return null;
       const matches = (await waiting(user)).filter((id) => !skip(id));
-      let unanswered = false;
+      let left: 'unanswered' | 'held' | null = null;
       await syncEach(
         user,
         matches,
         signal,
         (id) => !skip(id),
         (outcome, fixtureId) => {
-          if (outcome === 'offline' || outcome === 'signedOut') unanswered = true;
+          if (outcome === 'offline' || outcome === 'signedOut') left = 'unanswered';
+          else if (outcome === 'held') left ??= 'held';
           else if (outcome !== 'synced' && fixtureId !== undefined) onStuck(fixtureId);
         },
       );
-      return unanswered;
+      return left;
     },
 
     // Never longer than that, also when the phone's clock was set back.

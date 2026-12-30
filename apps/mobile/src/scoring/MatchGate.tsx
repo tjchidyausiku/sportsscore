@@ -14,7 +14,7 @@ import { SignInPrompt } from '@/session/SignInPrompt';
 import { usePalette } from '@/theme';
 import { Banner, Empty, Screen } from '@/ui';
 import { useOnline } from '@/useOnline';
-import { lastAction, mayScoreIn, type OpenMatch, type OpenMatchState } from './openMatch';
+import { heldBy, lastAction, mayScoreIn, type OpenMatch, type OpenMatchState } from './openMatch';
 import { closureOf } from './rules';
 import { MatchContext, type MatchView, type SyncView } from './useMatch';
 
@@ -73,8 +73,10 @@ function viewOf(
   const { pack, def, match, own, mine } = state;
   if (!pack || !def || !match || !own) return null;
   const waiting = mine.length;
+  const held = heldBy(state);
   let trouble: SyncView['trouble'] = null;
-  if (waiting > 0) {
+  if (held !== null) trouble = state.blocked;
+  else if (waiting > 0) {
     if (!online) trouble = 'offline';
     else if (state.unanswered >= MANY) trouble = 'unreachable';
     else trouble = state.blocked;
@@ -98,6 +100,7 @@ function viewOf(
       others: state.others,
       problems: state.problems,
       trouble,
+      held,
       takenOverBy: waiting > 0 ? state.takenOverBy : null,
       takeOver: open.takeOver,
       dismiss: open.dismiss,

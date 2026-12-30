@@ -58,7 +58,9 @@ export function MatchRow(props: MatchRowProps) {
     fixture.divisionName,
     fixture.venue?.name,
   ].filter(Boolean);
-  const statusText = status === 'SCHEDULED' || over ? null : t(`fixtures.status.${status}`);
+  // That it was called off is why its end waits.
+  const plain = status === 'SCHEDULED' || (over && status === 'LIVE');
+  const statusText = plain ? null : t(`fixtures.status.${status}`);
   const unsentText =
     unsent > 0
       ? t(over ? 'mobile.matches.finishedUnsent' : 'mobile.matches.unsent', { count: unsent })

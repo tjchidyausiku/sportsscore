@@ -1,4 +1,5 @@
 import {
+  isHeld,
   project,
   type LocalEvent,
   type LocalMatch,
@@ -17,6 +18,8 @@ import type { ScoringSync } from './sync';
 
 /** How often sending is tried while something waits. */
 export const RETRY_MS = 15_000;
+/** The same while the server waits for an admin: that may take days, or a minute. */
+export const HELD_MS = 60_000;
 
 export interface OpenMatchState {
   /** Null until the match was read or received. */
@@ -97,6 +100,19 @@ export interface OpenMatch {
   dismiss(opId: string): Promise<void>;
   /** The phone's connection came back. */
   online(): void;
+}
+
+/**
+ * What an admin made of the match, when that is why unsent operations of the user wait. As the
+ * phone last heard it: the server sends the match with every answer.
+ */
+export function heldBy({
+  pack,
+  mine,
+}: Pick<OpenMatchState, 'pack' | 'mine'>): 'POSTPONED' | 'CANCELLED' | 'ABANDONED' | null {
+  const status = pack?.state.status;
+  if (status !== 'POSTPONED' && status !== 'CANCELLED' && status !== 'ABANDONED') return null;
+  return isHeld(status, mine) ? status : null;
 }
 
 /** What Undo would take away. Another user's unsent action is theirs: only they can send it. */
@@ -252,7 +268,7 @@ function createOpenMatch(deps: {
       try {
         const outcome = await scoring.sync(fixtureId, options);
         if (outcome === 'offline') set({ unanswered: state.unanswered + 1, blocked: null });
-        else if (outcome === 'synced') {
+        else if (outcome === 'synced' || outcome === 'held') {
           // The answer had the latest state too.
           set({ unanswered: 0, blocked: null, takenOverBy: null, failure: null });
         } else if (typeof outcome === 'string') set({ unanswered: 0, blocked: outcome });
@@ -274,7 +290,8 @@ function createOpenMatch(deps: {
     // attempt that may be out of date, and during a pause something may be new.
     const refused = state.takenOverBy !== null || state.blocked === 'forbidden';
     if (refused && state.unanswered === 0 && pause === 0) return;
-    timer = setTimeout(() => void send(), Math.max(RETRY_MS, pause));
+    const wait = heldBy(state) === null ? RETRY_MS : HELD_MS;
+    timer = setTimeout(() => void send(), Math.max(wait, pause));
   }
 
   // --- Actions -----------------------------------------------------------------

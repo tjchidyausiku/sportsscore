@@ -18,6 +18,11 @@ export interface SyncView {
    * connection, `unreachable` when it has one and the server still gives no usable answer.
    */
   trouble: 'offline' | 'unreachable' | 'forbidden' | 'signedOut' | null;
+  /**
+   * An admin called the match off, so that some of what waits is kept until it is reinstated.
+   * It is no trouble, and takes the place of "no signal": a signal alone would not help.
+   */
+  held: 'POSTPONED' | 'CANCELLED' | 'ABANDONED' | null;
   /** Who scores the match on another phone, if someone does. The name may be empty. */
   takenOverBy: string | null;
   /** Only in answer to the scorer's tap. Resolves after one attempt. */

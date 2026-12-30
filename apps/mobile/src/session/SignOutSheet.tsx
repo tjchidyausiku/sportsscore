@@ -9,6 +9,7 @@ import type { Session } from './session';
 function failureKey(blocked: SyncOutcome | null): string {
   if (blocked === 'offline') return 'mobile.signOut.failed.offline';
   if (blocked === 'forbidden') return 'mobile.signOut.failed.forbidden';
+  if (blocked === 'held') return 'mobile.signOut.failed.held';
   if (blocked !== null && typeof blocked === 'object') return 'mobile.signOut.failed.takenOver';
   return 'errors.unknown';
 }
