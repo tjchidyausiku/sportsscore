@@ -37,27 +37,26 @@ const SERVER_ENV = {
   PUSH_PROVIDER: 'log',
 };
 
+let interrupted = false;
 /** How to put things back, the last first. Each runs once. */
 const undos = [];
 function undo(task) {
+  if (interrupted) throw new Error('interrupted');
   let done = null;
   const once = () => (done ??= Promise.resolve().then(task));
   undos.push(once);
   return once;
 }
-let puttingBack = false;
 async function putBack() {
-  puttingBack = true;
   for (let task = undos.pop(); task; task = undos.pop()) {
     await task().catch((err) => console.error(`could not tidy up: ${err.message}`));
   }
 }
 
-let interrupted = false;
 /** What runs, by its own process group: Ctrl-C reaches only this script, which then stops all. */
 const running = new Set();
-function start(command, args, { cwd = ROOT, env = {}, stdio = 'inherit' } = {}) {
-  if (interrupted && !puttingBack) throw new Error('interrupted');
+function start(command, args, { cwd = ROOT, env = {}, stdio = 'inherit', tidying = false } = {}) {
+  if (interrupted && !tidying) throw new Error('interrupted');
   const [out, err] = Array.isArray(stdio) ? stdio : [stdio, stdio];
   const child = spawn(command, args, {
     cwd,
@@ -65,7 +64,8 @@ function start(command, args, { cwd = ROOT, env = {}, stdio = 'inherit' } = {}) 
     stdio: ['ignore', out, err],
     detached: true,
   });
-  running.add(child);
+  // What tidies up is left to finish.
+  if (!tidying) running.add(child);
   child.ended = new Promise((settle) => {
     const end = (how) => {
       running.delete(child);
@@ -95,14 +95,17 @@ async function run(command, args, options) {
   const problem = await start(command, args, options).ended;
   if (problem) throw new Error(`${command} ${args[0]}: ${problem}`);
 }
-async function read(command, args) {
-  const child = start(command, args, { stdio: ['pipe', 'ignore'] });
-  let text = '';
+async function read(command, args, { tidying } = {}) {
+  const child = start(command, args, { stdio: ['pipe', 'pipe'], tidying });
+  let [text, complaint] = ['', ''];
   child.stdout?.setEncoding('utf8').on('data', (more) => (text += more));
+  child.stderr?.setEncoding('utf8').on('data', (more) => (complaint += more));
   const problem = await child.ended;
-  if (problem) throw new Error(`${command} ${args[0]}: ${problem}`);
+  if (problem) throw new Error(`${command} ${args[0]}: ${problem}\n${complaint}`.trimEnd());
   return text;
 }
+/** For `undo`: also runs after Ctrl-C. */
+const tidy = (command, args) => read(command, args, { tidying: true });
 
 const isOpen = (port, host) =>
   new Promise((settle) => {
@@ -230,7 +233,7 @@ async function main() {
     process.exitCode = options.help ? 0 : 1;
     return;
   }
-  const sh = { run, read, undo };
+  const sh = { run, read, undo, tidy };
   const place = { app: APP, out: OUT, apiUrl: API_URL, port: API_PORT };
   Object.assign(process.env, {
     MAESTRO_CLI_NO_ANALYTICS: '1',
@@ -238,6 +241,8 @@ async function main() {
     MAESTRO_DISABLE_UPDATE_CHECK: 'true',
     MAESTRO_DRIVER_STARTUP_TIMEOUT: process.env.MAESTRO_DRIVER_STARTUP_TIMEOUT ?? '300000',
   });
+
+  platforms.android.removeLeftovers(APP);
 
   // All that can be missing, before the parts that take long.
   let device;
@@ -300,7 +305,7 @@ async function main() {
   console.log('All flows passed');
 }
 
-for (const signal of ['SIGINT', 'SIGTERM']) {
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
     if (interrupted) return;
     interrupted = true;

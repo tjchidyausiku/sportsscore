@@ -336,8 +336,10 @@ it applies migrations and the seed, never resets it, and makes a new league each
 installs the app and clears its data on that simulator. Logs and Maestro's screenshots are in
 `.data/e2e-mobile/logs`.
 
-An Android run generates `apps/mobile/android` anew, for the test API. Run
-`npx expo prebuild --clean --platform android` in `apps/mobile` before you build another app from it.
+An Android run keeps its app as `.data/e2e-mobile/app-release.apk` and deletes the generated
+folder `apps/mobile/android`, also when it fails or is stopped: that project allows
+`http://localhost`, which no other app may take over. If a run was killed, the next one deletes
+it. The next `pnpm --filter @ss/mobile android` generates the folder again.
 
 **The APK from GitHub.** The workflow `mobile.yml` plays both flows on an emulator and keeps the
 APK for 7 days (`sportsscore-test-apk`). It is for trying out, not for publishing: it is signed

@@ -1,6 +1,7 @@
 // How the app is built, checked and put on a device, for each platform. `sh` is what run-e2e.mjs
-// gives: `sh.run` shows a command's output, `sh.read` returns it, `sh.undo` is for later.
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// gives: `sh.run` shows a command's output, `sh.read` returns it, and `sh.undo` takes what puts
+// things back, before they are changed. Only `sh.tidy` still runs commands then.
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 
@@ -36,8 +37,34 @@ function xcodeEnv(sh, folder, env) {
   const lines = Object.entries({ ...env, NODE_BINARY: process.execPath }).map(([key, value]) =>
     value === undefined ? `unset ${key}` : `export ${key}='${value}'`,
   );
+  const restore = sh.undo(() =>
+    before === null ? rmSync(file, { force: true }) : writeFileSync(file, before),
+  );
   writeFileSync(file, [before?.trimEnd() ?? '', mark, ...lines, ''].join('\n'));
-  return sh.undo(() => (before === null ? rmSync(file) : writeFileSync(file, before)));
+  return restore;
+}
+
+/**
+ * Starts the simulator unless it runs already, and shuts down only one that was started here.
+ * Whether it runs is asked now: since it was chosen, the build has taken minutes.
+ */
+async function boot(sh, id) {
+  const list = JSON.parse(await sh.read('xcrun', ['simctl', 'list', 'devices', '-j']));
+  const { state } = Object.values(list.devices)
+    .flat()
+    .find(({ udid }) => udid === id);
+  if (state === 'Booted' || state === 'Booting') return;
+  const booting = sh.read('xcrun', ['simctl', 'boot', id]);
+  // Somebody else can still be faster: simctl then refuses, and says which state it is in. When
+  // it was interrupted, the simulator may be starting, and it is ours.
+  const refused = booting.then(
+    () => null,
+    (err) => /current state: (\w+)/.exec(err.message)?.[1] ?? null,
+  );
+  sh.undo(async () => {
+    if ((await refused) === null) await sh.tidy('xcrun', ['simctl', 'shutdown', id]);
+  });
+  if (!/^Boot(ed|ing)$/.test(await refused)) await booting;
 }
 
 export const ios = {
@@ -56,7 +83,7 @@ export const ios = {
       ? all.find(({ udid, name }) => udid === wanted || name === wanted)
       : (iphones.find(({ state }) => state === 'Booted') ?? iphones.at(-1));
     if (!found) throw new Error(`no iOS simulator ${wanted ?? 'of an iPhone'} on this Mac`);
-    return { id: found.udid, name: found.name, booted: found.state === 'Booted' };
+    return { id: found.udid, name: found.name };
   },
 
   async build(sh, { app, out, apiUrl }) {
@@ -86,10 +113,7 @@ export const ios = {
     const app = join(iosData(out), 'Build/Products/Release-iphonesimulator/SportsScore.app');
     if (!existsSync(app)) throw new Error(`there is no app in ${app}: run it without --skip-build`);
     checkConfig(readFileSync(join(app, 'EXConstants.bundle/app.config'), 'utf8'), apiUrl);
-    if (!device.booted) {
-      sh.undo(() => sh.read('xcrun', ['simctl', 'shutdown', device.id]));
-      await sh.run('xcrun', ['simctl', 'boot', device.id]);
-    }
+    await boot(sh, device.id);
     await sh.run('xcrun', ['simctl', 'bootstatus', device.id]);
     await sh.run('xcrun', ['simctl', 'install', device.id, app]);
   },
@@ -100,9 +124,23 @@ const iosData = (out) => process.env.E2E_DERIVED_DATA ?? join(out, 'ios');
 
 const sdk = () => process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
 const adb = () => (sdk() ? join(sdk(), 'platform-tools/adb') : 'adb');
-const APK = 'app/build/outputs/apk/release/app-release.apk';
+/** Kept outside the project, which does not outlive the build. */
+const apkIn = (out) => join(out, 'app-release.apk');
+
+/**
+ * Deletes the generated project, `apps/mobile/android`. With the exception for http:// in it,
+ * `expo run:android` would build every later app from it, also one for production.
+ */
+const removeProject = (app) =>
+  rmSync(join(app, 'android'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 
 export const android = {
+  /** What a run left behind that was killed. */
+  removeLeftovers(app) {
+    const mark = join(app, 'android/app/src/main/res/xml/localhost_http.xml');
+    if (existsSync(mark)) removeProject(app);
+  },
+
   async device(sh, wanted) {
     const list = await sh.read(adb(), ['devices']).catch(() => {
       throw new Error('no adb: install the Android SDK, and set ANDROID_HOME');
@@ -112,13 +150,19 @@ export const android = {
     if (!id || !ids.includes(id)) {
       throw new Error(`no Android emulator ${wanted ?? ''} is running: start one first`);
     }
-    return { id, name: id, booted: true };
+    return { id, name: id };
   },
 
-  async build(sh, { app, apiUrl }) {
+  async build(sh, { app, out, apiUrl }) {
     if (!sdk()) throw new Error('set ANDROID_HOME to the Android SDK');
+    if (await sh.read('git', ['ls-files', join(app, 'android')])) {
+      throw new Error('apps/mobile/android is in git, so it is not a generated project');
+    }
     const env = { ...buildEnv(apiUrl), ALLOW_LOCALHOST_HTTP: '1' };
-    // Anew each time: what allows http:// must neither be missing nor stay behind unseen.
+    mkdirSync(out, { recursive: true });
+    // Else --skip-build would take an older app after a build that failed.
+    rmSync(apkIn(out), { force: true });
+    const remove = sh.undo(() => removeProject(app));
     await sh.run(
       'pnpm',
       ['exec', 'expo', 'prebuild', '--platform', 'android', '--clean', '--no-install'],
@@ -134,10 +178,12 @@ export const android = {
       ],
       { cwd: join(app, 'android'), env: { ...env, NODE_ENV: 'production' } },
     );
+    copyFileSync(join(app, 'android/app/build/outputs/apk/release/app-release.apk'), apkIn(out));
+    await remove();
   },
 
-  async install(sh, device, { app, apiUrl, port }) {
-    const apk = join(app, 'android', APK);
+  async install(sh, device, { out, apiUrl, port }) {
+    const apk = apkIn(out);
     if (!existsSync(apk)) throw new Error(`there is no ${apk}: run it without --skip-build`);
     checkConfig(await sh.read('unzip', ['-p', apk, 'assets/app.config']), apiUrl);
     const on = (...args) => [adb(), ['-s', device.id, ...args]];
@@ -145,7 +191,7 @@ export const android = {
     await sh.read(...on('uninstall', APP_ID)).catch(() => {});
     await sh.run(...on('install', '-r', apk));
     // The emulator's own localhost:4300 is then the API here.
+    sh.undo(() => sh.tidy(...on('reverse', '--remove', `tcp:${port}`)));
     await sh.run(...on('reverse', `tcp:${port}`, `tcp:${port}`));
-    sh.undo(() => sh.read(...on('reverse', '--remove', `tcp:${port}`)));
   },
 };
