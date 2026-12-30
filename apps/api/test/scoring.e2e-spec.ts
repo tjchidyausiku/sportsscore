@@ -137,15 +137,19 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       org,
     );
 
-  async function mkMatch(kickoffDate = '2027-04-03', kickoffTime = '15:00'): Promise<Match> {
-    const competitionId = await post('/competitions', { name: uname('Cup'), sport: 'football' });
+  async function mkMatch(
+    kickoffDate = '2027-04-03',
+    kickoffTime = '15:00',
+    sport = 'football',
+  ): Promise<Match> {
+    const competitionId = await post('/competitions', { name: uname('Cup'), sport });
     const seasonId = await post(`/competitions/${competitionId}/seasons`, {
       name: uname('Season'),
       startsOn: '2027-03-01',
       endsOn: '2027-11-30',
     });
     const divisionId = await post(`/seasons/${seasonId}/divisions`, { name: uname('Div') });
-    const mkTeam = () => post('/teams', { name: uname('Team'), sport: 'football', gender: 'MEN' });
+    const mkTeam = () => post('/teams', { name: uname('Team'), sport, gender: 'MEN' });
     const homeId = await mkTeam();
     const awayId = await mkTeam();
     await put(`/divisions/${divisionId}/teams`, { teamIds: [homeId, awayId] });
@@ -1449,6 +1453,96 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       ]);
       await sleep(200);
       expect(await names(m, 1)).toEqual(['score 2']);
+    });
+
+    describe('a correction is one change', () => {
+      const correct = (event: Op, by: Op): Op[] => [
+        op('void', { eventOpId: event.opId }),
+        { ...by, replaces: { eventOpId: event.opId } },
+      ];
+      const card = (m: Match, fields: object = {}) => goal(m, { type: 'yellowCard', ...fields });
+      /** Two goals, of which followers have heard nothing yet. */
+      async function twoGoals() {
+        const m = await mkMatch();
+        const [first, second] = [goal(m), goal(m, { playerId: m.p2 })];
+        await sync(m, [first, second]);
+        const [told] = (await toldOf(m, 2)).filter((j) => j.data.marker === '1');
+        await news.obliterate({ force: true });
+        return { m, first, second, told: told?.data };
+      }
+
+      it('a mistaken goal that becomes a card reports the goal before it', async () => {
+        const { m, second, told } = await twoGoals();
+        const body = await sync(m, correct(second, card(m, { playerId: m.p2 })));
+        expect(body.state.homeScore).toBe(1);
+        expect((await toldOf(m, 1)).map((j) => j.data)).toEqual([told]);
+      });
+
+      it('so does one whose correction is refused, for only the goal is gone', async () => {
+        const { m, second, told } = await twoGoals();
+        const body = await sync(m, correct(second, card(m, { playerId: otherPlayerId })));
+        expect(outcomes(body)).toEqual(['applied', 'rejected players.notFound']);
+        expect((await toldOf(m, 1)).map((j) => j.data)).toEqual([told]);
+      });
+
+      it('the only goal that becomes a card, and a card that becomes another, report nothing', async () => {
+        const m = await mkMatch();
+        const [first, booked] = [goal(m), card(m)];
+        await sync(m, [first, booked]);
+        await toldOf(m, 1);
+        await news.obliterate({ force: true });
+        await sync(m, correct(booked, card(m, { type: 'redCard' })));
+        await sync(m, correct(first, card(m)));
+        await sleep(200);
+        expect(await names(m, 0)).toEqual([]);
+      });
+
+      it('another action with the same points for the same team is the same score', async () => {
+        const rugby = await mkMatch(undefined, undefined, 'rugby');
+        const football = await mkMatch();
+        for (const [m, was, is] of [
+          [rugby, { type: 'penaltyGoal' }, { type: 'dropGoal' }],
+          [football, {}, { type: 'ownGoal', teamId: football.awayId, playerId: football.q1 }],
+        ] as const) {
+          const first = goal(m, was);
+          await sync(m, [first]);
+          await toldOf(m, 1);
+          const body = await sync(m, correct(first, goal(m, is)));
+          expect(outcomes(body)).toEqual(['applied', 'applied']);
+          await sleep(200);
+          expect(await names(m, 1)).toEqual(['score 1']);
+        }
+      });
+
+      it('other points for the same team are another score', async () => {
+        const m = await mkMatch(undefined, undefined, 'rugby');
+        const first = goal(m, { type: 'penaltyGoal' });
+        await sync(m, [first]);
+        await toldOf(m, 1);
+        await news.obliterate({ force: true });
+        await sync(m, correct(first, goal(m, { type: 'try' })));
+        expect(await names(m, 1)).toEqual(['score 2']);
+      });
+
+      it('corrections in a row, one of them refused, are the same goal', async () => {
+        const m = await mkMatch();
+        const first = goal(m);
+        await sync(m, [first]);
+        const wrong = goal(m, { playerId: otherPlayerId, replaces: { eventOpId: first.opId } });
+        const body = await sync(m, [
+          op('void', { eventOpId: first.opId }),
+          wrong,
+          ...correct(wrong, goal(m, { playerId: m.p2 })),
+        ]);
+        expect(outcomes(body)).toEqual([
+          'applied',
+          'rejected players.notFound',
+          'rejected results.eventNotFound',
+          'applied',
+        ]);
+        await sleep(200);
+        expect(await names(m, 1)).toEqual(['score 1']);
+      });
     });
 
     it('but not one of more than 10 minutes ago, nor one logged on the web', async () => {

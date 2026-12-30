@@ -27,7 +27,7 @@ import { StandingsQueueService } from '../matches/standings-queue.service';
 import { RESULT_ROLES } from '../orgs/role-grants';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import { syncSchema, type ScoringOp, type SyncInput } from './dto';
-import { newsOf } from './news';
+import { newsOf, newsWithout, sameScore } from './news';
 import { PackService, scoreOfResult, scorerName, type ScoringState } from './pack.service';
 
 export interface OpResult {
@@ -102,6 +102,9 @@ class Held extends Error {
   }
 }
 
+/** What a correction needs of the event that it replaces. */
+type Replaced = Pick<MatchEvent, 'data' | 'seq' | 'type' | 'teamId'>;
+
 /** One batch on its way through. */
 interface Batch {
   ctx: ClubCtx;
@@ -114,6 +117,7 @@ interface Batch {
   mayScore: boolean;
   /** It does more than set lineups, so no other phone may hold the match. */
   scores: boolean;
+  ops: readonly ScoringOp[];
   /** The operation is the void half of a correction: the event comes again in this batch. */
   corrected: (op: ScoringOp) => boolean;
   /**
@@ -184,6 +188,7 @@ export class SyncService {
       serverTime: (at) => new Date(receivedAt - Math.max(0, input.sentAt - at)),
       mayScore,
       scores: mayScore && input.ops.some((op) => op.kind !== 'lineup'),
+      ops: input.ops,
       corrected: (op) =>
         op.kind === 'void' &&
         input.ops.some(
@@ -282,7 +287,9 @@ export class SyncService {
       }
       const key = ruleBroken(err);
       if (key === null) throw err;
-      return this.reject(batch, op, key);
+      const result = await this.reject(batch, op, key);
+      batch.news.push(...(await this.newsOfRefused(batch, op, result.error)));
+      return result;
     }
     batch.news.push(...applied.news);
     await enqueueBumped(this.queue, batch.ctx.orgId, applied.bumped);
@@ -303,14 +310,19 @@ export class SyncService {
       if ([...heldIn(status), ...batch.behind].includes(op.kind)) throw new Held();
       // A finish earlier in the batch, or an admin, may have released the match.
       if (takesMatch(op)) await this.claim(tx, batch);
+      const replaced =
+        op.kind === 'event' && op.replaces
+          ? await this.assertReplaceable(tx, batch, op.replaces)
+          : null;
       const news = await newsOf(
         tx,
         { organisationId: ctx.orgId, fixtureId },
         // The score in between is none.
         batch.corrected(op) ? null : op,
+        replaced,
         batch.serverTime(op.at),
         () => sportDefinitionOfDivision(tx, this.registry, batch.divisionId),
-        () => this.apply(tx, batch, op, bumped[0]?.version ?? 0),
+        () => this.apply(tx, batch, op, replaced, bumped[0]?.version ?? 0),
       );
       await tx.scoringOp.create({
         data: { organisationId: ctx.orgId, fixtureId, opId: op.opId, kind: op.kind },
@@ -333,6 +345,28 @@ export class SyncService {
     });
   }
 
+  /**
+   * The event of a correction was refused, but its void had been applied without a word: what
+   * that changed may be news after all.
+   */
+  private newsOfRefused(
+    batch: Batch,
+    op: ScoringOp,
+    errorKey: string | undefined,
+  ): Promise<NotifyJob[]> | [] {
+    const ref = op.kind === 'event' ? op.replaces : undefined;
+    // Then the event had been removed before, and the void changed nothing.
+    if (!ref || errorKey === EVENT_REMOVED) return [];
+    const { ctx, fixtureId } = batch;
+    return ctx.db.$transaction(async (tx) => {
+      const replaced =
+        (await this.eventOf(tx, fixtureId, ref)) ?? (await this.beforeRefused(tx, batch, ref));
+      if (!replaced) return [];
+      const sport = await sportDefinitionOfDivision(tx, this.registry, batch.divisionId);
+      return newsWithout(tx, { organisationId: ctx.orgId, fixtureId }, replaced, sport);
+    });
+  }
+
   /** Call it with the fixture locked, so that the answer cannot be on its way. */
   private async findAnswer(
     tx: TenantTx,
@@ -347,6 +381,7 @@ export class SyncService {
     tx: TenantTx,
     batch: Batch,
     op: ScoringOp,
+    replaced: Replaced | null,
     resultsVersion: number,
   ): Promise<void> {
     const { ctx, fixtureId } = batch;
@@ -357,9 +392,14 @@ export class SyncService {
       case 'clock':
         return this.setClock(tx, batch, op);
       case 'event': {
-        const replaced = op.replaces ? await this.assertReplaceable(tx, batch, op.replaces) : null;
-        // Another action, or for the other team, is another score.
-        const same = replaced?.type === op.type && replaced.teamId === op.teamId;
+        // Other points, or for the other team, are another score.
+        const same =
+          replaced !== null &&
+          sameScore(
+            await sportDefinitionOfDivision(tx, this.registry, batch.divisionId),
+            replaced,
+            op,
+          );
         const origin: LogEventInput['origin'] = same
           ? originOf(replaced)
           : { at: batch.serverTime(op.at).toISOString() };
@@ -450,17 +490,16 @@ export class SyncService {
    * void changed nothing, and the event must stay away. So must every later correction in a
    * row that a phone made before it heard of that: each names the one before it, which was
    * refused for this reason. One that was refused for another reason was only wrong itself, and
-   * its correction may be right. Gives the event, if there is one.
+   * its correction may be right. Gives the event that is replaced, if there is one.
    */
   private async assertReplaceable(
     tx: TenantTx,
-    { fixtureId, deviceId }: Batch,
-    { eventId, eventOpId }: EventRef,
-  ): Promise<Pick<MatchEvent, 'data' | 'seq' | 'type' | 'teamId'> | null> {
-    const event = await tx.matchEvent.findFirst({
-      where: { fixtureId, ...(eventId === undefined ? { clientId: eventOpId } : { id: eventId }) },
-      select: { data: true, seq: true, type: true, teamId: true },
-    });
+    batch: Batch,
+    ref: EventRef,
+  ): Promise<Replaced | null> {
+    const { fixtureId, deviceId } = batch;
+    const { eventOpId } = ref;
+    const event = await this.eventOf(tx, fixtureId, ref);
     const removed = event
       ? !mayReplace(event, deviceId)
       : eventOpId !== undefined &&
@@ -468,7 +507,33 @@ export class SyncService {
           where: { fixtureId, opId: eventOpId, errorKey: EVENT_REMOVED },
         })) > 0;
     if (removed) throw new ConflictException({ message: EVENT_REMOVED });
-    return event;
+    return event ?? this.beforeRefused(tx, batch, ref);
+  }
+
+  private eventOf(
+    tx: TenantTx,
+    fixtureId: string,
+    { eventId, eventOpId }: EventRef,
+  ): Promise<Replaced | null> {
+    return tx.matchEvent.findFirst({
+      where: { fixtureId, ...(eventId === undefined ? { clientId: eventOpId } : { id: eventId }) },
+      select: { data: true, seq: true, type: true, teamId: true },
+    });
+  }
+
+  /** The event that a refused correction of this batch was to replace: it is still that one. */
+  private async beforeRefused(tx: TenantTx, batch: Batch, ref: EventRef): Promise<Replaced | null> {
+    // Each step goes back in the batch, so this ends.
+    let end = batch.ops.length;
+    for (let next: EventRef | undefined = ref; next?.eventOpId !== undefined;) {
+      const { eventOpId } = next;
+      end = batch.ops.slice(0, end).findIndex((o) => o.opId === eventOpId);
+      const op = end < 0 ? undefined : batch.ops[end];
+      next = op?.kind === 'event' ? op.replaces : undefined;
+      const event = next && (await this.eventOf(tx, batch.fixtureId, next));
+      if (event) return event;
+    }
+    return null;
   }
 
   private async signOff(
