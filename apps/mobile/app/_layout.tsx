@@ -36,8 +36,10 @@ export default function RootLayout() {
 
 function Screens() {
   const { t } = useI18n();
+  // From iOS 26 a title bar without a background lies over its page, and the page would have to
+  // make room itself. One that is not transparent takes its own space, as on Android.
   return (
-    <Stack screenOptions={{ headerBackTitle: t('mobile.back') }}>
+    <Stack screenOptions={{ headerBackTitle: t('mobile.back'), headerTransparent: false }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="sign-in" options={{ title: t('auth.login') }} />
       <Stack.Screen
