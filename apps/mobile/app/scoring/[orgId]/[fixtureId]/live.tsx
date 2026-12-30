@@ -1,5 +1,6 @@
 import { useKeepAwake } from 'expo-keep-awake';
-import { useEffect, useRef, useState } from 'react';
+import { HeaderHeightContext } from 'expo-router/react-navigation';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Platform, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useI18n } from '@/i18n';
@@ -7,19 +8,18 @@ import { ActionPad } from '@/scoring/ActionPad';
 import { ClockControls, ClockFace } from '@/scoring/ClockBar';
 import { LastAction } from '@/scoring/LastAction';
 import { matchScreen } from '@/scoring/MatchGate';
-import { ClosedNotice, MatchNotices, useNotices } from '@/scoring/MatchNotices';
-import { takesActions } from '@/scoring/rules';
+import { ClosedNotice, useNotices } from '@/scoring/MatchNotices';
+import { NoticeArea } from '@/scoring/NoticeArea';
+import { noticeLimit, planOf, spaceOf, type Plan } from '@/scoring/room';
+import { SIDES, takesActions, type Side } from '@/scoring/rules';
 import { SyncBadge } from '@/scoring/SyncBadge';
 import { TimelineList } from '@/scoring/TimelineList';
 import { useMatch, type MatchView } from '@/scoring/useMatch';
 import { useWords, type Words } from '@/scoring/words';
 import { GAP, usePalette } from '@/theme';
-import { Banner, Screen, Text } from '@/ui';
+import { Screen, Text } from '@/ui';
 
 export default matchScreen(Live);
-
-/** From this size of text on, half the screen is too narrow for a button. */
-const LARGE_TEXT = 1.15;
 
 /**
  * What the scorer uses during the match. Clock and score stay, the rest scrolls. What arrives by
@@ -32,65 +32,87 @@ function Live({ fixtureId }: { fixtureId: string }) {
   const words = useWords(view);
   const c = usePalette();
   const { bottom } = useSafeAreaInsets();
-  const { height, fontScale } = useWindowDimensions();
-  const large = fontScale > LARGE_TEXT;
+  const { height, width, fontScale } = useWindowDimensions();
+  const title = useContext(HeaderHeightContext) ?? 0;
+  const phone = { height: height - title, width, fontScale, bottom };
+  const plan = planOf(phone);
+  const layout = [height, width, fontScale].join(' ');
   useKeepAwake();
 
   const { closure, unsaved } = view;
-  const alarm = t('mobile.live.unsaved');
-  const texts = useNotices(view).map((notice) => notice.text);
-  if (unsaved) texts.unshift(alarm);
+  const notices = useNotices(view);
+  if (unsaved) {
+    notices.unshift({ key: 'unsaved', tone: 'error', text: t('mobile.live.unsaved') });
+  }
+  const texts = notices.map((notice) => notice.text);
   useAnnouncements(view, words, texts);
-  const noticed = texts.length > 0;
-  /** How high the notices are, or were last, and how high they have been at most. */
-  const [room, setRoom] = useState({ now: 0, most: 0 });
+  /**
+   * What was measured in this layout: the room between header and footer, how high the notices
+   * are, or were last, and how high they have been at most.
+   */
+  const [measured, setMeasured] = useState({
+    layout,
+    space: null as number | null,
+    now: 0,
+    most: 0,
+  });
+  const none = { layout, space: null, now: 0, most: 0 };
+  const room = measured.layout === layout ? measured : none;
+  const measure = (change: (before: typeof measured) => Partial<typeof measured>) =>
+    setMeasured((old) => {
+      const before = old.layout === layout ? old : none;
+      return { ...before, ...change(before) };
+    });
+  const space = room.space ?? spaceOf(plan, phone);
 
   // A match that is over is corrected in its timeline, where no stray tap changes it.
   const undoable = closure === null;
-  const footer = !large && undoable && (view.last !== null || view.undone !== null);
+  const footer = plan.footer && undoable && (view.last !== null || view.undone !== null);
+  const header = <Header view={view} words={words} plan={plan} />;
   return (
     <Screen scroll={false}>
-      <Header view={view} words={words} large={large} />
-      <ScrollView
-        contentContainerStyle={{
-          gap: GAP,
-          padding: GAP,
-          // When a notice goes, the page gets its room. Without as much more to scroll, a page
-          // that was scrolled to its end would then move down.
-          paddingBottom: GAP + bottom + room.most - (noticed ? room.now : 0),
+      {plan.header !== 'page' && header}
+      <View
+        testID="between"
+        style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0 }}
+        onLayout={({ nativeEvent }) => {
+          const { height: high } = nativeEvent.layout;
+          measure(() => ({ space: high }));
         }}
       >
-        <ClosedNotice view={view} />
-        {closure === null && <ClockControls view={view} words={words} />}
-        {takesActions(closure) && (closure === null || view.match.clock.period > 0) && (
-          <ActionPad view={view} words={words} stacked={large} />
-        )}
-        {large && undoable && <LastAction view={view} words={words} />}
-        <TimelineList view={view} words={words} />
-      </ScrollView>
-      {noticed && (
         <ScrollView
-          testID="notices"
-          // With large text a notice may be longer than this: it scrolls.
-          style={{ flexGrow: 0, flexShrink: 0, maxHeight: height * (large ? 0.25 : 0.4) }}
           contentContainerStyle={{
-            gap: 8,
-            paddingHorizontal: GAP,
-            paddingTop: 8,
-            paddingBottom: 8 + (footer ? 0 : bottom),
+            gap: GAP,
+            padding: GAP,
+            // When a notice goes, the page gets its room. Without as much more to scroll, a page
+            // that was scrolled to its end would then move down.
+            paddingBottom: GAP + bottom + room.most - (notices.length > 0 ? room.now : 0),
           }}
-          onLayout={({ nativeEvent: { layout } }) =>
-            setRoom(({ most }) => ({ now: layout.height, most: Math.max(most, layout.height) }))
-          }
         >
-          {unsaved && <Banner tone="error" text={alarm} />}
-          <MatchNotices view={view} closed={false} />
+          {plan.header === 'page' && header}
+          <ClosedNotice view={view} />
+          {closure === null && <ClockControls view={view} words={words} />}
+          {takesActions(closure) && (closure === null || view.match.clock.period > 0) && (
+            <ActionPad view={view} words={words} stacked={plan.stacked} />
+          )}
+          {!plan.footer && undoable && <LastAction view={view} words={words} />}
+          <TimelineList view={view} words={words} />
         </ScrollView>
-      )}
-      {!large && undoable && (
+        <NoticeArea
+          view={view}
+          notices={notices}
+          limit={noticeLimit(space, fontScale)}
+          bottom={footer ? 0 : bottom}
+          layout={layout}
+          fontScale={fontScale}
+          onHeight={(now) => measure(({ most }) => ({ now, most: Math.max(most, now) }))}
+        />
+      </View>
+      {plan.footer && undoable && (
         <LastAction
           view={view}
           words={words}
+          lines={plan.header === 'row' ? 1 : 2}
           style={{
             paddingHorizontal: GAP,
             paddingTop: 8,
@@ -104,47 +126,95 @@ function Live({ fixtureId }: { fixtureId: string }) {
   );
 }
 
-function Header(props: { view: MatchView; words: Words; large: boolean }) {
-  const { view, words, large } = props;
+function Header(props: { view: MatchView; words: Words; plan: Plan }) {
+  const { view, words, plan } = props;
   const { t } = useI18n();
   const c = usePalette();
   const { match, def } = view;
   const { clock, score } = match;
   const over = match.status === 'COMPLETED';
   const status = over ? t('fixtures.status.COMPLETED') : words.clock(clock);
-  const team = (side: 'home' | 'away') => (
-    <View style={{ flex: 1, alignItems: 'center' }}>
+  const frame = {
+    paddingHorizontal: GAP,
+    borderBottomWidth: 1,
+    borderBottomColor: c.line,
+    backgroundColor: c.surface,
+  } as const;
+  const digits = { fontWeight: '700', fontVariant: ['tabular-nums'] } as const;
+
+  // In landscape: everything beside each other, the teams in two small lines.
+  if (plan.header === 'row') {
+    return (
+      <View
+        key="row"
+        testID="header"
+        style={{
+          ...frame,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          paddingVertical: 4,
+        }}
+      >
+        <View
+          accessible
+          accessibilityLabel={words.score}
+          style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0 }}
+        >
+          {SIDES.map((side) => (
+            <View key={side} style={{ flexDirection: 'row', gap: 8 }}>
+              <Text numberOfLines={1} kind="small" style={{ flexGrow: 1, flexShrink: 1 }}>
+                {words.team(side)}
+              </Text>
+              <Text numberOfLines={1} kind="small" style={digits}>
+                {score[side]}
+              </Text>
+            </View>
+          ))}
+        </View>
+        <ClockFace def={def} clock={clock} />
+        <Text kind="small" numberOfLines={2} style={{ flexShrink: 1 }}>
+          {status}
+        </Text>
+        {/* As wide in every state, so that it moves nothing beside it. */}
+        <View style={{ width: '36%' }}>
+          <SyncBadge view={view} words={words} />
+        </View>
+      </View>
+    );
+  }
+  const team = (side: Side) => (
+    <View key={side} style={{ flex: 1, alignItems: 'center' }}>
       <Text numberOfLines={1} kind="small" style={{ fontWeight: '600' }}>
         {words.team(side)}
       </Text>
-      <Text
-        numberOfLines={1}
-        style={{ fontSize: 34, lineHeight: 40, fontWeight: '700', fontVariant: ['tabular-nums'] }}
-      >
+      <Text numberOfLines={1} style={{ ...digits, fontSize: 34, lineHeight: 40 }}>
         {score[side]}
       </Text>
     </View>
   );
+  const inPage = plan.header === 'page';
   return (
     <View
+      key="lines"
+      testID="header"
       style={{
+        ...frame,
         gap: 6,
-        paddingHorizontal: GAP,
         paddingVertical: 8,
-        borderBottomWidth: 1,
-        borderBottomColor: c.line,
-        backgroundColor: c.surface,
+        // To the edges of the page around it.
+        marginHorizontal: inPage ? -GAP : 0,
+        marginTop: inPage ? -GAP : 0,
       }}
     >
       <View accessible accessibilityLabel={words.score} style={{ flexDirection: 'row', gap: 12 }}>
-        {team('home')}
-        {team('away')}
+        {SIDES.map(team)}
       </View>
       <View
         style={{
           flexDirection: 'row',
           // Beside a clock in large letters nothing else fits.
-          flexWrap: large ? 'wrap' : 'nowrap',
+          flexWrap: plan.stacked ? 'wrap' : 'nowrap',
           alignItems: 'center',
           justifyContent: 'space-between',
           columnGap: 12,

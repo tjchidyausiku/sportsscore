@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useI18n, writeMoment } from '@/i18n';
 import { Banner, ConfirmSheet, type BannerProps } from '@/ui';
 import type { Closure } from './rules';
@@ -18,7 +18,7 @@ const TROUBLE: Record<Exclude<SyncView['trouble'], null>, string> = {
   signedOut: 'mobile.sync.signedOut',
 };
 
-type Notice = BannerProps & { key: string };
+export type Notice = BannerProps & { key: string };
 
 /** What arrives by itself about this phone and its connection, most urgent first. */
 export function useNotices(view: MatchView): Notice[] {
@@ -66,19 +66,32 @@ export function useNotices(view: MatchView): Notice[] {
 export function MatchNotices(props: { view: MatchView; closed?: boolean; others?: boolean }) {
   const { view, closed = true, others = true } = props;
   const notices = useNotices(view).filter(({ key }) => others || key !== 'others');
-  const show = ({ key, ...banner }: Notice) =>
-    key === 'takenOver' ? (
-      <TakenOver key={key} sync={view.sync} name={view.sync.takenOverBy ?? ''} />
-    ) : (
-      <Banner key={key} {...banner} />
-    );
+  const [asking, setAsking] = useState(false);
+  const { takenOverBy } = view.sync;
+  // When it worked, or the match was given back, the question does not come again by itself.
+  if (asking && takenOverBy === null) setAsking(false);
+  const banners = (which: Notice[]) => (
+    <NoticeBanners notices={which} onTakeOver={() => setAsking(true)} />
+  );
   return (
     <>
-      {notices.filter(({ key }) => key === 'broken').map(show)}
+      {banners(notices.filter(({ key }) => key === 'broken'))}
       {closed && <ClosedNotice view={view} />}
-      {notices.filter(({ key }) => key !== 'broken').map(show)}
+      {banners(notices.filter(({ key }) => key !== 'broken'))}
+      {asking && takenOverBy !== null && (
+        <TakeOverSheet sync={view.sync} name={takenOverBy} onClose={() => setAsking(false)} />
+      )}
     </>
   );
+}
+
+/** Notices in full, with what can be done about them. */
+export function NoticeBanners(props: { notices: Notice[]; onTakeOver: () => void }) {
+  const { t } = useI18n();
+  const takeOver = { label: t('mobile.sync.takeOver'), onPress: props.onTakeOver };
+  return props.notices.map(({ key, ...banner }) => (
+    <Banner key={key} {...banner} action={key === 'takenOver' ? takeOver : banner.action} />
+  ));
 }
 
 /** Why the match takes less than everything. */
@@ -93,44 +106,31 @@ export function OthersNotice({ view }: { view: MatchView }) {
   return view.sync.others > 0 && <Banner tone="info" text={t('mobile.sync.others')} />;
 }
 
-function TakenOver({ sync, name }: { sync: SyncView; name: string }) {
+/** Asks before this phone takes over. It is gone when that worked. */
+export function TakeOverSheet(props: { sync: SyncView; name: string; onClose: () => void }) {
+  const { sync, name, onClose } = props;
   const { t } = useI18n();
-  const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const cancelled = useRef(false);
   const who = { name: name || t('mobile.sync.someone') };
 
   async function takeOver(): Promise<void> {
-    cancelled.current = false;
     setBusy(true);
     setFailed(false);
     await sync.takeOver();
-    // When it worked, this banner is gone with its question.
     setBusy(false);
-    if (!cancelled.current) setFailed(true);
+    setFailed(true);
   }
   return (
-    <>
-      <Banner
-        tone="warning"
-        text={t('mobile.sync.takenOver', who)}
-        action={{ label: t('mobile.sync.takeOver'), onPress: () => setAsking(true) }}
-      />
-      <ConfirmSheet
-        visible={asking}
-        title={t('mobile.sync.takeOverTitle', who)}
-        text={t('mobile.sync.takeOverText', who)}
-        error={failed ? t('mobile.sync.takeOverFailed') : null}
-        busy={busy}
-        choices={[{ label: t('mobile.sync.takeOverYes'), busy, onPress: () => void takeOver() }]}
-        cancelLabel={t('common.cancel')}
-        onCancel={() => {
-          cancelled.current = true;
-          setAsking(false);
-          setFailed(false);
-        }}
-      />
-    </>
+    <ConfirmSheet
+      visible
+      title={t('mobile.sync.takeOverTitle', who)}
+      text={t('mobile.sync.takeOverText', who)}
+      error={failed ? t('mobile.sync.takeOverFailed') : null}
+      busy={busy}
+      choices={[{ label: t('mobile.sync.takeOverYes'), busy, onPress: () => void takeOver() }]}
+      cancelLabel={t('common.cancel')}
+      onCancel={onClose}
+    />
   );
 }

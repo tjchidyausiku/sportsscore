@@ -1332,18 +1332,6 @@ describe.each([1, 2])('what arrives by itself, with text %i times its size', (fo
     expect(places()).toEqual(at);
   });
 
-  it('notices never take more than a part of the screen', async () => {
-    football(running());
-    await start();
-    offline();
-    await goal();
-    await advance(15_000);
-    const { maxHeight, flexShrink, flexGrow } = flat(screen.getByTestId('notices'));
-    expect(maxHeight).toBeLessThanOrEqual(640 * 0.4);
-    // It gives no room away to the page, nor takes more than it needs.
-    expect({ flexShrink, flexGrow }).toEqual({ flexShrink: 0, flexGrow: 0 });
-  });
-
   it('a notice that goes leaves the page as far as it could be scrolled', async () => {
     football(running());
     await start();
@@ -1447,11 +1435,10 @@ describe('for everybody', () => {
     await start();
     disk.broken = /INSERT INTO ops/;
     await press('Start the match');
-    // It has a part of the screen of its own, and scrolls in there.
-    let up = screen.getByRole('alert').parent;
-    while (up && up.type !== 'RCTScrollView') up = up.parent;
-    expect(up?.props.testID).toBe('notices');
-    expect(flat(up as Node).maxHeight).toBeLessThanOrEqual(640 / 4);
+    // It has a part of the screen of its own. How high that may be: see `room.test.tsx`.
+    let up: Node | null = screen.getByRole('alert');
+    while (up && up.props.testID !== 'notices') up = up.parent;
+    expect(up).not.toBeNull();
     size.mockRestore();
   });
 

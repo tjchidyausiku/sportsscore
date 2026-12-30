@@ -3,6 +3,7 @@ import { Pressable, useWindowDimensions, View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { TARGET, usePalette } from '@/theme';
 import { Button, Icon, Sheet, Text, type IconName } from '@/ui';
+import { lineHeight } from './room';
 import type { MatchView } from './useMatch';
 import type { Words } from './words';
 
@@ -39,7 +40,7 @@ export function SyncBadge({ view, words }: { view: MatchView; words: Words }) {
     </View>
   );
   const row = {
-    height: Math.max(TARGET, 24 * fontScale),
+    height: lineHeight(fontScale),
     flexDirection: 'row',
     alignItems: 'center',
   } as const;

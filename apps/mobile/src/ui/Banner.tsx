@@ -11,13 +11,18 @@ export interface BannerProps {
   action?: { label: string; onPress: () => void };
 }
 
-export function Banner({ tone, text, action }: BannerProps) {
+/** The colours and the sign of a tone: ground, ink, icon. */
+export function useTone(tone: BannerProps['tone']): [string, string, IconName] {
   const c = usePalette();
-  const [ground, ink, icon] = {
+  return {
     info: [c.surface, c.text, 'information-circle-outline'],
     warning: [c.warning, c.onWarning, 'warning-outline'],
     error: [c.error, c.onError, 'alert-circle-outline'],
   }[tone] as [string, string, IconName];
+}
+
+export function Banner({ tone, text, action }: BannerProps) {
+  const [ground, ink, icon] = useTone(tone);
   return (
     <View style={{ gap: 12, padding: 12, borderRadius: 10, backgroundColor: ground }}>
       <View

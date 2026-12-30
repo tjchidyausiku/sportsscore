@@ -12,9 +12,16 @@ import type { Words } from './words';
 /**
  * What was logged last, with Undo, and the assist that a goal may still get. Keep it mounted
  * also when there is nothing to undo: a question about a goal that is gone must say so.
+ * `lines`: the most that the action itself may take, where the height is limited. What was
+ * undone then takes the place of the team. With one line, the buttons are always beside it.
  */
-export function LastAction(props: { view: MatchView; words: Words; style?: ViewStyle }) {
-  const { view, words, style } = props;
+export function LastAction(props: {
+  view: MatchView;
+  words: Words;
+  style?: ViewStyle;
+  lines?: 1 | 2;
+}) {
+  const { view, words, style, lines } = props;
   const { def, last, undone, undo } = view;
   const { t } = useI18n();
   const c = usePalette();
@@ -23,6 +30,7 @@ export function LastAction(props: { view: MatchView; words: Words; style?: ViewS
   const [asking, setAsking] = useState<LocalEvent | null>(null);
 
   const what = last && words.event(last);
+  const gone = undone && t('mobile.live.undone', { action: words.event(undone) });
   const action = def.actions.find((a) => a.key === last?.type);
   const takesAssist =
     action?.secondary === 'assist' && last?.playerId != null && last.secondaryPlayerId === null;
@@ -31,13 +39,26 @@ export function LastAction(props: { view: MatchView; words: Words; style?: ViewS
     <>
       {(last || undone) && (
         <View style={[{ gap: 8 }, style]}>
-          {undone && <Text muted>{t('mobile.live.undone', { action: words.event(undone) })}</Text>}
+          {gone !== null && !(lines && last) && (
+            <Text muted numberOfLines={lines && 1}>
+              {gone}
+            </Text>
+          )}
           {last && (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+            <View
+              style={{
+                flexDirection: 'row',
+                flexWrap: lines === 1 ? 'nowrap' : 'wrap',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
               <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 140 }}>
-                <Text kind="strong">{what}</Text>
-                <Text kind="small" color={c.muted}>
-                  {words.team(last.side)}
+                <Text kind="strong" numberOfLines={lines}>
+                  {what}
+                </Text>
+                <Text kind="small" color={c.muted} numberOfLines={lines && 1}>
+                  {(lines && gone) || words.team(last.side)}
                 </Text>
               </View>
               {takesAssist && (
