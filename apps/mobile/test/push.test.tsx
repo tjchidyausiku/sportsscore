@@ -6,7 +6,7 @@ import { boot } from '@/boot';
 import { linkFor } from '@/push/open';
 import { CHANNEL } from '@/push/channel';
 import { QUIET_MS } from '@/ui';
-import { appState, disk, network, pushes, secure } from './fakes';
+import { appState, disk, network, pushes, resetFakes, secure } from './fakes';
 import {
   following,
   later,
@@ -916,6 +916,110 @@ describe('deleting my data', () => {
     return app;
   }
   const pages = () => disk.raw('app.db').prepare('SELECT * FROM fan_answers').all();
+
+  /** All is deleted, but the phone could not write what matches `broken`. */
+  async function leftOver(broken: RegExp | 'credential') {
+    await notified();
+    const app = await boot();
+    app.fan.start('en');
+    await later(0);
+    if (broken === 'credential') secure.failWrites = true;
+    else disk.broken = broken;
+    await expect(app.fan.erase()).resolves.toBe('partly');
+    return app;
+  }
+  const FOLLOWS = /INSERT.*follows/;
+  const recover = () => {
+    disk.broken = null;
+    secure.failWrites = false;
+  };
+  const followedAtServer = () => [...phones.known.values()].flat();
+
+  it.each(['offline', 'online'])(
+    'does not bring back old follows when notifications are turned on %s after it',
+    async (how) => {
+      const app = await leftOver(FOLLOWS);
+      expect(saved()).toMatch(/dynamos/);
+      recover();
+      offline(how === 'offline');
+      await app.fan.push.enablePush();
+      await later(0);
+      offline(false);
+      const { fan, kv } = await boot();
+      expect(fan.follows.state().follows).toEqual([]);
+      expect(fan.push.state().wanted).toBe(true);
+      expect(await kv.get('erase')).toBeNull();
+      fan.start('en');
+      await later(0);
+      await later(0);
+      expect(phones.tokens.size).toBe(1);
+      expect(followedAtServer()).toEqual([]);
+    },
+  );
+
+  it.each(['offline', 'online'])(
+    'deletes the old follows later when they cannot be written again either, %s',
+    async (how) => {
+      const app = await leftOver(FOLLOWS);
+      offline(how === 'offline');
+      await app.fan.push.enablePush();
+      await later(0);
+      expect(await app.kv.get('erase')).toBe('gone');
+      recover();
+      offline(false);
+      const { fan } = await boot();
+      expect(fan.follows.state().follows).toEqual([]);
+      expect(saved()).not.toMatch(/dynamos/);
+    },
+  );
+
+  it.each([
+    ['the push state', /INSERT.*push/],
+    ['the credential', 'credential' as const],
+  ])('finishes only the pages later once %s is deleted too', async (_, broken) => {
+    const app = await leftOver(broken);
+    offline(true);
+    if (broken === 'credential') {
+      await app.fan.follows.change([league('harare')]);
+      await later(0);
+    }
+    expect(await app.kv.get('erase')).toBe('gone');
+    recover();
+    if (broken !== 'credential') await app.fan.follows.change([league('harare')]);
+    // A return to the app is enough to try it again.
+    else {
+      app.fan.back();
+      app.fan.front();
+    }
+    await later(0);
+    expect(await app.kv.get('erase')).toBe('pages');
+    expect([...secure.items.values()].join()).not.toContain('phone1');
+    const { fan } = await boot();
+    expect(fan.follows.state().follows).toEqual([league('harare')]);
+    expect(fan.push.state().wanted).toBeNull();
+  });
+
+  it.each([
+    ['a removal of the token', { wanted: false }],
+    ['a token', { taken: 'another' }],
+    ['a language', { locale: 'phone1 sn' }],
+  ])('is not undone by %s that starts at any moment of it', async (_, due) => {
+    const registered: number[] = [];
+    for (let offset = 0; offset < 150; offset++) {
+      resetFakes();
+      await notified();
+      const { kv } = await boot();
+      await kv.set('push', { ...(await kv.get<object>('push')), ...due });
+      const { fan } = await boot();
+      const gone = fan.erase();
+      for (let i = 0; i < offset; i++) await Promise.resolve();
+      void fan.push.sync();
+      await later(10);
+      await expect(gone).resolves.toBe('done');
+      if (network.sent('POST /devices').length > 0) registered.push(offset);
+    }
+    expect(registered).toEqual([]);
+  });
 
   it('keeps that notifications were turned on offline after it', async () => {
     const app = await partly();

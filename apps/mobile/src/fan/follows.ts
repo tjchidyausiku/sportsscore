@@ -76,6 +76,8 @@ export interface FollowStore {
   siteSeen(slug: string): void;
   /** The user has been told about the sites that are gone. */
   told(): void;
+  /** Writes the list down again. Rejects when the phone cannot. */
+  save(): Promise<void>;
   /**
    * Follows nothing any more, without telling the server. Rejects when the phone cannot save
    * it, but the app has forgotten it.
@@ -222,6 +224,11 @@ export async function openFollows(kv: KeyValue, device: FanDevice): Promise<Foll
     },
     told() {
       void update((from) => (from.untold.length > 0 ? { ...from, untold: [] } : from), false);
+    },
+    save() {
+      const result = changing.then(() => kv.set('follows', now));
+      changing = result.catch(() => {});
+      return result;
     },
     async clear() {
       clearTimeout(timer);

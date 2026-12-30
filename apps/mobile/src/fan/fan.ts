@@ -80,14 +80,26 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
   const mark = (at: Erasing): Promise<void> => kv.set('erase', at);
   /** Something was left on the phone when all was deleted. */
   let partly = false;
-  /** What is remembered from now on is new, and must not go when the rest is deleted. */
+  let erasing: Promise<'done' | 'partly'> | null = null;
+  let beginning: Promise<void> | null = null;
+  /**
+   * What is remembered from now on is new, and must not go when the rest is deleted. So the next
+   * start may delete only saved pages; but then all the rest must be known to be gone. What the
+   * phone could not empty before is written again, and until that works the mark stays.
+   */
   function beginAgain(): void {
-    if (!partly) return;
-    partly = false;
-    void push
-      .save()
+    if (!partly || erasing) return;
+    beginning ??= Promise.all([follows.save(), push.save(), device.save()])
       .then(() => mark('pages'))
-      .catch(() => (partly = true));
+      .then(
+        () => void (partly = false),
+        () => {},
+      )
+      .finally(() => (beginning = null));
+  }
+  /** Only when there is something new. */
+  function tryBeginAgain(): void {
+    if (follows.state().follows.length > 0 || push.state().wanted !== null) beginAgain();
   }
 
   const device = createFanDevice({
@@ -107,12 +119,8 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
     onSeen: follows.siteSeen,
   });
   const push = await openPush({ kv, device, projectId, locale: () => locale });
-  follows.subscribe(() => {
-    if (follows.state().follows.length > 0) beginAgain();
-  });
-  push.subscribe(() => {
-    if (push.state().wanted !== null) beginAgain();
-  });
+  follows.subscribe(tryBeginAgain);
+  push.subscribe(tryBeginAgain);
 
   /** What the phone has itself. All of it is tried; false when something is left. */
   async function wipe(): Promise<boolean> {
@@ -122,6 +130,8 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
     return results.every(({ status }) => status === 'fulfilled');
   }
   async function erase(): Promise<'done' | 'partly'> {
+    // Its mark must not come after ours.
+    await beginning;
     const before = await kv.get<Erasing>('erase');
     // After `gone` the server knows nothing, and the phone has nothing new.
     if (before !== 'gone') await mark(before === null ? 'asked' : 'askedAgain');
@@ -135,11 +145,14 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
     }
     await mark('gone').catch(() => {});
     partly = !(await wipe());
-    if (partly) return 'partly';
+    if (partly) {
+      // If it did not work before. Without it the next start would keep what is left.
+      await mark('gone').catch(() => {});
+      return 'partly';
+    }
     await kv.remove('erase').catch(() => {});
     return 'done';
   }
-  let erasing: ReturnType<typeof erase> | null = null;
   // The app ended in the middle of it, or the phone could not delete something.
   const unfinished = await kv.get<Erasing>('erase');
   const asked = unfinished === 'asked' || unfinished === 'askedAgain';
@@ -225,6 +238,7 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
       cameToFront();
       live.toFront();
       void device.retrySaving();
+      tryBeginAgain();
       follows.retry();
       push.toFront();
       wake('front');

@@ -39,6 +39,8 @@ export interface FanDevice {
   forget(): Promise<void>;
   /** Tries again to save what SecureStore did not take. */
   retrySaving(): Promise<void>;
+  /** As `retrySaving`, but rejects when SecureStore still does not have what is known here. */
+  save(): Promise<void>;
 }
 
 export interface FanDeviceOptions {
@@ -117,6 +119,10 @@ export function createFanDevice({ baseUrl, locale, onRegistered }: FanDeviceOpti
   return {
     credential,
     retrySaving,
+    async save() {
+      await retrySaving();
+      if (!saved) throw new Error('The phone could not save its credential');
+    },
     async remove() {
       closed = true;
       removals += 1;

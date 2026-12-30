@@ -386,7 +386,8 @@ it('a page recovers by itself while it stays open, though nothing else changes',
   expect(button('Try again')).toBeOnTheScreen();
   await later(60_000);
   serveSites(harare);
-  await later(35_000);
+  // The pauses are random: the last try before this can be followed by one of almost 100 s.
+  await later(105_000);
   expect(score()).toBe('Dynamos 0, CAPS 0');
 });
 

@@ -1,4 +1,5 @@
 import { createTranslator, type Locale } from '@ss/i18n';
+import type { DeviceClient } from '@ss/sdk';
 import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
@@ -211,35 +212,56 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
     }
   }
 
-  async function sendLocale(): Promise<void> {
+  /**
+   * What one try may do. When all is forgotten meanwhile, it saves nothing more and does not
+   * reach the server, where it would register this phone again.
+   */
+  function begin() {
     const own = life;
+    const check = (): void => {
+      if (own !== life) throw new Error('All was forgotten meanwhile');
+    };
+    return {
+      async save(over: Partial<Saved>): Promise<void> {
+        check();
+        await save(over);
+      },
+      /** Nothing may be waited for between the check and `run`, which notes a removal itself. */
+      async run(task: (phone: DeviceClient) => Promise<void>): Promise<void> {
+        check();
+        await device.run(task);
+      },
+    };
+  }
+  type Try = ReturnType<typeof begin>;
+
+  async function sendLocale(own: Try): Promise<void> {
     const id = await deviceId();
     if (id === null) return;
     const now = locale();
     if (saved.locale === `${id} ${now}`) return;
     // Before it is sent: if the answer is lost, the server may have it.
-    if (saved.locale !== null) await save({ locale: null });
-    await device.run((phone) => phone.update({ locale: now }));
+    if (saved.locale !== null) await own.save({ locale: null });
+    await own.run((phone) => phone.update({ locale: now }));
     const told = `${await deviceId()} ${now}`;
-    if (own === life) await save({ locale: told });
+    await own.save({ locale: told });
   }
 
-  async function removeToken(): Promise<void> {
+  async function removeToken(own: Try): Promise<void> {
     if (saved.taken === null) return;
     // A phone that is not registered has nothing there.
     if ((await device.credential()) !== null) {
       // Before it is sent: if the answer is lost, the server may have none any more.
-      if (saved.taken !== UNSURE) await save({ taken: UNSURE });
-      await device.run((phone) => phone.update({ pushToken: null }));
+      if (saved.taken !== UNSURE) await own.save({ taken: UNSURE });
+      await own.run((phone) => phone.update({ pushToken: null }));
     }
-    await save({ taken: null });
+    await own.save({ taken: null });
   }
 
-  async function sendToken(project: string): Promise<void> {
-    const own = life;
+  async function sendToken(project: string, own: Try): Promise<void> {
     if (permission !== 'granted') {
       // Expo may drop the token of a phone that shows nothing.
-      if (saved.taken !== null && saved.taken !== UNSURE) await save({ taken: UNSURE });
+      if (saved.taken !== null && saved.taken !== UNSURE) await own.save({ taken: UNSURE });
       return;
     }
     await nameChannel();
@@ -247,11 +269,11 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
     const now = token;
     if (saved.taken === (await digest(now))) return;
     // Before it is sent: if the answer is lost, the server may have it.
-    if (saved.taken !== UNSURE) await save({ taken: UNSURE });
+    if (saved.taken !== UNSURE) await own.save({ taken: UNSURE });
     if (saved.wanted !== true) return;
-    await device.run((phone) => phone.update({ pushToken: now }));
+    await own.run((phone) => phone.update({ pushToken: now }));
     const taken = await digest(now);
-    if (own === life) await save({ taken });
+    await own.save({ taken });
   }
 
   /** The server still sends messages, but the phone takes none. */
@@ -275,30 +297,31 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
 
   /** Brings the server to what is wanted here. */
   async function once(): Promise<void> {
-    const own = life;
+    const began = life;
+    const own = begin();
     clearTimeout(timer);
     await readPermission().catch(() => {});
-    const told = await sendLocale().then(
+    const told = await sendLocale(own).then(
       () => true,
       () => false,
     );
     if (saved.wanted !== true) {
-      stuck = await removeToken().then(
+      stuck = await removeToken(own).then(
         () => false,
         () => true,
       );
-      if (stuck && own === life) {
+      if (stuck && began === life) {
         tell();
         await quieten().catch(() => {});
       }
     } else if (projectId !== null) {
-      trouble = await sendToken(projectId).then(
+      trouble = await sendToken(projectId, own).then(
         () => null,
         (err: unknown) => (isLacking(err) ? 'unavailable' : 'waiting'),
       );
     }
     tell();
-    if (own !== life) return;
+    if (began !== life) return;
     // Only another build cures `unavailable`.
     if (told && !(saved.wanted === true ? trouble === 'waiting' : stuck)) failures = 0;
     else plan();
