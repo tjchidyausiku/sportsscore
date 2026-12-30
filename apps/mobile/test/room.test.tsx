@@ -6,6 +6,7 @@ import {
   lineHeight,
   minPage,
   noticeLimit,
+  pageEnd,
   planOf,
   spaceOf,
   type Phone,
@@ -92,6 +93,32 @@ it('header and footer only change where there is no room for them', () => {
     '750 x 390, text 3.1': 'page',
     '390 x 844': 'lines',
     '390 x 844, text 3.1': 'page',
+  });
+});
+
+describe('the space at the end of the page', () => {
+  const none = { bottom: 21, footer: true, noticed: false, now: 0, most: 0 };
+
+  it('leaves out what footer or notices already keep clear', () => {
+    expect(pageEnd(none)).toBe(16);
+    expect(pageEnd({ ...none, footer: false })).toBe(16 + 21);
+    expect(pageEnd({ ...none, noticed: true, now: 48, most: 48 })).toBe(16);
+    expect(pageEnd({ ...none, footer: false, noticed: true, now: 69, most: 69 })).toBe(16);
+  });
+
+  it.each([true, false])('never lets the page move when a notice goes, footer: %s', (footer) => {
+    // How far a page can be scrolled: its own height and the space at its end, less what is seen.
+    const furthest = (end: number, taken: number) => 1000 + end - (300 - taken);
+    for (const [now, most] of [
+      [48, 48],
+      [69, 69],
+      [48, 160],
+      [10, 10],
+    ] as const) {
+      const before = furthest(pageEnd({ ...none, footer, noticed: true, now, most }), now);
+      const after = furthest(pageEnd({ ...none, footer, noticed: false, now, most }), 0);
+      expect(after).toBeGreaterThanOrEqual(before);
+    }
   });
 });
 
@@ -232,12 +259,43 @@ describe('the live page', () => {
     network.on(SYNC, { status: 503 });
     await goal();
     await advance(15_000);
-    await lay('notices', 160);
+    await needs(160);
     network.on(SYNC, normal);
     await advance(30_000);
     expect(server.applied).toHaveLength(1);
     expect(room()).toBe(usual + 160);
     await turn(844, 390);
+    expect(room()).toBe(usual);
+  });
+
+  it('measures other notices anew, as the phone does not report a height that is the same', async () => {
+    screenOf(390, 844);
+    football(running());
+    await start();
+    network.on(SYNC, { status: 503 });
+    await goal();
+    await advance(15_000);
+    await needs(90);
+    const first = box();
+    await act(async () => network.change({ isConnected: false }));
+    expect(screen.getByText(/^No signal/)).toBeOnTheScreen();
+    expect(box()).not.toBe(first);
+  });
+
+  it('leaves no room at the end for a banner that became one row', async () => {
+    screenOf(750, 390);
+    football(running());
+    await start();
+    const usual = room();
+    offline();
+    await goal();
+    await advance(15_000);
+    await lay('between', 201);
+    // Drawn once in full, as far as it may go.
+    await lay('notices', 102);
+    await needs(120);
+    expect(flat(box()).height).toBe(48);
+    await lay('notices', 48);
     expect(room()).toBe(usual);
   });
 

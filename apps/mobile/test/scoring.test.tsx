@@ -767,6 +767,21 @@ describe('the clock', () => {
     expect(clockText()).toMatch(/^55:3/);
   });
 
+  it('asks with the time that the clock shows when the button is pressed', async () => {
+    football(running(5));
+    await start();
+    await press('Set clock');
+    await fireEvent.changeText(screen.getByLabelText('Minutes'), '30');
+    await fireEvent.changeText(screen.getByLabelText('Seconds'), '00');
+    // The clock goes on while the scorer looks at the referee.
+    await advance(24_000);
+    const shown = clockText();
+    await fireEvent.press(button('Use this time'));
+    expect(
+      screen.getByText(new RegExp(`^Change the clock from ${shown} to 30:00`)),
+    ).toBeOnTheScreen();
+  });
+
   it('is set as of when the time was entered, not when it was confirmed', async () => {
     football(running(5));
     await start();
@@ -1341,14 +1356,38 @@ describe.each([1, 2])('what arrives by itself, with text %i times its size', (fo
     network.on(SYNC, { status: 503 });
     await goal();
     await advance(15_000);
-    await fireEvent(screen.getByTestId('notices'), 'layout', {
-      nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 90 } },
-    });
+    await fireEvent(
+      screen.getByTestId('notices').children[0] as Node,
+      'contentSizeChange',
+      360,
+      90,
+    );
     expect(room()).toBe(usual);
     network.on(SYNC, normal);
     await advance(30_000);
     expect(screen.queryByTestId('notices')).toBeNull();
     expect(room()).toBe(usual + 90);
+  });
+});
+
+describe('with the keyboard open', () => {
+  // The scroll area around a panel gets a tap before the panel does. Unless told otherwise it
+  // only closes the keyboard. That it then works on a phone, jest cannot show.
+  const around = (field: Node) => {
+    const taps: unknown[] = [];
+    for (let up: Node | null = field; up; up = up.parent) {
+      if (up.type === 'RCTScrollView') taps.push(up.props.keyboardShouldPersistTaps);
+    }
+    return taps;
+  };
+
+  it.each(['Set clock', /^Edit/])('one tap is enough in the panel of "%s"', async (name) => {
+    football(running());
+    await start();
+    await goal();
+    await press(name);
+    // The panel, and the page around it.
+    expect(around(screen.getByLabelText(/^Minutes?$/) as Node)).toEqual(['handled', 'handled']);
   });
 });
 

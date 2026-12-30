@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { GAP } from '@/theme';
@@ -22,6 +22,7 @@ export function NoticeArea(props: {
   /** Changes with the size of the screen and of the text. */
   layout: string;
   fontScale: number;
+  /** Told how high they are once it is known in which form they are shown. */
   onHeight: (height: number) => void;
 }) {
   const { view, notices, limit, bottom, layout, fontScale, onHeight } = props;
@@ -33,13 +34,21 @@ export function NoticeArea(props: {
   const [first] = notices;
   const tone = useTone(first?.tone ?? 'info');
 
+  const texts = notices.map((notice) => notice.text);
+  const now = [layout, ...texts].join('\n');
+  const known = first !== undefined && full.of === now;
+  const row = known && full.height > limit;
+  const rowHeight = lineHeight(fontScale) + bottom;
+  const height = known ? (row ? rowHeight : full.height) : null;
+  const tell = useEffectEvent(onHeight);
+  useEffect(() => {
+    if (height !== null) tell(height);
+  }, [height, layout]);
+
   // What it was about is gone. It does not open again by itself later.
   if (step !== null && (step === 'takeOver' ? sync.takenOverBy === null : !first)) setStep(null);
   if (!first) return null;
 
-  const texts = notices.map((notice) => notice.text);
-  const now = [layout, ...texts].join('\n');
-  const row = full.of === now && full.height > limit;
   const banners = <NoticeBanners notices={notices} onTakeOver={() => setStep('takeOver')} />;
   const [ground, ink, icon] = tone;
   return (
@@ -49,7 +58,6 @@ export function NoticeArea(props: {
         key={layout}
         testID="notices"
         style={{ flexGrow: 0, flexShrink: 0 }}
-        onLayout={({ nativeEvent }) => onHeight(nativeEvent.layout.height)}
       >
         {row ? (
           <Pressable
@@ -58,7 +66,7 @@ export function NoticeArea(props: {
             accessibilityLiveRegion={first.tone === 'error' ? 'assertive' : 'polite'}
             onPress={() => setStep('details')}
             style={{
-              height: lineHeight(fontScale) + bottom,
+              height: rowHeight,
               paddingBottom: bottom,
               paddingHorizontal: GAP,
               flexDirection: 'row',
@@ -85,6 +93,8 @@ export function NoticeArea(props: {
           </Pressable>
         ) : (
           <ScrollView
+            // Other notices of the same height would not be reported.
+            key={now}
             style={{ flexGrow: 0, maxHeight: limit }}
             contentContainerStyle={{
               gap: 8,
@@ -92,7 +102,7 @@ export function NoticeArea(props: {
               paddingTop: 8,
               paddingBottom: 8 + bottom,
             }}
-            onContentSizeChange={(_, height) => setFull({ of: now, height })}
+            onContentSizeChange={(_, high) => setFull({ of: now, height: high })}
           >
             {banners}
           </ScrollView>

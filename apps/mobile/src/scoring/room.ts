@@ -76,3 +76,20 @@ export function planOf(phone: Phone): Plan {
 /** Notices higher than this are one row, which opens them. */
 export const noticeLimit = (space: number, fontScale: number) =>
   Math.max(0, Math.min(space - minPage(fontScale), space * NOTICES));
+
+/**
+ * The space after the last line of the page. The home indicator counts only where nothing below
+ * the page keeps it clear. When a notice goes, the page gets its room: without as much more to
+ * scroll, a page that was scrolled to its end would then move down.
+ */
+export function pageEnd(on: {
+  bottom: number;
+  footer: boolean;
+  noticed: boolean;
+  /** How high the notices are, or were last, and how high they have been at most. */
+  now: number;
+  most: number;
+}): number {
+  if (on.noticed) return GAP + on.most - on.now;
+  return GAP + Math.max(on.footer ? 0 : on.bottom, on.most);
+}

@@ -180,8 +180,9 @@ function SetClock(props: {
 }) {
   const { def, clock, period, error, onSet, onCancel } = props;
   const { t } = useI18n();
-  const label = clockAt(def, clock, Date.now()).label;
-  const [[minutes, seconds], setFields] = useState(() => label.split(':') as [string, string]);
+  const [[minutes, seconds], setFields] = useState(
+    () => clockAt(def, clock, Date.now()).label.split(':') as [string, string],
+  );
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState<{
     time: { elapsedMs: number; at: number };
@@ -199,9 +200,10 @@ function SetClock(props: {
       return setProblem(t('mobile.clock.tooEarly', { period, time: first }));
     }
     setProblem(null);
+    const at = Date.now();
     setAsking({
-      time: { elapsedMs, at: Date.now() },
-      from: label,
+      time: { elapsedMs, at },
+      from: clockAt(def, clock, at).label,
       to: `${minutes.padStart(2, '0')}:${seconds.padStart(2, '0')}`,
     });
   }

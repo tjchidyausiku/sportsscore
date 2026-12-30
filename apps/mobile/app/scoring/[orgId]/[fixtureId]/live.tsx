@@ -10,7 +10,7 @@ import { LastAction } from '@/scoring/LastAction';
 import { matchScreen } from '@/scoring/MatchGate';
 import { ClosedNotice, useNotices } from '@/scoring/MatchNotices';
 import { NoticeArea } from '@/scoring/NoticeArea';
-import { noticeLimit, planOf, spaceOf, type Plan } from '@/scoring/room';
+import { noticeLimit, pageEnd, planOf, spaceOf, type Plan } from '@/scoring/room';
 import { SIDES, takesActions, type Side } from '@/scoring/rules';
 import { SyncBadge } from '@/scoring/SyncBadge';
 import { TimelineList } from '@/scoring/TimelineList';
@@ -63,6 +63,7 @@ function Live({ fixtureId }: { fixtureId: string }) {
       const before = old.layout === layout ? old : none;
       return { ...before, ...change(before) };
     });
+  const noticesAre = (now: number) => measure(({ most }) => ({ now, most: Math.max(most, now) }));
   const space = room.space ?? spaceOf(plan, phone);
 
   // A match that is over is corrected in its timeline, where no stray tap changes it.
@@ -84,10 +85,11 @@ function Live({ fixtureId }: { fixtureId: string }) {
           contentContainerStyle={{
             gap: GAP,
             padding: GAP,
-            // When a notice goes, the page gets its room. Without as much more to scroll, a page
-            // that was scrolled to its end would then move down.
-            paddingBottom: GAP + bottom + room.most - (notices.length > 0 ? room.now : 0),
+            paddingBottom: pageEnd({ ...room, bottom, footer, noticed: notices.length > 0 }),
           }}
+          // It is around the panels too: without this the first tap in one only closes the
+          // keyboard.
+          keyboardShouldPersistTaps="handled"
         >
           {plan.header === 'page' && header}
           <ClosedNotice view={view} />
@@ -105,7 +107,7 @@ function Live({ fixtureId }: { fixtureId: string }) {
           bottom={footer ? 0 : bottom}
           layout={layout}
           fontScale={fontScale}
-          onHeight={(now) => measure(({ most }) => ({ now, most: Math.max(most, now) }))}
+          onHeight={noticesAre}
         />
       </View>
       {plan.footer && undoable && (
