@@ -122,6 +122,65 @@ export const shareSheet = {
   shared: [] as { uri: string; exists: boolean }[],
 };
 
+// --- Notifications -------------------------------------------------------------------
+
+type Permission = { status: 'undetermined' | 'granted' | 'denied'; canAskAgain: boolean };
+export interface FakeResponse {
+  actionIdentifier: string;
+  notification: { date: number; request: { identifier: string; content: { data: unknown } } };
+}
+type Behaviour = Record<
+  'shouldShowBanner' | 'shouldShowList' | 'shouldPlaySound' | 'shouldSetBadge',
+  boolean
+>;
+interface NoticeHandler {
+  handleNotification(notification: unknown): Promise<Behaviour>;
+}
+
+const NEVER_ASKED: Permission = { status: 'undetermined', canAskAgain: true };
+export const pushes = {
+  permission: NEVER_ASKED,
+  /** What the user says to the phone's own question. */
+  says: 'granted' as 'granted' | 'denied',
+  /** How often the phone asked it. */
+  questions: 0,
+  /** The phone's own token, from which Expo makes one. */
+  native: 'apns-1',
+  /** The project of every request for a token. */
+  tokenRequests: [] as (string | undefined)[],
+  /** Why there is no token. */
+  noToken: null as (Error & { code?: string }) | null,
+  /** A request for a token waits for this. */
+  busy: Promise.resolve(),
+  tokenListeners: new Set<(token: { type: string; data: string }) => void>(),
+  /** The phone has another token. */
+  changeToken(native: string): void {
+    pushes.native = native;
+    for (const tell of [...pushes.tokenListeners]) tell({ type: 'ios', data: native });
+  },
+  handler: null as NoticeHandler | null,
+  channels: new Map<string, { name: string | null }>(),
+  responses: new Set<(response: FakeResponse) => void>(),
+  /** What the phone still reports as the last tap. */
+  last: null as FakeResponse | null,
+  /** The user taps a notification. */
+  tap(data: unknown, identifier: string): void {
+    const request = { identifier, content: { data } };
+    pushes.last = {
+      actionIdentifier: 'expo.modules.notifications.actions.DEFAULT',
+      notification: { date: 1, request },
+    };
+    for (const tell of [...pushes.responses]) tell(pushes.last);
+  },
+  /** How a message that arrives while the app is in front is shown. */
+  async arrive(data: unknown): Promise<Behaviour> {
+    if (!pushes.handler) throw new Error('Nobody decides about it');
+    return pushes.handler.handleNotification({ date: 1, request: { content: { data } } });
+  },
+  /** Whether the phone's settings were opened. */
+  settingsOpened: 0,
+};
+
 // --- Network -------------------------------------------------------------------
 
 export interface FakeRequest {
@@ -242,6 +301,13 @@ export function fakeLiveClient(options: LiveClientOptions) {
 
 export function resetFakes(): void {
   live.sockets.length = 0;
+  Object.assign(pushes, { permission: NEVER_ASKED, says: 'granted', questions: 0 });
+  Object.assign(pushes, { native: 'apns-1', noToken: null, busy: Promise.resolve() });
+  Object.assign(pushes, { handler: null, last: null, settingsOpened: 0 });
+  pushes.tokenRequests.length = 0;
+  pushes.tokenListeners.clear();
+  pushes.responses.clear();
+  pushes.channels.clear();
   databases.clear();
   disk.broken = null;
   disk.busy = Promise.resolve();

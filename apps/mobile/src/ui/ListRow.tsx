@@ -14,10 +14,12 @@ export interface ListRowProps {
   accessibilityHint?: string;
   /** Makes the row one choice of several. */
   checked?: boolean;
+  /** Makes the row a switch, which `checked` says is on. Say it in words too. */
+  toggle?: boolean;
 }
 
 export function ListRow(props: ListRowProps) {
-  const { title, subtitle, leading, trailing, onPress, checked } = props;
+  const { title, subtitle, leading, trailing, onPress, checked, toggle } = props;
   const c = usePalette();
   const content = (
     <>
@@ -47,7 +49,7 @@ export function ListRow(props: ListRowProps) {
   if (!onPress) return <View style={style}>{content}</View>;
   return (
     <Pressable
-      accessibilityRole={checked === undefined ? 'button' : 'radio'}
+      accessibilityRole={toggle ? 'switch' : checked === undefined ? 'button' : 'radio'}
       accessibilityState={checked === undefined ? undefined : { checked }}
       accessibilityLabel={
         props.accessibilityLabel ?? [title, subtitle].filter((s) => s !== undefined).join(', ')

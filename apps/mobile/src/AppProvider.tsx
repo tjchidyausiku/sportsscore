@@ -1,5 +1,6 @@
 import type { ScoringStore } from '@ss/scoring';
 import type { ApiClient, Me, OrgWithRoles } from '@ss/sdk';
+import { useRouter, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import {
   createContext,
@@ -18,6 +19,8 @@ import { boot, type Booted } from './boot';
 import type { Fan } from './fan/fan';
 import { FanRuntime } from './fan/FanRuntime';
 import { I18nProvider, phoneTranslator, type LanguageChoice } from './i18n';
+import { openWaitingLinks } from './links';
+import { PushRuntime, showNothingYet } from './push/PushRuntime';
 import type { OpenMatches } from './scoring/openMatch';
 import { SenderRuntime } from './scoring/SenderRuntime';
 import type { ScoringSync } from './scoring/sync';
@@ -38,6 +41,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [failure, setFailure] = useState<Error | null>(null);
   const [attempt, setAttempt] = useState(0);
 
+  useEffect(showNothingYet, []);
   useEffect(() => {
     let current = true;
     boot()
@@ -98,6 +102,9 @@ function Running({ app, children }: { app: Booted; children: ReactNode }) {
     return () => subscription.remove();
   }, [session]);
 
+  const router = useRouter();
+  useEffect(() => openWaitingLinks((path) => router.navigate(path as Href)), [router]);
+
   const leaving = useRef<Promise<void> | null>(null);
   const signOut = useCallback(() => {
     async function leave(): Promise<void> {
@@ -129,6 +136,8 @@ function Running({ app, children }: { app: Booted; children: ReactNode }) {
         <FanRuntime fan={app.fan} />
         <SenderRuntime sender={sender} />
         {children}
+        {/* After the pages, one of which it may open. */}
+        <PushRuntime push={app.fan.push} />
         {asking && (
           <SignOutSheet
             unsent={asking.unsent}

@@ -31,6 +31,8 @@ export interface FanCache {
   remove(key: string): Promise<void>;
   /** All of an organisation, or only some kinds that were asked for before a time. */
   removeSite(slug: string, only?: { kinds: readonly Kind[]; before: number }): Promise<void>;
+  /** Everything. Rejects when the phone cannot. */
+  clear(): Promise<void>;
 }
 
 /** `followed` gives the organisations of which something is followed. */
@@ -112,6 +114,11 @@ export async function openFanCache(
       queued(async () => {
         await db.runAsync('DELETE FROM fan_answers WHERE key = ?', [key]);
       }, undefined),
+    clear() {
+      const result = last.then(() => db.runAsync('DELETE FROM fan_answers', []));
+      last = result.catch(() => {});
+      return result.then(() => {});
+    },
     removeSite: (slug, only) =>
       queued(async () => {
         if (!only) {

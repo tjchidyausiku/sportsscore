@@ -205,10 +205,12 @@ The first native build needs about 10 GB of free disk space. The folders `ios` a
 `android` are generated from `app.config.ts` and git-ignored: change the config, not them.
 The app uses the libraries' `dist/` folders, so run `pnpm build` after changing one.
 
-| Variable              | Default                 | Meaning                                                                                  |
-| --------------------- | ----------------------- | ---------------------------------------------------------------------------------------- |
-| `EXPO_PUBLIC_API_URL` | `http://localhost:4000` | The API's address, fixed when the app is built. Everyone who has the app can read it     |
-| `APP_ENV`             | unset                   | `production` makes the build fail unless `EXPO_PUBLIC_API_URL` is set and starts `https` |
+| Variable               | Default                 | Meaning                                                                                  |
+| ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------- |
+| `EXPO_PUBLIC_API_URL`  | `http://localhost:4000` | The API's address, fixed when the app is built. Everyone who has the app can read it     |
+| `APP_ENV`              | unset                   | `production` makes the build fail unless `EXPO_PUBLIC_API_URL` is set and starts `https` |
+| `EXPO_PROJECT_ID`      | unset                   | The id of our project at Expo. Without it the app cannot receive notifications           |
+| `GOOGLE_SERVICES_FILE` | unset                   | The Firebase file for notifications on Android, seen from `apps/mobile`                  |
 
 With the API on another port, set the address in `.env` or in the same command
 (`EXPO_PUBLIC_API_URL=http://localhost:4001 pnpm --filter @ss/mobile ios`). `localhost` is the
@@ -218,6 +220,35 @@ a real phone as `http://<the Mac's address in your network>:4000`.
 Its tests run in Node and need no API, simulator or phone.
 `pnpm --filter @ss/mobile build` writes both JavaScript bundles to `dist/`, which shows that the
 app can be bundled for both platforms. It is not an installable app.
+
+#### Notifications on phones
+
+The app builds and runs without any of this. Its settings then say that this version cannot
+receive notifications, and it asks for no permission. To turn them on:
+
+1. **Expo.** Create an account and a project at expo.dev, with the slug `sportsscore`. Copy the
+   project's **ID** from its overview into the root `.env` as `EXPO_PROJECT_ID`, and its full
+   name into `EXPO_PROJECT` as `@owner/sportsscore`.
+2. **iPhone.** This needs a paid Apple Developer membership. In `apps/mobile`, with
+   `EXPO_PROJECT_ID` in the environment, run `npx eas-cli@latest credentials`, choose iOS, and
+   under **Push Notifications** let it create a push key for `app.sportsscore.mobile`. The key is
+   kept at Expo; the app does not need it.
+3. **Android.** In the Firebase console create a project and add an Android app with the
+   package name `app.sportsscore.mobile`.
+   - Download its `google-services.json` into `apps/mobile` (git ignores it there) and set
+     `GOOGLE_SERVICES_FILE=./google-services.json`.
+   - Under **Project settings, Service accounts**, generate a private key. Upload that file at
+     expo.dev, in the project's **Credentials** for Android, as the **FCM V1 service account
+     key**. Then delete it from the Mac: it is a secret, and nothing here reads it.
+4. **The worker.** Set `PUSH_PROVIDER=expo`. If the Expo project requires an access token for
+   sending (the safer choice), create one in the account's settings at expo.dev and set it as
+   `EXPO_ACCESS_TOKEN`. Restart the worker.
+5. **Build the app again.** `EXPO_PROJECT_ID` and `GOOGLE_SERVICES_FILE` are fixed in the build:
+   `pnpm --filter @ss/mobile ios` or `android`. If `apps/mobile/ios` or `android` is there from
+   an earlier build, run `npx expo prebuild --clean` in `apps/mobile` first.
+
+Then follow something in the app and choose **Turn on notifications**. Settings shows whether
+it worked. Use a real phone, since a simulator does not always get a token.
 
 **Keep the dev server on localhost only.** `next dev` embeds server-side
 values, including the session token, in React's development debug payloads.

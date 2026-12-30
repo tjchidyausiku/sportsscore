@@ -3,6 +3,7 @@ import type { SqlDb } from '@ss/scoring';
 import { createPublicClient, type PublicDirectoryQuery, type PublicFixture } from '@ss/sdk';
 import { limitedFetch } from '@/api/http';
 import type { KeyValue } from '@/db/key-value';
+import { openPush, type Push } from '@/push/register';
 import { openFanCache } from './cache';
 import { createFanData, type FanData, type How } from './data';
 import { createFanDevice, type FanDevice } from './device';
@@ -29,6 +30,7 @@ export interface Fan {
   follows: FollowStore;
   data: FanData;
   live: LiveHub;
+  push: Push;
   /** The public API of an organisation, without a session. */
   site(slug: string): SiteApi;
   directory: ReturnType<typeof createPublicClient>['directory'];
@@ -42,16 +44,31 @@ export interface Fan {
   /** Tells a page that it may be worth asking again. */
   onWake(listener: (why: Wake) => void): () => void;
   inFront(): boolean;
+  /**
+   * Deletes what the app and the server have about this fan: follows, notifications, saved pages
+   * and the phone's registration. Nothing of scoring, nor the session. The server comes first,
+   * so without it nothing is deleted: rejects with an ApiError. `partly` when the phone could not
+   * delete all of its own; the next start of the app does.
+   */
+  erase(): Promise<'done' | 'partly'>;
 }
+
+/**
+ * How far `erase` got: the server was asked, or it has forgotten this phone. `pages`: only saved
+ * pages are left to delete, since the phone has registered again.
+ */
+type Erasing = 'asked' | 'gone' | 'pages';
 
 export interface FanOptions {
   /** app.db */
   db: SqlDb;
   kv: KeyValue;
   baseUrl: string;
+  /** Our project at Expo, or null for a build that cannot be notified. */
+  projectId: string | null;
 }
 
-export async function openFan({ db, kv, baseUrl }: FanOptions): Promise<Fan> {
+export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promise<Fan> {
   let locale: Locale = 'en';
   let isBack = false;
   const wakes = new Set<(why: Wake) => void>();
@@ -59,10 +76,18 @@ export async function openFan({ db, kv, baseUrl }: FanOptions): Promise<Fan> {
     for (const listener of [...wakes]) listener(why);
   };
 
+  const mark = (at: Erasing): Promise<void> => kv.set('erase', at);
+  let partly = false;
+
   const device = createFanDevice({
     baseUrl,
     locale: () => locale,
-    onRegistered: () => follows.resend(),
+    onRegistered(told) {
+      follows.resend();
+      push.registered(told);
+      // What is followed from now on is new.
+      if (partly) void mark('pages').catch(() => {});
+    },
   });
   const follows = await openFollows(kv, device);
   const followed = (): ReadonlySet<string> => new Set(follows.state().follows.map((f) => f.slug));
@@ -71,6 +96,43 @@ export async function openFan({ db, kv, baseUrl }: FanOptions): Promise<Fan> {
     onGone: follows.siteGone,
     onSeen: follows.siteSeen,
   });
+  const push = await openPush({ kv, device, projectId, locale: () => locale });
+
+  /** What the phone has itself. All of it is tried; false when something is left. */
+  async function wipe(): Promise<boolean> {
+    const parts = [data.clear(), follows.clear(), push.clear(), device.forget()];
+    const results = await Promise.allSettled(parts);
+    return results.every(({ status }) => status === 'fulfilled');
+  }
+  async function erase(): Promise<'done' | 'partly'> {
+    await mark('asked');
+    try {
+      await device.remove();
+    } catch (err) {
+      await kv.remove('erase').catch(() => {});
+      // The server may have done it, and only its answer was lost. Then it hears all again.
+      follows.resend();
+      throw err;
+    }
+    await mark('gone').catch(() => {});
+    partly = !(await wipe());
+    if (partly) return 'partly';
+    await kv.remove('erase').catch(() => {});
+    return 'done';
+  }
+  let erasing: ReturnType<typeof erase> | null = null;
+  // The app ended in the middle of it, or the phone could not delete something.
+  const unfinished = await kv.get<Erasing>('erase');
+  if (unfinished === 'gone' || unfinished === 'pages') {
+    partly = !(await (unfinished === 'gone'
+      ? wipe()
+      : data.clear().then(
+          () => true,
+          () => false,
+        )));
+    if (!partly) await kv.remove('erase').catch(() => {});
+  }
+
   const api = createPublicClient({
     baseUrl,
     fetch: limitedFetch(),
@@ -110,14 +172,22 @@ export async function openFan({ db, kv, baseUrl }: FanOptions): Promise<Fan> {
     follows,
     data,
     live,
+    push,
     site: api.site,
     directory: (query?: PublicDirectoryQuery) => api.directory(query),
     start(first) {
       locale = first;
+      if (unfinished === 'asked') {
+        follows.resend();
+        void kv.remove('erase').catch(() => {});
+      }
       follows.start();
+      push.start();
     },
     setLocale(next) {
+      if (next === locale) return;
       locale = next;
+      void push.sync();
     },
     back() {
       if (isBack) return;
@@ -134,13 +204,16 @@ export async function openFan({ db, kv, baseUrl }: FanOptions): Promise<Fan> {
       live.toFront();
       void device.retrySaving();
       follows.retry();
+      void push.sync();
       wake('front');
     },
     connected() {
       live.renew();
       follows.retry();
+      void push.sync();
       wake('network');
     },
+    erase: () => (erasing ??= erase().finally(() => (erasing = null))),
     inFront: () => !isBack,
     onWake(listener) {
       wakes.add(listener);

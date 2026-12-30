@@ -259,21 +259,40 @@ export function serveDevices(shows: (slug: string) => boolean = () => true) {
   const phones = {
     known: new Map<string, { slug: string; kind: string; targetId: string }[]>(),
     registered: 0,
+    /** By phone: its push token and its language. */
+    tokens: new Map<string, string | null>(),
+    locales: new Map<string, string>(),
   };
-  network.on('POST /devices', () => {
+  const unknown = { status: 401, body: { message: 'devices.unauthorized' } };
+  network.on('POST /devices', ({ body }) => {
     phones.registered += 1;
     const id = `phone${phones.registered}`;
     phones.known.set(`${id}.secret${phones.registered}`, []);
+    phones.locales.set(id, (body as { locale: string }).locale);
     return { status: 201, body: { deviceId: id, secret: `secret${phones.registered}` } };
   });
   network.on('PUT /devices/me/follows', ({ device, body }) => {
     if (device === null || !phones.known.has(device)) {
-      return { status: 401, body: { message: 'devices.unauthorized' } };
+      return unknown;
     }
     const { follows } = body as { follows: { slug: string; kind: string; targetId: string }[] };
     const kept = follows.filter((f) => shows(f.slug));
     phones.known.set(device, kept);
     return { status: 200, body: kept };
+  });
+  network.on('PATCH /devices/me', ({ device, body }) => {
+    if (device === null || !phones.known.has(device)) return unknown;
+    const [id = ''] = device.split('.');
+    const { pushToken, locale } = body as { pushToken?: string | null; locale?: string };
+    if (pushToken !== undefined) phones.tokens.set(id, pushToken);
+    if (locale !== undefined) phones.locales.set(id, locale);
+    return { status: 204 };
+  });
+  network.on('DELETE /devices/me', ({ device }) => {
+    if (device === null || !phones.known.has(device)) return unknown;
+    phones.known.delete(device);
+    phones.tokens.delete(device.split('.')[0] ?? '');
+    return { status: 204 };
   });
   return phones;
 }

@@ -1,6 +1,6 @@
 import '@testing-library/react-native/matchers';
-import { AppState } from 'react-native';
-import { appState, fakeFetch, resetFakes } from './fakes';
+import { AppState, Linking } from 'react-native';
+import { appState, fakeFetch, pushes, resetFakes } from './fakes';
 
 jest.mock('expo-sqlite', () => ({
   openDatabaseAsync: async (name: string) =>
@@ -21,7 +21,10 @@ jest.mock('expo-secure-store', () => {
       if (secure.failWrites) throw new Error('The keychain is not available');
       secure.items.set(key, value);
     },
-    deleteItemAsync: async (key: string) => void secure.items.delete(key),
+    async deleteItemAsync(key: string) {
+      if (secure.failWrites) throw new Error('The keychain is not available');
+      secure.items.delete(key);
+    },
   };
 });
 
@@ -75,9 +78,61 @@ jest.mock('expo-sharing', () => {
   };
 });
 
-jest.mock('expo-crypto', () => ({
-  randomUUID: () => jest.requireActual<typeof import('node:crypto')>('node:crypto').randomUUID(),
-}));
+// Nothing of the real one is loaded: it could ask Expo's server for a token.
+jest.mock('expo-notifications', () => {
+  const { pushes } = jest.requireActual<typeof import('./fakes')>('./fakes');
+  const permission = () => ({
+    ...pushes.permission,
+    granted: pushes.permission.status === 'granted',
+    expires: 'never',
+  });
+  const listen = <T>(all: Set<T>, listener: T) => {
+    all.add(listener);
+    return { remove: () => all.delete(listener) };
+  };
+  return {
+    DEFAULT_ACTION_IDENTIFIER: 'expo.modules.notifications.actions.DEFAULT',
+    AndroidImportance: { HIGH: 6 },
+    getPermissionsAsync: async () => permission(),
+    async requestPermissionsAsync() {
+      if (pushes.permission.status !== 'granted' && pushes.permission.canAskAgain) {
+        pushes.questions += 1;
+        pushes.permission = { status: pushes.says, canAskAgain: false };
+      }
+      return permission();
+    },
+    async getExpoPushTokenAsync({ projectId }: { projectId?: string } = {}) {
+      pushes.tokenRequests.push(projectId);
+      await pushes.busy;
+      if (pushes.noToken) throw pushes.noToken;
+      // The phone tells its listeners too, each time.
+      pushes.changeToken(pushes.native);
+      return { type: 'expo', data: `ExponentPushToken[${pushes.native}]` };
+    },
+    getDevicePushTokenAsync: async () => ({ type: 'ios', data: pushes.native }),
+    setAutoServerRegistrationEnabledAsync: async () => {},
+    unregisterForNotificationsAsync: async () => {},
+    addPushTokenListener: (listener: never) => listen(pushes.tokenListeners, listener),
+    addNotificationResponseReceivedListener: (listener: never) =>
+      listen(pushes.responses, listener),
+    getLastNotificationResponse: () => pushes.last,
+    clearLastNotificationResponse: () => void (pushes.last = null),
+    setNotificationHandler: (handler: never) => void (pushes.handler = handler),
+    setNotificationChannelAsync: async (id: string, channel: { name: string }) =>
+      void pushes.channels.set(id, channel),
+  };
+});
+
+jest.mock('expo-crypto', () => {
+  const { createHash, randomUUID } =
+    jest.requireActual<typeof import('node:crypto')>('node:crypto');
+  return {
+    CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+    digestStringAsync: async (_: string, text: string) =>
+      createHash('sha256').update(text).digest('hex'),
+    randomUUID: () => randomUUID(),
+  };
+});
 
 jest.mock('expo-localization', () => {
   const locales = () =>
@@ -100,6 +155,9 @@ beforeEach(() => {
   jest.spyOn(AppState, 'addEventListener').mockImplementation((type, listener) => {
     if (type === 'change') appState.listeners.add(listener as never);
     return { remove: () => appState.listeners.delete(listener as never) } as never;
+  });
+  jest.spyOn(Linking, 'openSettings').mockImplementation(async () => {
+    pushes.settingsOpened += 1;
   });
   globalThis.fetch = fakeFetch as typeof fetch;
 });

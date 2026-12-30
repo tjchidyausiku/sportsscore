@@ -85,6 +85,8 @@ export function createFanData({ cache, onGone, onSeen }: FanDataOptions) {
   /** The last message of each match, for a page whose answer is still on its way. */
   const messages = new Map<string, LiveMatch>();
   const listeners = new Set<() => void>();
+  /** What was asked for before this must not come back: everything was deleted. */
+  let cleared = 0;
   let version = 0;
   let quietUntil = -Infinity;
   /** What to write down soon. */
@@ -168,7 +170,7 @@ export function createFanData({ cache, onGone, onSeen }: FanDataOptions) {
     const own = held(key);
     own.read ??= cache.read(key).then((row) => {
       // Asked for and answered meanwhile, or gone.
-      if (!row || own.entry.data !== null || gone.has(slugOf(key))) return;
+      if (!row || all.get(key) !== own || own.entry.data !== null || gone.has(slugOf(key))) return;
       if (fits(key, row.value)) take(key, row.value, row.at, row.at, true);
     });
     return own.read;
@@ -225,6 +227,7 @@ export function createFanData({ cache, onGone, onSeen }: FanDataOptions) {
     change(key, { loading: true });
     try {
       const answer = await question();
+      if (order < cleared) return;
       if (!fits(key, answer)) throw noAnswer();
       const goneAt = gone.get(slug);
       // Asked before the site went.
@@ -236,12 +239,14 @@ export function createFanData({ cache, onGone, onSeen }: FanDataOptions) {
       // Also when a message was newer: the page is as it is now.
       change(key, { failure: null, at });
     } catch (err) {
-      failed(key, order, err);
+      if (order > cleared) failed(key, order, err);
     } finally {
-      const own = held(key);
-      own.running = null;
-      own.triedAt = steadyNow();
-      change(key, { loading: false });
+      if (order > cleared) {
+        const own = held(key);
+        own.running = null;
+        own.triedAt = steadyNow();
+        change(key, { loading: false });
+      }
     }
   }
 
@@ -278,7 +283,7 @@ export function createFanData({ cache, onGone, onSeen }: FanDataOptions) {
     begin: next,
     /** Matches of a page that is not kept, so that they are compared with the others. */
     learn(slug: string, fixtures: readonly PublicFixture[], order: number): void {
-      if (order < (gone.get(slug) ?? 0)) return;
+      if (order < cleared || order < (gone.get(slug) ?? 0)) return;
       for (const fixture of fixtures) book.take(slug, fixture, order, false);
       tell();
     },
@@ -314,6 +319,19 @@ export function createFanData({ cache, onGone, onSeen }: FanDataOptions) {
       tell();
     },
     flush,
+    /** Forgets every answer, here and on the phone. Rejects when the phone cannot delete them. */
+    clear(): Promise<void> {
+      cleared = next();
+      clearTimeout(saving);
+      saving = undefined;
+      unsaved.clear();
+      all.clear();
+      book.clear();
+      gone.clear();
+      messages.clear();
+      tell();
+      return cache.clear();
+    },
   };
 }
 

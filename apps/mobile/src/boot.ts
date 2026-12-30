@@ -1,7 +1,7 @@
 import { openStore, type ScoringStore } from '@ss/scoring';
 import { randomUUID } from 'expo-crypto';
 import { openDatabaseAsync } from 'expo-sqlite';
-import { apiUrl } from './config';
+import { apiUrl, projectId } from './config';
 import { openKeyValue, type KeyValue } from './db/key-value';
 import { openFan, type Fan } from './fan/fan';
 import type { LanguageChoice } from './i18n';
@@ -56,7 +56,7 @@ export async function boot(): Promise<Booted> {
     scoring,
     openMatches,
     sender: createSender({ session, scoring, openMatches }),
-    fan: await openFan({ db, kv, baseUrl }),
+    fan: await openFan({ db, kv, baseUrl, projectId: projectId() }),
     language: (await kv.get<LanguageChoice>('language')) ?? 'system',
   };
 }

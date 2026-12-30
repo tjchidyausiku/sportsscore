@@ -80,5 +80,6 @@ export function createBook() {
     forget(slug: string): void {
       for (const [id, known] of all) if (known.slug === slug) all.delete(id);
     },
+    clear: (): void => all.clear(),
   };
 }

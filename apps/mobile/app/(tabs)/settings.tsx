@@ -3,7 +3,9 @@ import { useRouter } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { useSession } from '@/AppProvider';
+import { EraseData } from '@/fan/EraseData';
 import { useI18n, type LanguageChoice } from '@/i18n';
+import { PushSettings } from '@/push/PushSettings';
 import { usePalette } from '@/theme';
 import { Banner, Button, Icon, ListRow, Screen, Text } from '@/ui';
 
@@ -24,7 +26,7 @@ export default function Settings() {
   const [broken, setBroken] = useState(false);
 
   /** For what fails only when the phone's database does. */
-  async function attempt(task: () => Promise<void>): Promise<void> {
+  async function attempt(task: () => Promise<unknown>): Promise<void> {
     setBroken(false);
     try {
       await task();
@@ -60,6 +62,10 @@ export default function Settings() {
         )}
       </Section>
 
+      <Section title={t('mobile.push.title')}>
+        <PushSettings attempt={(task) => void attempt(task)} />
+      </Section>
+
       <Section title={t('mobile.settings.language')}>
         {locale !== 'en' && <Text muted>{t('mobile.settings.languagePartial')}</Text>}
         <View accessibilityRole="radiogroup">
@@ -75,6 +81,10 @@ export default function Settings() {
             />
           ))}
         </View>
+      </Section>
+
+      <Section title={t('mobile.erase.title')}>
+        <EraseData />
       </Section>
 
       <Section title={t('mobile.settings.about')}>

@@ -17,37 +17,67 @@ function apiUrl(): string {
   return url;
 }
 
-export default (): ExpoConfig => ({
-  name: 'SportsScore',
-  slug: 'sportsscore',
-  version,
-  scheme: 'sportsscore',
-  platforms: ['ios', 'android'],
-  orientation: 'default',
-  userInterfaceStyle: 'automatic',
-  icon: './assets/icon.png',
-  ios: {
-    // Cannot change after the first upload to the store; nor can the Android package.
-    bundleIdentifier: 'app.sportsscore.mobile',
-    supportsTablet: true,
-    config: { usesNonExemptEncryption: false },
-  },
-  android: {
-    package: 'app.sportsscore.mobile',
-    // Squads hold children's names, and a copy of the database on another phone would score
-    // under this phone's id.
-    allowBackup: false,
-    adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: '#047857' },
-  },
-  plugins: [
-    'expo-router',
-    'expo-localization',
-    'expo-sqlite',
-    ['expo-secure-store', { configureAndroidBackup: false, faceIDPermission: false }],
-    [
-      'expo-splash-screen',
-      { image: './assets/splash.png', imageWidth: 120, backgroundColor: '#047857' },
+/**
+ * Our project at Expo, for notifications. Without it the app is built all the same, and says
+ * that it cannot be notified.
+ */
+function projectId(): string | null {
+  const id = process.env.EXPO_PROJECT_ID?.trim();
+  if (!id) return null;
+  if (!/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) {
+    throw new Error('EXPO_PROJECT_ID must be the id of the Expo project, not its name');
+  }
+  return id;
+}
+
+export default (): ExpoConfig => {
+  const project = projectId();
+  const services = process.env.GOOGLE_SERVICES_FILE?.trim();
+  return {
+    name: 'SportsScore',
+    slug: 'sportsscore',
+    version,
+    scheme: 'sportsscore',
+    platforms: ['ios', 'android'],
+    orientation: 'default',
+    userInterfaceStyle: 'automatic',
+    icon: './assets/icon.png',
+    ios: {
+      // Cannot change after the first upload to the store; nor can the Android package.
+      bundleIdentifier: 'app.sportsscore.mobile',
+      supportsTablet: true,
+      config: { usesNonExemptEncryption: false },
+    },
+    android: {
+      // Firebase brings the notifications to Android.
+      ...(services && { googleServicesFile: services }),
+      package: 'app.sportsscore.mobile',
+      // Squads hold children's names, and a copy of the database on another phone would score
+      // under this phone's id.
+      allowBackup: false,
+      adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: '#047857' },
+    },
+    plugins: [
+      'expo-router',
+      'expo-localization',
+      'expo-sqlite',
+      ['expo-secure-store', { configureAndroidBackup: false, faceIDPermission: false }],
+      [
+        'expo-splash-screen',
+        { image: './assets/splash.png', imageWidth: 120, backgroundColor: '#047857' },
+      ],
+      [
+        'expo-notifications',
+        {
+          color: '#047857',
+          // The one in src/push/channel.ts, which cannot be imported here.
+          defaultChannel: 'expo_notifications_fallback_notification_channel',
+          mode: process.env.APP_ENV === 'production' ? 'production' : 'development',
+          // Without a paid Apple account an iPhone build that has this cannot be signed.
+          enableRemoteNotifications: project !== null,
+        },
+      ],
     ],
-  ],
-  extra: { apiUrl: apiUrl() },
-});
+    extra: { apiUrl: apiUrl(), ...(project && { eas: { projectId: project } }) },
+  };
+};

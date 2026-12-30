@@ -1,3 +1,4 @@
+import { CHANNEL } from '@/push/channel';
 import config from '../app.config';
 
 const { APP_ENV, EXPO_PUBLIC_API_URL } = process.env;
@@ -22,6 +23,53 @@ it('has the names that the stores will know it by', () => {
     scheme: 'sportsscore',
     ios: { bundleIdentifier: 'app.sportsscore.mobile' },
     android: { package: 'app.sportsscore.mobile' },
+  });
+});
+
+describe('push credentials', () => {
+  const PROJECT = '00000000-0000-4000-8000-000000000001';
+  type Plugin = [string, Record<string, unknown>];
+  function push(project?: string, services?: string) {
+    if (project !== undefined) process.env.EXPO_PROJECT_ID = project;
+    if (services !== undefined) process.env.GOOGLE_SERVICES_FILE = services;
+    const app = build(undefined, undefined);
+    const plugins = app.plugins as (string | Plugin)[];
+    const [, options] = plugins.find((p) => p[0] === 'expo-notifications') as Plugin;
+    return { app, options };
+  }
+  const { EXPO_PROJECT_ID, GOOGLE_SERVICES_FILE } = process.env;
+  const clear = () => {
+    delete process.env.EXPO_PROJECT_ID;
+    delete process.env.GOOGLE_SERVICES_FILE;
+  };
+  beforeEach(clear);
+  afterAll(() => {
+    clear();
+    if (EXPO_PROJECT_ID !== undefined) process.env.EXPO_PROJECT_ID = EXPO_PROJECT_ID;
+    if (GOOGLE_SERVICES_FILE !== undefined) process.env.GOOGLE_SERVICES_FILE = GOOGLE_SERVICES_FILE;
+  });
+
+  it('are not needed for a build', () => {
+    const { app, options } = push('', ' ');
+    expect(app.extra).not.toHaveProperty('eas');
+    expect(app.android).not.toHaveProperty('googleServicesFile');
+    // Without a paid Apple account a phone build with this entitlement cannot be signed.
+    expect(options.enableRemoteNotifications).toBe(false);
+  });
+
+  it('are taken from the environment', () => {
+    const { app, options } = push(PROJECT, './google-services.json');
+    expect(app.extra).toMatchObject({ eas: { projectId: PROJECT } });
+    expect(app.android).toMatchObject({ googleServicesFile: './google-services.json' });
+    expect(options.enableRemoteNotifications).toBe(true);
+  });
+
+  it('are refused when the project is not an id', () => {
+    expect(() => push('@owner/app')).toThrow('EXPO_PROJECT_ID');
+  });
+
+  it('come with the channel that the app names', () => {
+    expect(push().options.defaultChannel).toBe(CHANNEL);
   });
 });
 

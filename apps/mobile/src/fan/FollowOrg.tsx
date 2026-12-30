@@ -2,8 +2,9 @@ import type { Follow, PublicCompetition } from '@ss/sdk';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useI18n } from '@/i18n';
+import { AskPush } from '@/push/AskPush';
 import { TARGET, usePalette } from '@/theme';
-import { Banner, Button, Icon, Sheet, Text } from '@/ui';
+import { Banner, Button, Icon, Sheet, SheetSteps, Text } from '@/ui';
 import { FollowButton } from './FollowButton';
 import { useFollowing } from './useFollowing';
 
@@ -18,7 +19,7 @@ export function FollowOrg(props: {
 }) {
   const { slug, name, competitions } = props;
   const { t } = useI18n();
-  const { isOn, press, error } = useFollowing();
+  const { isOn, press, error, asking, asked } = useFollowing();
   const [open, setOpen] = useState(false);
   const all = competitions.map(({ id, name: title }): { title: string; follow: Follow } => ({
     title,
@@ -52,15 +53,26 @@ export function FollowOrg(props: {
         onPress={() => setOpen(true)}
       />
       {open && (
-        <Sheet title={t('mobile.follow.which')} onClose={() => setOpen(false)}>
-          {error && <Banner tone="error" text={error} />}
-          <View>
-            {rows.map(({ title, follows }, i) => (
-              <Tick key={i} title={title} checked={isOn(follows)} onPress={() => press(follows)} />
-            ))}
-          </View>
-          <Button kind="secondary" label={t('mobile.close')} onPress={() => setOpen(false)} />
-        </Sheet>
+        <SheetSteps>
+          {asking ? (
+            <AskPush onDone={asked} />
+          ) : (
+            <Sheet title={t('mobile.follow.which')} onClose={() => setOpen(false)}>
+              {error && <Banner tone="error" text={error} />}
+              <View>
+                {rows.map(({ title, follows }, i) => (
+                  <Tick
+                    key={i}
+                    title={title}
+                    checked={isOn(follows)}
+                    onPress={() => press(follows)}
+                  />
+                ))}
+              </View>
+              <Button kind="secondary" label={t('mobile.close')} onPress={() => setOpen(false)} />
+            </Sheet>
+          )}
+        </SheetSteps>
       )}
     </View>
   );

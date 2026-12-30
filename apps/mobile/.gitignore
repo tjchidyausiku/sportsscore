@@ -4,3 +4,5 @@
 .expo/
 dist/
 expo-env.d.ts
+# From Firebase; see docs/local-setup.md.
+/google-services.json

@@ -28,7 +28,9 @@
     "INTERNAL_API_TOKEN",
     "TRUST_PROXY",
     "APP_ENV",
-    "EXPO_PUBLIC_API_URL"
+    "EXPO_PUBLIC_API_URL",
+    "EXPO_PROJECT_ID",
+    "GOOGLE_SERVICES_FILE"
   ],
   "tasks": {
     "build": {

@@ -15,10 +15,20 @@ export interface KeyValue {
  * - `matches`: the last match list.
  * - `pictures`: the files of the result pictures made since the app started.
  * - `follows`: what this phone follows, and whether the server has it.
+ * - `push`: whether this phone is notified, and what the server knows of that.
+ * - `erase`: how far "Delete my data" got, while it is not finished.
  * - `expired`: whose session ended without them asking, and what was unsent then.
  */
 export type Key =
-  'deviceId' | 'language' | 'profile' | 'matches' | 'pictures' | 'follows' | 'expired';
+  | 'deviceId'
+  | 'language'
+  | 'profile'
+  | 'matches'
+  | 'pictures'
+  | 'follows'
+  | 'push'
+  | 'erase'
+  | 'expired';
 
 export async function openKeyValue(db: SqlDb): Promise<KeyValue> {
   await db.execAsync(
