@@ -4,7 +4,13 @@ import { impactAsync } from 'expo-haptics';
 import { useKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
 import { act, fireEvent, screen } from 'expo-router/testing-library';
-import { AccessibilityInfo, Dimensions } from 'react-native';
+import {
+  AccessibilityInfo,
+  DeviceEventEmitter,
+  Dimensions,
+  StyleSheet,
+  type ViewStyle,
+} from 'react-native';
 import { boot } from '@/boot';
 import { appState, disk, network } from './fakes';
 import {
@@ -1217,6 +1223,200 @@ describe('a match that is over or off', () => {
   });
 });
 
+type Node = ReturnType<typeof button>;
+const flat = (node: Node) => (StyleSheet.flatten(node.props.style as ViewStyle) ?? {}) as ViewStyle;
+/**
+ * What decides where this node is drawn: everything that comes before it, on every level. Left
+ * out is what cannot move it: the inside of something with a set height, and the words of a text
+ * that keeps to its lines.
+ */
+function before(node: Node): string {
+  const draw = (part: Node | string): unknown => {
+    if (typeof part === 'string') return part;
+    const { numberOfLines } = part.props as { numberOfLines?: number };
+    const { height, ...style } = flat(part);
+    if (height !== undefined) return { height };
+    return {
+      type: part.type,
+      style,
+      numberOfLines,
+      children: numberOfLines === undefined ? part.children.map((c) => draw(c as Node)) : [],
+    };
+  };
+  const levels: unknown[] = [];
+  for (let at = node; at.parent; at = at.parent) {
+    const all = at.parent.children as Node[];
+    levels.push(flat(at.parent), all.slice(0, all.indexOf(at)).map(draw));
+  }
+  return JSON.stringify(levels, null, 1);
+}
+/** The part that scrolls and has the buttons in it. */
+const page = () => {
+  let up: Node | null = screen.getByTestId('teams');
+  while (up && up.type !== 'RCTScrollView') up = up.parent;
+  return up as Node;
+};
+const inPage = (node: Node) => {
+  let up: Node | null = node;
+  while (up && up !== page()) up = up.parent;
+  return up !== null;
+};
+
+describe.each([1, 2])('what arrives by itself, with text %i times its size', (fontScale) => {
+  let size: jest.SpyInstance;
+  beforeEach(() => {
+    size = jest.spyOn(Dimensions, 'get');
+    size.mockReturnValue({ width: 360, height: 640, scale: 2, fontScale });
+  });
+  afterEach(() => size.mockRestore());
+
+  const buttons = ['Pause', 'Finish match', 'Dynamos: Goal', 'CAPS: Substitution'];
+  const places = () => buttons.map((name) => before(button(name)));
+
+  it('the state of sending moves no button', async () => {
+    const server = football(running());
+    await start();
+    await goal();
+    const normal = network.routes.get(SYNC) as never;
+    const at = places();
+    expect(screen.getByText('Up to date')).toBeOnTheScreen();
+    network.on(SYNC, { status: 503 });
+    await goal();
+    expect(screen.getByText(/1 to send$/)).toBeOnTheScreen();
+    expect(places()).toEqual(at);
+    network.on(SYNC, normal);
+    server.refuse = () => 'results.playerNotInLineup';
+    await advance(15_000);
+    expect(button(/^Needs attention/)).toBeOnTheScreen();
+    expect(places()).toEqual(at);
+  });
+
+  it('a notice moves no button, and is in sight without scrolling', async () => {
+    football(running());
+    await start();
+    await goal();
+    const at = places();
+    const shows = (text: RegExp) => {
+      expect(inPage(screen.getByText(text))).toBe(false);
+      expect(places()).toEqual(at);
+    };
+    network.on(SYNC, { status: 503 });
+    await goal();
+    await advance(15_000);
+    shows(/server can't be reached/);
+    await act(async () => network.change({ isConnected: false }));
+    shows(/^No signal/);
+    await act(async () => network.change({ isConnected: true }));
+    network.on(SYNC, {
+      status: 409,
+      body: { message: 'scoring.takenOver', holderName: 'Farai Dube' },
+    });
+    await advance(30_000);
+    shows(/^Farai Dube is now scoring this match/);
+    expect(inPage(button('Take over'))).toBe(false);
+    disk.broken = /INSERT INTO ops/;
+    await goal();
+    await press('Cancel');
+    shows(/^This phone could not save that/);
+  });
+
+  it('a match that could not be fetched again moves no button', async () => {
+    football(running());
+    await start();
+    const at = places();
+    network.down = true;
+    await act(async () => appState.change('background'));
+    await act(async () => appState.change('active'));
+    await advance(100);
+    expect(inPage(screen.getByText(/^This match could not be updated/))).toBe(false);
+    expect(places()).toEqual(at);
+  });
+
+  it('notices never take more than a part of the screen', async () => {
+    football(running());
+    await start();
+    offline();
+    await goal();
+    await advance(15_000);
+    const { maxHeight, flexShrink, flexGrow } = flat(screen.getByTestId('notices'));
+    expect(maxHeight).toBeLessThanOrEqual(640 * 0.4);
+    // It gives no room away to the page, nor takes more than it needs.
+    expect({ flexShrink, flexGrow }).toEqual({ flexShrink: 0, flexGrow: 0 });
+  });
+
+  it('a notice that goes leaves the page as far as it could be scrolled', async () => {
+    football(running());
+    await start();
+    const room = () => (page().props.contentContainerStyle as ViewStyle).paddingBottom as number;
+    const usual = room();
+    const normal = network.routes.get(SYNC) as never;
+    network.on(SYNC, { status: 503 });
+    await goal();
+    await advance(15_000);
+    await fireEvent(screen.getByTestId('notices'), 'layout', {
+      nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 90 } },
+    });
+    expect(room()).toBe(usual);
+    network.on(SYNC, normal);
+    await advance(30_000);
+    expect(screen.queryByTestId('notices')).toBeNull();
+    expect(room()).toBe(usual + 90);
+  });
+});
+
+describe('the columns of the teams', () => {
+  it('are made anew, with every style named, when the size of the text changes them', async () => {
+    const size = jest.spyOn(Dimensions, 'get');
+    const at = (fontScale: number) => ({ width: 360, height: 640, scale: 2, fontScale });
+    size.mockReturnValue(at(1));
+    football(running());
+    await start();
+    const resize = async (fontScale: number) => {
+      size.mockReturnValue(at(fontScale));
+      await act(async () => {
+        // As React Native tells `useWindowDimensions`.
+        DeviceEventEmitter.emit('didUpdateDimensions', {
+          window: at(fontScale),
+          screen: at(fontScale),
+        });
+      });
+    };
+    const columns = () => screen.getByTestId('teams').children as Node[];
+    const styles = () => columns().map(flat);
+    const first = columns();
+    const beside = styles();
+    expect(beside).toEqual(
+      Array(2).fill({ flexGrow: 1, flexShrink: 1, flexBasis: 0, gap: expect.any(Number) }),
+    );
+    await press('Dynamos: Goal');
+    await resize(2);
+    expect(flat(screen.getByTestId('teams')).flexDirection).toBe('column');
+    expect(styles()).toEqual(
+      Array(2).fill({ flexGrow: 0, flexShrink: 0, flexBasis: 'auto', gap: expect.any(Number) }),
+    );
+    // Yoga keeps the height of a column as its width when the same view becomes a part of a row.
+    expect(columns()[0]).not.toBe(first[0]);
+    const stacked = columns();
+    await resize(1);
+    expect(styles()).toEqual(beside);
+    expect(columns()[0]).not.toBe(stacked[0]);
+    // The question that was open is still there.
+    expect(button(/^9 Banda/)).toBeOnTheScreen();
+    size.mockRestore();
+  });
+
+  it('start at the same height, whatever the names, which are read out in full', async () => {
+    const name = 'Dynamos Harare Football Club Under Seventeen';
+    const long = { ...FOOTBALL, home: { ...FOOTBALL.home, name } };
+    football(running(), long);
+    serve({ fixtures: [long] });
+    await start();
+    for (const team of [name, 'CAPS']) {
+      expect(screen.getByRole('header', { name: team }).props.numberOfLines).toBe(1);
+    }
+  });
+});
+
 describe('for everybody', () => {
   it('at twice the font size every action button is reachable', async () => {
     const size = jest.spyOn(Dimensions, 'get');
@@ -1247,9 +1447,11 @@ describe('for everybody', () => {
     await start();
     disk.broken = /INSERT INTO ops/;
     await press('Start the match');
+    // It has a part of the screen of its own, and scrolls in there.
     let up = screen.getByRole('alert').parent;
     while (up && up.type !== 'RCTScrollView') up = up.parent;
-    expect(up).not.toBeNull();
+    expect(up?.props.testID).toBe('notices');
+    expect(flat(up as Node).maxHeight).toBeLessThanOrEqual(640 / 4);
     size.mockRestore();
   });
 
@@ -1262,6 +1464,19 @@ describe('for everybody', () => {
     // At the largest text with two columns; in bold the word is about 5.6 times its size wide.
     const word = 5.6 * 17 * 1.15;
     expect(column - 2 * (style.paddingHorizontal + 2)).toBeGreaterThanOrEqual(word);
+  });
+
+  it('a notice that arrives is announced once, where the phone does not do so itself', async () => {
+    football(running());
+    await start();
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    network.on(SYNC, { status: 503 });
+    await goal();
+    announce.mockClear();
+    await advance(60_000);
+    expect(announce.mock.calls).toEqual([
+      [expect.stringMatching(/server can't be reached or accepts nothing/)],
+    ]);
   });
 
   it('a change of the score is announced', async () => {

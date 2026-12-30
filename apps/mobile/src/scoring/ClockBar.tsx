@@ -41,6 +41,7 @@ export function ClockFace({ def, clock }: { def: SportDefinition; clock: ClockSt
   return (
     <Text
       testID="clock"
+      numberOfLines={1}
       style={{ fontSize: 34, lineHeight: 40, fontWeight: '700', fontVariant: ['tabular-nums'] }}
     >
       {read()}

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useI18n, writeMoment } from '@/i18n';
-import { Banner, ConfirmSheet } from '@/ui';
+import { Banner, ConfirmSheet, type BannerProps } from '@/ui';
 import type { Closure } from './rules';
 import type { MatchView, SyncView } from './useMatch';
 
@@ -18,6 +18,46 @@ const TROUBLE: Record<Exclude<SyncView['trouble'], null>, string> = {
   signedOut: 'mobile.sync.signedOut',
 };
 
+type Notice = BannerProps & { key: string };
+
+/** What arrives by itself about this phone and its connection, most urgent first. */
+export function useNotices(view: MatchView): Notice[] {
+  const { t, locale } = useI18n();
+  const { sync, broken, old, pack, reload } = view;
+  const again = { label: t('mobile.tryAgain'), onPress: reload };
+  /** When the server gave the match, by the phone's clock. */
+  const receivedAt = Date.parse(pack.state.serverNow) - pack.serverAheadMs;
+  const notices: (Notice | false | null)[] = [
+    broken && {
+      key: 'broken',
+      tone: 'error',
+      text: t('mobile.storageFailed'),
+      action: again,
+    },
+    sync.takenOverBy !== null && {
+      key: 'takenOver',
+      tone: 'warning',
+      text: t('mobile.sync.takenOver', { name: sync.takenOverBy || t('mobile.sync.someone') }),
+    },
+    sync.trouble && { key: 'trouble', tone: 'warning', text: t(TROUBLE[sync.trouble]) },
+    old === 'forbidden' &&
+      sync.trouble !== 'forbidden' && {
+        key: 'old',
+        tone: 'error',
+        text: t('mobile.match.forbidden'),
+      },
+    old === 'offline' &&
+      sync.trouble === null && {
+        key: 'old',
+        tone: 'warning',
+        text: t('mobile.match.old', { time: writeMoment(locale, receivedAt) }),
+        action: again,
+      },
+    sync.others > 0 && { key: 'others', tone: 'info', text: t('mobile.sync.others') },
+  ];
+  return notices.filter((notice) => !!notice);
+}
+
 /**
  * What the scorer should know about the match and this phone, most urgent first. `closed`:
  * also why the match takes less than everything. `others`: also that someone else has something
@@ -25,30 +65,26 @@ const TROUBLE: Record<Exclude<SyncView['trouble'], null>, string> = {
  */
 export function MatchNotices(props: { view: MatchView; closed?: boolean; others?: boolean }) {
   const { view, closed = true, others = true } = props;
-  const { t, locale } = useI18n();
-  const { sync, closure, broken, old, pack, reload } = view;
-  const again = { label: t('mobile.tryAgain'), onPress: reload };
-  /** When the server gave the match, by the phone's clock. */
-  const receivedAt = Date.parse(pack.state.serverNow) - pack.serverAheadMs;
+  const notices = useNotices(view).filter(({ key }) => others || key !== 'others');
+  const show = ({ key, ...banner }: Notice) =>
+    key === 'takenOver' ? (
+      <TakenOver key={key} sync={view.sync} name={view.sync.takenOverBy ?? ''} />
+    ) : (
+      <Banner key={key} {...banner} />
+    );
   return (
     <>
-      {broken && <Banner tone="error" text={t('mobile.storageFailed')} action={again} />}
-      {closed && closure && <Banner tone="warning" text={t(CLOSED[closure])} />}
-      {sync.takenOverBy !== null && <TakenOver sync={sync} name={sync.takenOverBy} />}
-      {sync.trouble && <Banner tone="warning" text={t(TROUBLE[sync.trouble])} />}
-      {old === 'forbidden' && sync.trouble !== 'forbidden' && (
-        <Banner tone="error" text={t('mobile.match.forbidden')} />
-      )}
-      {old === 'offline' && sync.trouble === null && (
-        <Banner
-          tone="warning"
-          text={t('mobile.match.old', { time: writeMoment(locale, receivedAt) })}
-          action={again}
-        />
-      )}
-      {others && <OthersNotice view={view} />}
+      {notices.filter(({ key }) => key === 'broken').map(show)}
+      {closed && <ClosedNotice view={view} />}
+      {notices.filter(({ key }) => key !== 'broken').map(show)}
     </>
   );
+}
+
+/** Why the match takes less than everything. */
+export function ClosedNotice({ view: { closure } }: { view: MatchView }) {
+  const { t } = useI18n();
+  return closure && <Banner tone="warning" text={t(CLOSED[closure])} />;
 }
 
 /** That another user of this phone has something unsent: an action, or a sign-off. */

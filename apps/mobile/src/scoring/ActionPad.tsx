@@ -33,6 +33,10 @@ interface Flow {
   goal?: string;
 }
 
+/** The place of a team's buttons: below those of the other team, or half of the width. */
+const STACKED = { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' } as const;
+const BESIDE = { flexGrow: 1, flexShrink: 1, flexBasis: 0 } as const;
+
 /**
  * A button for every action of the sport and each team, and the questions that follow. The
  * time of an action is that of its first tap.
@@ -195,10 +199,23 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
       {!started && <Text muted>{t('mobile.live.startFirst')}</Text>}
       {/* The page itself says when the phone could not save. */}
       {failed && !flow && !view.unsaved && <Banner tone="error" text={failed.text} />}
-      <View testID="teams" style={{ flexDirection: stacked ? 'column' : 'row', gap: 12 }}>
+      {/* A key for each layout, so that the views are made anew. React Native keeps what Yoga
+          worked out for a view whose style changes: a column that becomes a part of a row would
+          be as wide as it was high, and stay so. */}
+      <View
+        key={stacked ? 'stacked' : 'beside'}
+        testID="teams"
+        style={{ flexDirection: stacked ? 'column' : 'row', gap: 12 }}
+      >
         {SIDES.map((side) => (
-          <View key={side} style={{ flex: stacked ? undefined : 1, gap: 8 }}>
-            <Text kind="heading" accessibilityRole="header">
+          <View key={side} style={[{ gap: 8 }, stacked ? STACKED : BESIDE]}>
+            {/* On one line when beside the other: both columns of buttons start at one height. */}
+            <Text
+              kind="heading"
+              accessibilityRole="header"
+              accessibilityLabel={words.team(side)}
+              numberOfLines={stacked ? undefined : 1}
+            >
               {words.team(side)}
             </Text>
             {def.actions.map((action) => (
