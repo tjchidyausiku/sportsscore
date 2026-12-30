@@ -6,8 +6,13 @@ import {
   type LiveMatch,
 } from '@ss/sdk/live';
 
-/** Without a connection the matches are fetched this often. */
-export const POLL_MS = 30_000;
+/**
+ * Without a connection the matches are fetched about this often. Each phone waits up to a third
+ * less or more, each time: they all lose the server at the same moment, and must not all ask it at
+ * the same moment after that.
+ */
+const POLL_MS = 30_000;
+const pollDelay = (): number => POLL_MS * (2 / 3 + (2 / 3) * Math.random());
 /** From one page to the next the connection stays. */
 const LINGER_MS = 500;
 
@@ -42,7 +47,7 @@ export function createLiveHub(options: LiveHubOptions) {
   let client: LiveClient | null = null;
   let front = true;
   let closing: ReturnType<typeof setTimeout> | undefined;
-  let polling: ReturnType<typeof setInterval> | undefined;
+  let polling: ReturnType<typeof setTimeout> | undefined;
   let fetching = false;
 
   function chosen(): Map<string, string> {
@@ -68,8 +73,14 @@ export function createLiveHub(options: LiveHubOptions) {
       fetching = false;
     }
   }
+  function startPolling(): void {
+    polling = setTimeout(() => {
+      startPolling();
+      void poll().catch(() => {});
+    }, pollDelay());
+  }
   function stopPolling(): void {
-    clearInterval(polling);
+    clearTimeout(polling);
     polling = undefined;
   }
 
@@ -91,7 +102,7 @@ export function createLiveHub(options: LiveHubOptions) {
         if (status === 'online') {
           stopPolling();
           onOnline();
-        } else polling ??= setInterval(() => void poll().catch(() => {}), POLL_MS);
+        } else if (polling === undefined) startPolling();
       },
     });
     client = own;

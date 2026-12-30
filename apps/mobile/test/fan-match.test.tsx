@@ -115,7 +115,10 @@ describe('a live match', () => {
 });
 
 describe('the connection for live scores', () => {
+  afterEach(() => jest.restoreAllMocks());
+
   it('when the socket is down, live matches are fetched every 30 seconds', async () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.5);
     await open(PAGE);
     await status('offline');
     const before = network.sent(ONE).length;
@@ -130,6 +133,23 @@ describe('the connection for live scores', () => {
     await status('online');
     await later(120_000);
     expect(network.sent(ONE)).toHaveLength(before + 2);
+  });
+
+  it('not by all phones at the same moment: each waits another time, each time', async () => {
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    await open(PAGE);
+    await status('offline');
+    const before = network.sent(ONE).length;
+    const fetched = () => network.sent(ONE).length - before;
+    await later(19_500);
+    expect(fetched()).toBe(0);
+    random.mockReturnValue(0.99);
+    await later(1000);
+    expect(fetched()).toBe(1);
+    await later(38_000);
+    expect(fetched()).toBe(1);
+    await later(2000);
+    expect(fetched()).toBe(2);
   });
 
   it('and not in the background', async () => {

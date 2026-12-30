@@ -531,6 +531,18 @@ describe('an organisation', () => {
     size.mockRestore();
   });
 
+  it('only the chosen section has a line below it, whatever the colours', async () => {
+    await open('/org/harare');
+    const lined = () =>
+      ['Matches', 'Tables', 'Leaders', 'News'].filter((name) => {
+        const style = StyleSheet.flatten(screen.getByRole('radio', { name }).props.style as object);
+        return (style as { borderBottomColor?: string }).borderBottomColor !== 'transparent';
+      });
+    expect(lined()).toEqual(['Matches']);
+    await choose('Tables');
+    expect(lined()).toEqual(['Tables']);
+  });
+
   it('has its tagline in short at the top, and all about it at the end', async () => {
     harare.site = { ...harare.site, tagline: 'Since 1980', about: 'All of our story.' };
     await open('/org/harare');

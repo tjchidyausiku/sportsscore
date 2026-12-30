@@ -42,9 +42,9 @@ export function Sections<K extends string>(props: {
               alignItems: 'center',
               justifyContent: 'center',
               paddingHorizontal: 2,
-              // The chosen one stands on a thick line, not only in another colour.
+              // Only the chosen one stands on a line: it is not told by its colour alone.
               borderBottomWidth: 3,
-              borderBottomColor: checked ? c.link : c.line,
+              borderBottomColor: checked ? c.link : 'transparent',
               backgroundColor: pressed ? c.pressed : undefined,
             })}
           >
