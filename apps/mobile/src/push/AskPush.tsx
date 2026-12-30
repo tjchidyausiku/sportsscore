@@ -11,13 +11,12 @@ import { usePush } from './usePush';
 export function AskPush({ onDone }: { onDone: () => void }) {
   const { t } = useI18n();
   const { push } = useFan();
-  const { wanted, permission } = usePush();
+  const { wanted, asking } = usePush();
   const [working, setWorking] = useState(false);
   const [broken, setBroken] = useState(false);
 
   // The phone has its answer. The token can take long, and nobody needs to wait for it.
-  const answered = working && wanted === true && permission !== null;
-  const settled = answered && permission !== 'undetermined';
+  const settled = working && wanted === true && !asking;
   useEffect(() => {
     if (settled) onDone();
   }, [settled, onDone]);

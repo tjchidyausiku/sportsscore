@@ -25,13 +25,14 @@ export interface FanDevice {
   /**
    * Does something as this phone, such as `(phone) => phone.setFollows(list)` or
    * `phone.update({ pushToken })`. Registers it first when that has not happened yet, and once
-   * more when the server does not know it any longer. Rejects as the task does. What is still
-   * running when the phone is removed does not register it again.
+   * more when the server does not know it any longer. Rejects as the task does, and at
+   * once between `remove` and the end of `forget`. What began before that registers nothing.
    */
   run<T>(task: (phone: DeviceClient) => Promise<T>): Promise<T>;
   /**
    * The server forgets this phone, with its follows and its push token. Resolves also when it
-   * does not know it; rejects when it cannot be asked. The credential is kept: see `forget`.
+   * does not know it; rejects when it cannot be asked. When it resolves, `forget` has to follow:
+   * until then nothing can be done as this phone.
    */
   remove(): Promise<void>;
   /** Deletes the credential. Rejects when SecureStore cannot, but it is not used any more. */
@@ -55,8 +56,9 @@ export function createFanDevice({ baseUrl, locale, onRegistered }: FanDeviceOpti
   let reading: Promise<string | null> | null = null;
   let registering: Promise<string> | null = null;
   let last: Promise<void> = Promise.resolve();
-  let removing = false;
-  /** How often the phone was removed. */
+  /** The phone is being removed, up to the end of `forget`. */
+  let closed = false;
+  /** Counts the removals. A task from before one must not register the phone again. */
   let removals = 0;
 
   const clientFor = (credential: string | null): DeviceClient =>
@@ -116,36 +118,51 @@ export function createFanDevice({ baseUrl, locale, onRegistered }: FanDeviceOpti
     credential,
     retrySaving,
     async remove() {
-      // One that is being registered would be left at the server.
-      await registering?.catch(() => {});
-      const now = await credential();
-      if (now === null) return;
-      removing = true;
+      closed = true;
+      removals += 1;
       try {
-        await clientFor(now)
-          .remove()
-          .catch((err: unknown) => {
-            if (!isUnknown(err)) throw err;
-          });
-        removals += 1;
-      } finally {
-        removing = false;
+        // One that is being registered would be left at the server.
+        await registering?.catch(() => {});
+        const now = await credential();
+        if (now !== null) await clientFor(now).remove();
+      } catch (err) {
+        if (isUnknown(err)) return;
+        closed = false;
+        throw err;
       }
     },
     async forget() {
-      await remember(null);
-      if (!saved) throw new Error('The phone could not delete its credential');
+      try {
+        await remember(null);
+        if (!saved) throw new Error('The phone could not delete its credential');
+      } finally {
+        closed = false;
+      }
     },
     async run(task) {
       const before = removals;
-      const now = (await credential()) ?? (await register());
+      // After every wait: the phone may have been removed meanwhile.
+      const check = (): void => {
+        if (closed || removals !== before) throw noAnswer();
+      };
+      const own = async (): Promise<string> => {
+        check();
+        const found = await credential();
+        check();
+        if (found !== null) return found;
+        const made = await register();
+        check();
+        return made;
+      };
+      const now = await own();
       try {
         return await task(clientFor(now));
       } catch (err) {
-        if (!isUnknown(err) || removing || removals !== before) throw err;
+        if (!isUnknown(err)) throw err;
+        check();
         // Unless another task has done so meanwhile.
         if (known === now) await remember(null);
-        return task(clientFor(known ?? (await register())));
+        return task(clientFor(await own()));
       }
     },
   };

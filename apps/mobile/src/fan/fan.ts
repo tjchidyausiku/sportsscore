@@ -34,8 +34,8 @@ export interface Fan {
   /** The public API of an organisation, without a session. */
   site(slug: string): SiteApi;
   directory: ReturnType<typeof createPublicClient>['directory'];
-  /** The app is on screen for the first time. */
-  start(locale: Locale): void;
+  /** The app is on screen for the first time. Returns what to do when it is taken down. */
+  start(locale: Locale): () => void;
   setLocale(locale: Locale): void;
   back(): void;
   front(): void;
@@ -55,7 +55,7 @@ export interface Fan {
 
 /**
  * How far `erase` got: the server was asked, or it has forgotten this phone. `pages`: only saved
- * pages are left to delete, since the phone has registered again.
+ * pages are left to delete, since the user follows something again.
  */
 type Erasing = 'asked' | 'gone' | 'pages';
 
@@ -77,7 +77,17 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
   };
 
   const mark = (at: Erasing): Promise<void> => kv.set('erase', at);
+  /** Something was left on the phone when all was deleted. */
   let partly = false;
+  /** What is remembered from now on is new, and must not go when the rest is deleted. */
+  function beginAgain(): void {
+    if (!partly) return;
+    partly = false;
+    void push
+      .save()
+      .then(() => mark('pages'))
+      .catch(() => (partly = true));
+  }
 
   const device = createFanDevice({
     baseUrl,
@@ -85,8 +95,7 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
     onRegistered(told) {
       follows.resend();
       push.registered(told);
-      // What is followed from now on is new.
-      if (partly) void mark('pages').catch(() => {});
+      beginAgain();
     },
   });
   const follows = await openFollows(kv, device);
@@ -97,11 +106,15 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
     onSeen: follows.siteSeen,
   });
   const push = await openPush({ kv, device, projectId, locale: () => locale });
+  follows.subscribe(() => {
+    if (follows.state().follows.length > 0) beginAgain();
+  });
 
   /** What the phone has itself. All of it is tried; false when something is left. */
   async function wipe(): Promise<boolean> {
-    const parts = [data.clear(), follows.clear(), push.clear(), device.forget()];
-    const results = await Promise.allSettled(parts);
+    const results = await Promise.allSettled([data.clear(), follows.clear(), push.clear()]);
+    // Last: it lets the phone register again, and by now nothing old is left to be sent.
+    results.push(...(await Promise.allSettled([device.forget()])));
     return results.every(({ status }) => status === 'fulfilled');
   }
   async function erase(): Promise<'done' | 'partly'> {
@@ -182,7 +195,7 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
         void kv.remove('erase').catch(() => {});
       }
       follows.start();
-      push.start();
+      return push.start();
     },
     setLocale(next) {
       if (next === locale) return;
@@ -193,6 +206,7 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
       if (isBack) return;
       isBack = true;
       wentToBack();
+      push.toBack();
       live.toBack();
       // The phone may end the app without a word.
       data.flush();
@@ -204,7 +218,7 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
       live.toFront();
       void device.retrySaving();
       follows.retry();
-      void push.sync();
+      push.toFront();
       wake('front');
     },
     connected() {

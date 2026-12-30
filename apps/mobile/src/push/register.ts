@@ -8,6 +8,9 @@ import { CHANNEL } from './channel';
 
 /** iOS answers a request for a token only once it has a connection. */
 const TOKEN_MS = 20_000;
+/** Between tries that nothing else sets off; doubled each time, and never quite the same. */
+const WAIT_MS = 60_000;
+const MAX_WAIT_MS = 60 * 60_000;
 /** So many taps are remembered, to know one that the phone reports again. */
 const REMEMBERED = 20;
 /** The server may have a token of this phone, or not. */
@@ -18,8 +21,10 @@ export interface PushState {
   available: boolean;
   /** What the user chose; null before they were asked. */
   wanted: boolean | null;
-  /** What the phone says; null before it was asked. */
+  /** What the phone says; null before it was asked. `denied`: it will not ask the user again. */
   permission: 'granted' | 'denied' | 'undetermined' | null;
+  /** They are being turned on, and the phone's question may be on screen. */
+  asking: boolean;
   /**
    * Why no notification can arrive although they are wanted and allowed: `waiting` for a
    * connection or an answer, or `unavailable`, since the build lacks something. Both are tried
@@ -52,14 +57,19 @@ export interface Push {
   enablePush(): Promise<'on' | 'denied' | 'unavailable'>;
   /** Turns them off here at once, and at the server now or later. Rejects as `enablePush`. */
   disablePush(): Promise<void>;
-  /** The app is on screen for the first time. */
-  start(): void;
+  /** The app is on screen for the first time. Returns what to do when it is taken down. */
+  start(): () => void;
+  /** Nothing is tried again by itself while the app is not in front. */
+  toBack(): void;
+  toFront(): void;
   /** Something changed that may let through what could not be done, or that the user changed. */
   sync(): Promise<void>;
   /** The server has a new phone, with this language and without a token. */
   registered(locale: Locale): void;
   /** True the first time that the user taps this notification. */
   isNew(notification: string): boolean;
+  /** Writes down again what is known here. Rejects as `enablePush`. */
+  save(): Promise<void>;
   /** Forgets everything but which notifications were opened. Rejects as `enablePush`. */
   clear(): Promise<void>;
 }
@@ -117,6 +127,12 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
   let token: string | null = null;
   let native: string | null = null;
   let asking = false;
+  let questioning = false;
+  /** The phone has given its token back, since the server could not be told. */
+  let quiet = false;
+  let front = true;
+  let failures = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<unknown> = Promise.resolve();
   let running: Promise<void> | null = null;
   /** Counts how often all was forgotten: what began before that saves nothing any more. */
@@ -128,6 +144,7 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
     available: projectId !== null,
     wanted: saved.wanted,
     permission,
+    asking: questioning,
     trouble: saved.wanted ? trouble : null,
     leaving: saved.wanted !== true && saved.taken !== null && stuck,
   });
@@ -154,7 +171,9 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
   async function readPermission(): Promise<void> {
     if (projectId === null) return;
     const now = await Notifications.getPermissionsAsync();
-    permission = now.granted ? 'granted' : now.status === 'denied' ? 'denied' : 'undetermined';
+    // Android says `denied` also before it was ever asked.
+    const refused = now.status === 'denied' && !now.canAskAgain;
+    permission = now.granted ? 'granted' : refused ? 'denied' : 'undetermined';
     tell();
   }
 
@@ -174,10 +193,21 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
   const digest = async (value: string): Promise<string> =>
     digestStringAsync(CryptoDigestAlgorithm.SHA256, `${await deviceId()} ${value}`);
 
+  /** Else the library goes on telling Expo about every new token of this phone. */
+  const stopTelling = (): Promise<unknown> =>
+    Notifications.setAutoServerRegistrationEnabledAsync(false).catch(() => {});
+
   async function askToken(project: string): Promise<string> {
     asking = true;
+    quiet = false;
     try {
-      const given = Notifications.getExpoPushTokenAsync({ projectId: project });
+      const given = Notifications.getExpoPushTokenAsync({ projectId: project }).then(
+        async (answer) => {
+          // The library has just begun with it, maybe long after nobody wants it any more.
+          if (saved.wanted !== true) await stopTelling();
+          return answer;
+        },
+      );
       return (await within(TOKEN_MS, given)).data;
     } finally {
       asking = false;
@@ -223,15 +253,43 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
     if (own === life) await save({ taken });
   }
 
+  /** The server still sends messages, but the phone takes none. */
+  async function quieten(): Promise<void> {
+    if (quiet || projectId === null) return;
+    // It is another one the next time.
+    token = null;
+    native = null;
+    await within(TOKEN_MS, Notifications.unregisterForNotificationsAsync());
+    quiet = true;
+  }
+
+  /** Tries again by itself, unless something else does sooner. */
+  function plan(): void {
+    clearTimeout(timer);
+    if (!front) return;
+    const wait = Math.min(WAIT_MS * 2 ** failures, MAX_WAIT_MS) * (0.75 + Math.random() / 2);
+    failures += 1;
+    timer = setTimeout(() => void sync(), wait);
+  }
+
   /** Brings the server to what is wanted here. */
   async function once(): Promise<void> {
+    const own = life;
+    clearTimeout(timer);
     await readPermission().catch(() => {});
-    await sendLocale().catch(() => {});
+    const told = await sendLocale().then(
+      () => true,
+      () => false,
+    );
     if (saved.wanted !== true) {
       stuck = await removeToken().then(
         () => false,
         () => true,
       );
+      if (stuck && own === life) {
+        tell();
+        await quieten().catch(() => {});
+      }
     } else if (projectId !== null) {
       trouble = await sendToken(projectId).then(
         () => null,
@@ -239,6 +297,10 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
       );
     }
     tell();
+    if (own !== life) return;
+    // Only another build cures `unavailable`.
+    if (told && !(saved.wanted === true ? trouble === 'waiting' : stuck)) failures = 0;
+    else plan();
   }
 
   /** One at a time. What changes meanwhile is looked at after. */
@@ -253,7 +315,7 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
     return running;
   }
 
-  Notifications.addPushTokenListener(({ data }) => {
+  function onToken({ data }: Notifications.DevicePushToken): void {
     const other = typeof data === 'string' ? data : JSON.stringify(data);
     if (other === native) return;
     native = other;
@@ -261,7 +323,7 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
     if (asking) return;
     token = null;
     if (saved.wanted) void sync();
-  });
+  }
 
   return {
     subscribe(listener) {
@@ -271,23 +333,31 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
     state: () => state,
     async enablePush() {
       if (projectId === null) return 'unavailable';
-      await save({ wanted: true });
-      await nameChannel().catch(() => {});
-      const now = await Notifications.getPermissionsAsync();
-      if (!now.granted && now.canAskAgain) await Notifications.requestPermissionsAsync();
-      // The question can close now: the token may take long.
-      await readPermission();
+      questioning = true;
+      try {
+        await save({ wanted: true });
+        await nameChannel().catch(() => {});
+        const now = await Notifications.getPermissionsAsync();
+        if (!now.granted && now.canAskAgain) await Notifications.requestPermissionsAsync();
+        await readPermission();
+      } finally {
+        // Our own question can close now: the token may take long.
+        questioning = false;
+        tell();
+      }
+      failures = 0;
       await sync();
       if (permission !== 'granted') return 'denied';
       return trouble === 'unavailable' ? 'unavailable' : 'on';
     },
     async disablePush() {
       await save({ wanted: false });
-      // Else the library goes on telling Expo about every new token of this phone.
-      await Notifications.setAutoServerRegistrationEnabledAsync(false).catch(() => {});
+      failures = 0;
+      await stopTelling();
       void sync();
     },
     start() {
+      front = true;
       void (async () => {
         // iOS keeps the credential of an app that was deleted, and the server its token.
         if (found === null && (await device.credential()) !== null && saved.taken === null) {
@@ -296,7 +366,22 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
       })()
         .catch(() => {})
         .then(sync);
+      const subscription = Notifications.addPushTokenListener(onToken);
+      return () => {
+        subscription.remove();
+        front = false;
+        clearTimeout(timer);
+      };
     },
+    toBack() {
+      front = false;
+      clearTimeout(timer);
+    },
+    toFront() {
+      front = true;
+      void sync();
+    },
+    save: () => save({}),
     sync,
     registered(told) {
       void deviceId()
@@ -318,12 +403,14 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
       token = null;
       trouble = null;
       stuck = false;
+      failures = 0;
+      clearTimeout(timer);
       saved = { ...NOTHING, opened: saved.opened };
       tell();
       // Before anything else is waited for, so that it is in its turn.
       const written = save(saved);
       if (had && projectId !== null) {
-        await Notifications.setAutoServerRegistrationEnabledAsync(false).catch(() => {});
+        await stopTelling();
         void Notifications.unregisterForNotificationsAsync().catch(() => {});
       }
       await written;

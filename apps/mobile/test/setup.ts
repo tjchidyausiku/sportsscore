@@ -97,7 +97,12 @@ jest.mock('expo-notifications', () => {
     async requestPermissionsAsync() {
       if (pushes.permission.status !== 'granted' && pushes.permission.canAskAgain) {
         pushes.questions += 1;
-        pushes.permission = { status: pushes.says, canAskAgain: false };
+        pushes.log.push('question');
+        await pushes.question;
+        // Android says `denied` from the start, and asks a second time after the first no.
+        const android = pushes.permission.status === 'denied';
+        const canAskAgain = android && pushes.says === 'denied' && pushes.questions < 2;
+        pushes.permission = { status: pushes.says, canAskAgain };
       }
       return permission();
     },
@@ -107,19 +112,22 @@ jest.mock('expo-notifications', () => {
       if (pushes.noToken) throw pushes.noToken;
       // The phone tells its listeners too, each time.
       pushes.changeToken(pushes.native);
+      pushes.auto = true;
       return { type: 'expo', data: `ExponentPushToken[${pushes.native}]` };
     },
     getDevicePushTokenAsync: async () => ({ type: 'ios', data: pushes.native }),
-    setAutoServerRegistrationEnabledAsync: async () => {},
-    unregisterForNotificationsAsync: async () => {},
+    setAutoServerRegistrationEnabledAsync: async (on: boolean) => void (pushes.auto = on),
+    unregisterForNotificationsAsync: async () => void pushes.log.push('unregister'),
     addPushTokenListener: (listener: never) => listen(pushes.tokenListeners, listener),
     addNotificationResponseReceivedListener: (listener: never) =>
       listen(pushes.responses, listener),
     getLastNotificationResponse: () => pushes.last,
     clearLastNotificationResponse: () => void (pushes.last = null),
     setNotificationHandler: (handler: never) => void (pushes.handler = handler),
-    setNotificationChannelAsync: async (id: string, channel: { name: string }) =>
-      void pushes.channels.set(id, channel),
+    async setNotificationChannelAsync(id: string, channel: { name: string }) {
+      pushes.log.push('channel');
+      pushes.channels.set(id, channel);
+    },
   };
 });
 

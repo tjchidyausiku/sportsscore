@@ -235,6 +235,63 @@ describe('the token', () => {
     expect(phones.tokens.get('phone1')).toBe(TOKEN);
   });
 
+  it('is sent again by itself while the app is in front, less and less often', async () => {
+    await notified();
+    const normal = network.routes.get(UPDATE)!;
+    network.on(UPDATE, { status: 503 });
+    await open('/settings');
+    await act(async () => pushes.changeToken('apns-2'));
+    await later(0);
+    expect(screen.getByText(/not set up yet/)).toBeOnTheScreen();
+    const tries = () => network.sent(UPDATE).length;
+    expect(tries()).toBe(1);
+    await later(80_000);
+    expect(tries()).toBe(2);
+    // The next pause is longer.
+    await later(50_000);
+    expect(tries()).toBe(2);
+    await later(100_000);
+    expect(tries()).toBe(3);
+    // Nothing while nobody looks.
+    await act(async () => appState.change('background'));
+    await later(24 * 60 * 60_000);
+    expect(tries()).toBe(3);
+    await act(async () => appState.change('active'));
+    await later(0);
+    expect(tries()).toBe(4);
+    network.on(UPDATE, normal);
+    await later(60 * 60_000);
+    expect(phones.tokens.get('phone1')).toBe('ExponentPushToken[apns-2]');
+    expect(screen.queryByText(/not set up yet/)).toBeNull();
+    const done = tries();
+    await later(24 * 60 * 60_000);
+    expect(tries()).toBe(done);
+  });
+
+  it('is not asked for again and again in a build that cannot have one', async () => {
+    pushes.noToken = new Error('Default FirebaseApp is not initialized in this process');
+    const { fan } = await boot();
+    fan.start('en');
+    await fan.push.enablePush();
+    const asked = pushes.tokenRequests.length;
+    await later(24 * 60 * 60_000);
+    expect(pushes.tokenRequests).toHaveLength(asked);
+  });
+
+  it('is watched once when the app could not start at first', async () => {
+    await notified();
+    disk.broken = /SELECT.*language/;
+    await renderRouter('./app', { initialUrl: '/' });
+    await later(0);
+    await later(0);
+    disk.broken = null;
+    await press('Try again');
+    await later(0);
+    expect(pushes.tokenListeners.size).toBe(1);
+    await screen.unmount();
+    expect(pushes.tokenListeners.size).toBe(0);
+  });
+
   it('does not wait for ever for a phone that never answers', async () => {
     pushes.busy = new Promise(() => {});
     const { fan } = await boot();
@@ -338,6 +395,45 @@ describe('the switch', () => {
     await later(0);
     expect(phones.tokens.get('phone1') ?? null).toBeNull();
     expect(fan.push.state()).toMatchObject({ wanted: false, leaving: false });
+  });
+
+  it('quietens the phone at once when the server cannot be told', async () => {
+    await notified();
+    const { fan } = await boot();
+    fan.start('en');
+    await later(0);
+    await fan.push.disablePush();
+    await later(0);
+    // The server took it: nothing more is needed.
+    expect(pushes.log).not.toContain('unregister');
+    expect(pushes.auto).toBe(false);
+    await fan.push.enablePush();
+    offline(true);
+    await fan.push.disablePush();
+    await later(0);
+    expect(pushes.log.filter((what) => what === 'unregister')).toHaveLength(1);
+    expect(fan.push.state().leaving).toBe(true);
+    // The phone has given its token back, so it is asked for another one.
+    offline(false);
+    const before = pushes.tokenRequests.length;
+    await expect(fan.push.enablePush()).resolves.toBe('on');
+    expect(pushes.tokenRequests).toHaveLength(before + 1);
+    expect(phones.tokens.get('phone1')).toBe(TOKEN);
+  });
+
+  it.each([0, 30_000])('stays off when a token arrives %i ms late', async (wait) => {
+    await following(teamOf('harare', 't-dynamos'));
+    let go = (): void => {};
+    pushes.busy = new Promise((r) => (go = r));
+    const { fan } = await boot();
+    fan.start('en');
+    const answered = fan.push.enablePush();
+    await later(wait);
+    await fan.push.disablePush();
+    go();
+    await answered;
+    await later(0);
+    expect(pushes.auto).toBe(false);
   });
 
   it('says so when the phone cannot save it', async () => {
@@ -515,6 +611,37 @@ describe('Android', () => {
     expect([...pushes.channels]).toEqual([
       [CHANNEL, expect.objectContaining({ name: 'Match updates' })],
     ]);
+    // Android shows its question only when there is one.
+    expect(pushes.log.slice(0, 2)).toEqual(['channel', 'question']);
+  });
+
+  it('waits for the answer, though the phone says "denied" before it was asked', async () => {
+    pushes.permission = { status: 'denied', canAskAgain: true };
+    pushes.says = 'denied';
+    let say = (): void => {};
+    pushes.question = new Promise((r) => (say = r));
+    await open(TEAM);
+    await press('Follow Dynamos');
+    await answer('Turn on notifications');
+    expect(pushes.questions).toBe(1);
+    expect(screen.getByText(ASK)).toBeOnTheScreen();
+    await act(async () => say());
+    await later(0);
+    expect(screen.queryByText(ASK)).toBeNull();
+    await screen.unmount();
+
+    await open('/settings');
+    expect(screen.getByText(/phone's settings don't allow/)).toBeOnTheScreen();
+    pushes.question = new Promise((r) => (say = r));
+    pushes.says = 'granted';
+    await flip();
+    // Not while the question is on screen.
+    expect(pushes.questions).toBe(2);
+    expect(screen.queryByText(/phone's settings don't allow/)).toBeNull();
+    await act(async () => say());
+    await later(0);
+    await later(0);
+    expect(notifications()).toBeChecked();
   });
 });
 
@@ -670,6 +797,105 @@ describe('deleting my data', () => {
     const { fan } = await boot();
     expect(fan.follows.state().follows).toEqual([league('harare')]);
     expect(disk.raw('app.db').prepare('SELECT * FROM fan_answers').all()).toEqual([]);
+  });
+
+  it('keeps what is followed offline after it, also when the app starts again', async () => {
+    await full();
+    const app = await boot();
+    app.fan.start('en');
+    disk.broken = /DELETE FROM fan_answers/;
+    await expect(app.fan.erase()).resolves.toBe('partly');
+    disk.broken = null;
+    offline(true);
+    await app.fan.follows.change([league('harare')]);
+    await later(0);
+    const { fan, kv } = await boot();
+    expect(fan.follows.state().follows).toEqual([league('harare')]);
+    expect(await kv.get('erase')).toBeNull();
+    expect(disk.raw('app.db').prepare('SELECT * FROM fan_answers').all()).toEqual([]);
+  });
+
+  it.each([0, 1, 2])('is not undone by a token sent %i ms after it', async (ms) => {
+    await notified();
+    const { fan } = await boot();
+    fan.start('en');
+    await later(0);
+    network.on(UPDATE, { status: 503 });
+    pushes.changeToken('apns-2');
+    await later(0);
+    const pause = () => new Promise<void>((r) => setTimeout(r, 10));
+    const wait = () => new Promise<void>((r) => setTimeout(r, 10 + ms));
+    const unknown = { status: 401, body: { message: 'devices.unauthorized' } };
+    const remove = network.routes.get(REMOVE)!;
+    network.on(REMOVE, async (request) => {
+      const answer = await remove(request);
+      await pause();
+      // Writing takes the phone some time.
+      disk.busy = new Promise((r) => setTimeout(r, 5));
+      return answer;
+    });
+    network.on(UPDATE, async ({ device }) => {
+      await wait();
+      return device && phones.known.has(device) ? { status: 204 } : unknown;
+    });
+    // One try is running, and another one is due after it.
+    void fan.push.sync();
+    await later(0);
+    void fan.push.sync();
+    const gone = fan.erase();
+    await later(100);
+    await expect(gone).resolves.toBe('done');
+    await later(60 * 60_000);
+    expect(network.sent('POST /devices')).toEqual([]);
+    expect([...phones.known.keys()]).toEqual([]);
+    expect(pushes.log).toContain('unregister');
+    expect(pushes.auto).toBe(false);
+  });
+
+  it('is not undone by what starts between the answer and the end', async () => {
+    await notified();
+    const { fan } = await boot();
+    fan.start('en');
+    await later(0);
+    const remove = network.routes.get(REMOVE)!;
+    let write = (): void => {};
+    network.on(REMOVE, (request) => {
+      // The phone is slow to write from here on.
+      disk.busy = new Promise((r) => (write = r));
+      return remove(request);
+    });
+    const gone = fan.erase();
+    await later(5);
+    const task = fan.device.run((phone) => phone.setFollows([teamOf('harare', 't-dynamos')]));
+    const refused = expect(task).rejects.toThrow();
+    await later(5);
+    write();
+    await refused;
+    await expect(gone).resolves.toBe('done');
+    await later(60 * 60_000);
+    expect(network.sent('POST /devices')).toEqual([]);
+    // The phone can be used again.
+    await fan.follows.change([league('harare')]);
+    await later(0);
+    await later(0);
+    expect([...phones.known.values()]).toEqual([[league('harare')]]);
+  });
+
+  it('takes along a registration that is just running', async () => {
+    const { fan } = await boot();
+    fan.start('en');
+    const register = network.routes.get('POST /devices')!;
+    network.on('POST /devices', async (request) => {
+      await new Promise<void>((r) => setTimeout(r, 10));
+      return register(request);
+    });
+    await fan.follows.change([league('harare')]);
+    const gone = fan.erase();
+    await later(100);
+    await expect(gone).resolves.toBe('done');
+    await later(60 * 60_000);
+    expect(network.sent('POST /devices')).toHaveLength(1);
+    expect(phones.known.size).toBe(0);
   });
 
   it('is not undone by an answer that is just arriving', async () => {

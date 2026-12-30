@@ -144,6 +144,12 @@ export const pushes = {
   says: 'granted' as 'granted' | 'denied',
   /** How often the phone asked it. */
   questions: 0,
+  /** The question is on screen until this is done. */
+  question: Promise.resolve(),
+  /** What the app told the phone to do, in order. */
+  log: [] as ('channel' | 'question' | 'unregister')[],
+  /** The library tells Expo by itself about every new token. */
+  auto: false,
   /** The phone's own token, from which Expo makes one. */
   native: 'apns-1',
   /** The project of every request for a token. */
@@ -303,6 +309,8 @@ export function resetFakes(): void {
   live.sockets.length = 0;
   Object.assign(pushes, { permission: NEVER_ASKED, says: 'granted', questions: 0 });
   Object.assign(pushes, { native: 'apns-1', noToken: null, busy: Promise.resolve() });
+  Object.assign(pushes, { question: Promise.resolve(), auto: false });
+  pushes.log.length = 0;
   Object.assign(pushes, { handler: null, last: null, settingsOpened: 0 });
   pushes.tokenRequests.length = 0;
   pushes.tokenListeners.clear();
