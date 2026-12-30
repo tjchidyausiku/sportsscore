@@ -5,19 +5,14 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
-import type { MatchEvent, Role, ScoringOp as ScoringOpRow } from '@ss/db';
+import type { FixtureStatus, MatchEvent, Role, ScoringOp as ScoringOpRow } from '@ss/db';
 import { originOf, type NotifyJob } from '@ss/jobs';
 import type { SportRegistry } from '@ss/sport-engine';
 import { audit, notFound, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, lockFixture } from '../competitions/common';
 import { LivePublisher } from '../live/live-publisher.service';
 import { NotifyQueueService } from '../live/notify-queue.service';
-import {
-  assertPlayable,
-  divisionOfFixture,
-  EVENT_NOT_FOUND,
-  sportDefinitionOfDivision,
-} from '../matches/common';
+import { divisionOfFixture, EVENT_NOT_FOUND, sportDefinitionOfDivision } from '../matches/common';
 import {
   checkPeriod,
   EventsService,
@@ -37,7 +32,11 @@ import { PackService, scoreOfResult, scorerName, type ScoringState } from './pac
 
 export interface OpResult {
   opId: string;
-  outcome: 'applied' | 'duplicate' | 'rejected';
+  /**
+   * `held`: an admin has called the match off. Nothing is stored for the operation, so the
+   * phone keeps it and sends it again: once the match is reinstated, it is applied.
+   */
+  outcome: 'applied' | 'duplicate' | 'rejected' | 'held';
   /** Why it was rejected: an i18n key. */
   error?: string;
 }
@@ -65,6 +64,23 @@ const REJECTING = [400, 403, 404, 409];
 /** A lineup may come from any phone, and a sign-off changes nothing that is being scored. */
 const takesMatch = (op: ScoringOp): boolean => op.kind !== 'lineup' && op.kind !== 'signOff';
 
+type OpKind = ScoringOp['kind'];
+
+/** What an abandoned match does not take: its clock and its end. Actions still count. */
+const ENDING: readonly OpKind[] = ['clock', 'finish', 'signOff'];
+/** What a match that is not played does not take: everything but lineups. */
+const SCORING: readonly OpKind[] = [...ENDING, 'event', 'void'];
+
+/** Postponed or cancelled: nothing can be scored, so no phone holds the match either. */
+const isOff = (status: FixtureStatus): boolean => status === 'POSTPONED' || status === 'CANCELLED';
+
+/**
+ * The kinds that wait until an admin reinstates the match. They are not wrong: the phone was
+ * offline, or the match is played after all.
+ */
+const heldIn = (status: FixtureStatus): readonly OpKind[] =>
+  isOff(status) ? SCORING : status === 'ABANDONED' ? ENDING : [];
+
 /** Another phone holds the match. It ends the batch: it is not the operation that is wrong. */
 class TakenOverException extends ConflictException {
   constructor(holderName: string) {
@@ -76,6 +92,13 @@ class TakenOverException extends ConflictException {
 class AlreadyAnswered extends Error {
   constructor(readonly result: OpResult) {
     super('operation already answered');
+  }
+}
+
+/** Rolls a transaction back when the operation has to wait for an admin. */
+class Held extends Error {
+  constructor() {
+    super('operation held');
   }
 }
 
@@ -93,6 +116,11 @@ interface Batch {
   scores: boolean;
   /** The operation is the void half of a correction: the event comes again in this batch. */
   corrected: (op: ScoringOp) => boolean;
+  /**
+   * The kinds that wait because an earlier operation of the batch does. An admin may reinstate
+   * the match at any moment, and what follows must not overtake what came before it.
+   */
+  behind: readonly OpKind[];
   /** What followers may be told, of the operations that have committed. */
   news: NotifyJob[];
 }
@@ -165,6 +193,7 @@ export class SyncService {
             o.replaces.eventId === op.eventId &&
             o.replaces.eventOpId === op.eventOpId,
         ),
+      behind: [],
       news: [],
     };
     if (batch.scores) await this.enter(batch, input.ops, input.takeOver ?? false);
@@ -174,7 +203,7 @@ export class SyncService {
     } finally {
       // Once for the batch, also when it stopped halfway: what was applied stays. A repeated
       // operation may have been applied by a request that failed before it came to this.
-      const applied = results.some((r) => r.outcome !== 'rejected');
+      const applied = results.some((r) => r.outcome === 'applied' || r.outcome === 'duplicate');
       if (applied) this.live.changed(ctx.orgId, fixtureId);
       this.notify.announce(batch.news);
     }
@@ -184,15 +213,19 @@ export class SyncService {
   /**
    * Refuses the batch when another phone holds the match, unless it takes over.
    * Otherwise its phone holds the match from here on, unless the batch has nothing
-   * new that takes a free match: it may only sign off, or be a repeat of the batch
-   * that finished the match.
+   * new that takes a free match: it may only sign off, be a repeat of the batch that
+   * finished the match, or have to wait because the match was called off.
    */
   private enter(batch: Batch, ops: readonly ScoringOp[], takeOver: boolean): Promise<void> {
     return batch.ctx.db.$transaction(async (tx) => {
       await lockFixture(tx, batch.fixtureId);
+      const { status } = await this.fixtureOf(tx, batch.fixtureId);
+      if (isOff(status)) return;
       if (takeOver && (await this.otherHolder(tx, batch)) !== null) return this.claim(tx, batch);
       await this.assertHolder(tx, batch);
-      const opIds = new Set(ops.filter(takesMatch).map((op) => op.opId));
+      const waits = heldIn(status);
+      const taking = ops.filter((op) => takesMatch(op) && !waits.includes(op.kind));
+      const opIds = new Set(taking.map((op) => op.opId));
       const known = await tx.scoringOp.count({
         where: { fixtureId: batch.fixtureId, opId: { in: [...opIds] } },
       });
@@ -240,6 +273,13 @@ export class SyncService {
     } catch (err) {
       if (err instanceof AlreadyAnswered) return err.result;
       if (err instanceof TakenOverException) throw err;
+      if (err instanceof Held) {
+        // An action may be about one before it, and the end of the match is about all of them.
+        // On an abandoned match, only what belongs to its end waits for each other.
+        if (!ENDING.includes(op.kind)) batch.behind = SCORING;
+        else if (batch.behind.length === 0) batch.behind = ENDING;
+        return { opId: op.opId, outcome: 'held' };
+      }
       const key = ruleBroken(err);
       if (key === null) throw err;
       return this.reject(batch, op, key);
@@ -255,10 +295,12 @@ export class SyncService {
       // Lock order: the division before the fixture. A repeated finish rolls this back.
       const bumped = op.kind === 'finish' ? await bumpDivisions(tx, [batch.divisionId]) : [];
       await lockFixture(tx, fixtureId);
+      const { status } = await this.fixtureOf(tx, fixtureId);
       // Another phone may have taken over since the batch began.
-      if (batch.scores) await this.assertHolder(tx, batch);
+      if (batch.scores && !isOff(status)) await this.assertHolder(tx, batch);
       const before = await this.findAnswer(tx, fixtureId, op.opId);
       if (before) throw new AlreadyAnswered(before);
+      if ([...heldIn(status), ...batch.behind].includes(op.kind)) throw new Held();
       // A finish earlier in the batch, or an admin, may have released the match.
       if (takesMatch(op)) await this.claim(tx, batch);
       const news = await newsOf(
@@ -344,9 +386,8 @@ export class SyncService {
         );
         return;
       case 'finish': {
-        const { status, resultSource } = await this.fixtureOf(tx, fixtureId);
+        const { resultSource } = await this.fixtureOf(tx, fixtureId);
         // An admin decided this; a phone that was offline must not undo it.
-        if (status === 'ABANDONED') throw new ConflictException({ message: FINISHED });
         if (resultSource === 'MANUAL') throw new ConflictException({ message: RESULT_ENTERED });
         return this.results.finishIn(tx, ctx, fixtureId, resultsVersion, batch.serverTime(op.at));
       }
@@ -371,10 +412,7 @@ export class SyncService {
   ): Promise<void> {
     const { ctx, fixtureId } = batch;
     const { status } = await this.fixtureOf(tx, fixtureId);
-    assertPlayable(status);
-    if (status === 'COMPLETED' || status === 'ABANDONED') {
-      throw new ConflictException({ message: FINISHED });
-    }
+    if (status === 'COMPLETED') throw new ConflictException({ message: FINISHED });
     checkPeriod(await sportDefinitionOfDivision(tx, this.registry, batch.divisionId), op.period);
     // A match at a break has started; a stopped clock that was only set has not.
     if (status === 'SCHEDULED' && (op.running || op.periodEnded)) {
@@ -399,8 +437,6 @@ export class SyncService {
     op: Extract<ScoringOp, { kind: 'void' }>,
   ): Promise<string> {
     if (op.eventId !== undefined) return op.eventId;
-    const { status } = await this.fixtureOf(tx, batch.fixtureId);
-    assertPlayable(status);
     const event = await tx.matchEvent.findFirst({
       where: { fixtureId: batch.fixtureId, clientId: op.eventOpId },
       select: { id: true },

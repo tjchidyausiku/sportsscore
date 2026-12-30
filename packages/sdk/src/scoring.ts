@@ -84,7 +84,14 @@ export interface SyncInput {
 
 export interface SyncOpResult {
   opId: string;
-  outcome: 'applied' | 'duplicate' | 'rejected';
+  /**
+   * `held`: an admin has postponed, cancelled or abandoned the match (`state.status`). Nothing
+   * was stored: keep the operation, and send it again later. It is applied once the match is
+   * reinstated. Once a clock change, a finish or a sign-off is held, send no later one of
+   * these before it; once an event or a void is held, nothing but lineups. Keep an operation
+   * with any other outcome too.
+   */
+  outcome: 'applied' | 'duplicate' | 'rejected' | 'held';
   /** Why it was rejected: an i18n key. */
   error?: string;
 }

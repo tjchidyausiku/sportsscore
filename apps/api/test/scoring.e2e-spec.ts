@@ -14,8 +14,10 @@ import {
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
+import { LivePublisher } from '../src/live/live-publisher.service';
 import { NotifyQueueService } from '../src/live/notify-queue.service';
 import { MatchStateService } from '../src/matches/match-state.service';
+import { SyncService } from '../src/scoring/sync.service';
 import { bearer, registerUser, uniqueSlug, type RegisteredUser } from './helpers';
 
 interface EventBody {
@@ -436,12 +438,11 @@ describe('Scoring: fixtures, offline pack and sync', () => {
 
     it('a rejected operation is never applied later, even once it would be allowed', async () => {
       const m = await mkMatch();
-      await setStatus(m, 'POSTPONED');
-      const o = goal(m);
-      expect(outcomes(await sync(m, [o]))).toEqual(['rejected fixtures.notPlayable']);
-      await setStatus(m, 'SCHEDULED');
-      expect(outcomes(await sync(m, [o]))).toEqual(['rejected fixtures.notPlayable']);
-      expect(await db.matchEvent.count({ where: { fixtureId: m.fixtureId } })).toBe(0);
+      const o = op('signOff', { role: 'REFEREE', name: 'R Moyo', homeScore: 1, awayScore: 0 });
+      expect(outcomes(await sync(m, [o]))).toEqual(['rejected scoring.notFinished']);
+      await sync(m, wholeMatch(m));
+      expect(outcomes(await sync(m, [o]))).toEqual(['rejected scoring.notFinished']);
+      expect(await db.matchSignOff.count({ where: { fixtureId: m.fixtureId } })).toBe(0);
     });
 
     it.each([
@@ -870,16 +871,12 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       expect(Date.parse(state.anchorAt)).toBeLessThanOrEqual(Date.now());
     });
 
-    it('a clock on a finished or abandoned match is rejected with scoring.finished', async () => {
+    it('a clock on a finished match is rejected with scoring.finished', async () => {
       const m = await mkMatch();
       await sync(m, wholeMatch(m));
       const body = await sync(m, [clock({ period: 2 })]);
       expect(outcomes(body)).toEqual(['rejected scoring.finished']);
       expect(body.state).toMatchObject({ status: 'COMPLETED', running: false });
-
-      const other = await mkMatch();
-      await setStatus(other, 'ABANDONED');
-      expect(outcomes(await sync(other, [clock()]))).toEqual(['rejected scoring.finished']);
     });
 
     it('finish does not complete a match that an admin abandoned', async () => {
@@ -888,8 +885,8 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       await setStatus(m, 'ABANDONED');
       const before = await footprint(m);
       const body = await sync(m, [op('finish')]);
-      expect(outcomes(body)).toEqual(['rejected scoring.finished']);
-      expect(body.state).toMatchObject({ status: 'ABANDONED', resultSource: null });
+      expect(outcomes(body)).toEqual(['held']);
+      expect(body.state).toMatchObject({ status: 'ABANDONED', resultSource: null, holder: null });
       expect(await footprint(m)).toMatchObject({
         status: 'ABANDONED',
         homeResult: null,
@@ -932,27 +929,6 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       }
     });
 
-    it('a postponed match rejects everything but lineups and keeps its status', async () => {
-      for (const status of ['POSTPONED', 'CANCELLED'] as const) {
-        const m = await mkMatch();
-        await setStatus(m, status);
-        const body = await sync(m, [
-          lineup(m),
-          clock(),
-          goal(m),
-          op('void', { eventId: 'x' }),
-          op('finish'),
-          signOff(),
-        ]);
-        expect(outcomes(body)).toEqual([
-          'applied',
-          ...Array.from({ length: 4 }, () => 'rejected fixtures.notPlayable'),
-          'rejected scoring.notFinished',
-        ]);
-        expect(body.state.status).toBe(status);
-      }
-    });
-
     it('takes sign-offs only of a finished match, and the same role replaces its name', async () => {
       const m = await mkMatch();
       expect(outcomes(await sync(m, [signOff()]))).toEqual(['rejected scoring.notFinished']);
@@ -980,6 +956,182 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       expect(JSON.stringify(audits)).not.toContain('Second');
       // Changing the match afterwards takes the agreement away.
       expect((await sync(m, [goal(m)])).state.signOffs).toEqual([]);
+    });
+  });
+
+  describe('sync: a match that an admin called off', () => {
+    const signed = () => [
+      signOff('HOME_CAPTAIN', 'H Dube'),
+      signOff('AWAY_CAPTAIN', 'A Phiri'),
+      signOff(),
+    ];
+    const held = (n: number) => Array.from({ length: n }, () => 'held');
+    const applied = (n: number) => Array.from({ length: n }, () => 'applied');
+
+    /** `wholeMatch` with its sign-offs arrived, once. */
+    async function expectWhole(m: Match, state: StateBody, version: number) {
+      expect(state).toMatchObject({
+        status: 'COMPLETED',
+        resultSource: 'EVENTS',
+        officialScore: { home: 1, away: 0 },
+        period: 2,
+        running: false,
+        elapsedMs: HALF,
+        holder: null,
+      });
+      expect(state.events.map((e) => e.voided)).toEqual([false, true]);
+      expect(state.signOffs.map((s) => s.name)).toEqual(['H Dube', 'A Phiri', 'R Moyo']);
+      const after = await footprint(m);
+      expect(after).toMatchObject({ homeResult: { score: 1 }, version });
+      expect(after.jobs).toBeGreaterThan(0);
+      const stat = await db.playerMatchStat.findFirstOrThrow({
+        where: { fixtureId: m.fixtureId, playerId: m.p1 },
+      });
+      expect(stat).toMatchObject({ minutesPlayed: 90, stats: { goals: 1 } });
+    }
+
+    it.each(['POSTPONED', 'CANCELLED'] as const)(
+      '%s: everything but lineups is held, and nothing of it is stored',
+      async (status) => {
+        const m = await mkMatch();
+        await setStatus(m, status);
+        const before = await footprint(m);
+        const ops = [
+          clock(),
+          goal(m),
+          goal(m, { type: 'nope' }),
+          op('void', { eventId: 'x' }),
+          op('finish'),
+          signOff(),
+        ];
+        for (let i = 0; i < 2; i++) {
+          const body = await sync(m, ops);
+          expect(body.results).toEqual(ops.map(({ opId }) => ({ opId, outcome: 'held' })));
+          expect(body.state).toMatchObject({ status, holder: null });
+        }
+        expect(await footprint(m)).toEqual(before);
+        expect(outcomes(await sync(m, [clock(), lineup(m), goal(m)]))).toEqual([
+          'held',
+          'applied',
+          'held',
+        ]);
+      },
+    );
+
+    it('a whole match that was postponed unheard arrives after Reinstate, once', async () => {
+      const m = await mkMatch();
+      await setStatus(m, 'POSTPONED');
+      const { version } = await footprint(m);
+      const ops = [...wholeMatch(m), ...signed()];
+      expect(outcomes(await sync(m, ops))).toEqual([...applied(2), ...held(ops.length - 2)]);
+      await setStatus(m, 'SCHEDULED');
+      // Its answer is lost, so the phone sends it again.
+      const rest = ops.slice(2);
+      expect(outcomes(await sync(m, rest))).toEqual(applied(rest.length));
+      const again = await sync(m, rest);
+      expect(outcomes(again)).toEqual(rest.map(() => 'duplicate'));
+      await expectWhole(m, again.state, version + 1);
+    });
+
+    it('abandoned in the second half: actions arrive at once, the clock and the end after Reinstate', async () => {
+      const m = await mkMatch();
+      const ops = [...wholeMatch(m), ...signed()];
+      const { version } = await footprint(m);
+      await sync(m, ops.slice(0, 6));
+      await setStatus(m, 'ABANDONED');
+      const rest = ops.slice(6);
+      const kept = held(5);
+      const body = await sync(m, rest);
+      expect(outcomes(body)).toEqual([...applied(2), ...kept]);
+      expect(body.state).toMatchObject({ status: 'ABANDONED', running: false });
+      expect(body.state.events).toHaveLength(2);
+      expect(outcomes(await sync(m, rest))).toEqual(['duplicate', 'duplicate', ...kept]);
+      expect((await footprint(m)).version).toBe(version);
+      await setStatus(m, 'SCHEDULED');
+      const last = await sync(m, rest);
+      expect(outcomes(last)).toEqual(['duplicate', 'duplicate', ...applied(5)]);
+      await expectWhole(m, last.state, version + 1);
+    });
+
+    it('a wrong action on an abandoned match is still refused for good', async () => {
+      const m = await mkMatch();
+      await setStatus(m, 'ABANDONED');
+      const wrong = goal(m, { type: 'nope' });
+      expect(outcomes(await sync(m, [wrong]))).toEqual(['rejected results.unknownAction']);
+      await setStatus(m, 'SCHEDULED');
+      expect(outcomes(await sync(m, [wrong]))).toEqual(['rejected results.unknownAction']);
+    });
+
+    it.each(['POSTPONED', 'ABANDONED'] as const)(
+      'reinstated in the middle of a batch (%s): nothing overtakes what was held',
+      async (status) => {
+        const m = await mkMatch();
+        await sync(m, [lineup(m)]);
+        await setStatus(m, status);
+        const first = goal(m);
+        const ops = [clock(), first, op('void', { eventOpId: first.opId }), goal(m), op('finish')];
+        const service = app.get(SyncService) as unknown as {
+          answer(...args: unknown[]): Promise<{ outcome: string }>;
+        };
+        const answer = service.answer.bind(service);
+        let calls = 0;
+        const spy = jest.spyOn(service, 'answer').mockImplementation(async (...args) => {
+          const result = await answer(...args);
+          // Once the clock was held, and for a postponed match a goal too.
+          if (++calls === 2) await setStatus(m, 'SCHEDULED');
+          return result;
+        });
+        const body = await sync(m, ops);
+        expect(outcomes(body)).toEqual(
+          status === 'POSTPONED' ? held(5) : ['held', ...applied(3), 'held'],
+        );
+        spy.mockRestore();
+        const last = await sync(m, ops);
+        expect(outcomes(last)).not.toContain('held');
+        expect(outcomes(last).join()).not.toContain('rejected');
+        expect(last.state).toMatchObject({
+          status: 'COMPLETED',
+          officialScore: { home: 1, away: 0 },
+        });
+      },
+    );
+
+    it('a second phone, while what the first one logged is held', async () => {
+      const m = await mkMatch();
+      await setStatus(m, 'POSTPONED');
+      const [a, b] = [goal(m), goal(m)];
+      expect(outcomes(await sync(m, [a]))).toEqual(['held']);
+      const other = { deviceId: 'phone-b' };
+      expect(outcomes(await sync(m, [b], { ...other, takeOver: true }))).toEqual(['held']);
+      expect((await getPack(m)).state.holder).toBeNull();
+      await setStatus(m, 'SCHEDULED');
+      // Now the first to send has the match, and the other asks, as always.
+      expect(outcomes(await sync(m, [b], other))).toEqual(['applied']);
+      expect(await refused(m, [a])).toBe('Scorer Sibanda');
+      const body = await sync(m, [a], { takeOver: true });
+      expect(outcomes(body)).toEqual(['applied']);
+      expect(body.state.homeScore).toBe(2);
+    });
+
+    it('an abandoned match is taken by a phone with actions, not by one with only its end', async () => {
+      const m = await mkMatch();
+      await setStatus(m, 'ABANDONED');
+      const end = [clock(), op('finish')];
+      expect((await sync(m, end)).state.holder).toBeNull();
+      const { state } = await sync(m, [...end, goal(m)]);
+      expect(state.holder?.deviceId).toBe('phone-a');
+      expect(await refused(m, end, { deviceId: 'phone-b' })).toBe('Scorer Sibanda');
+    });
+
+    it('announces what was applied, and nothing for what was held', async () => {
+      const m = await mkMatch();
+      const changed = jest.spyOn(app.get(LivePublisher), 'changed');
+      await setStatus(m, 'POSTPONED');
+      changed.mockClear();
+      await sync(m, [clock(), goal(m)]);
+      expect(changed).not.toHaveBeenCalled();
+      await sync(m, [clock(), lineup(m)]);
+      expect(changed).toHaveBeenCalledTimes(1);
     });
   });
 
