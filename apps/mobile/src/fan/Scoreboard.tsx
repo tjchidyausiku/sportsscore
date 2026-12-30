@@ -5,10 +5,12 @@ import { useI18n } from '@/i18n';
 import { ClockFace } from '@/scoring/ClockBar';
 import { Tag } from '@/scoring/MatchRow';
 import { TARGET, usePalette } from '@/theme';
-import { TeamBadge, Text } from '@/ui';
+import { fitNumber, TeamBadge, Text, useRoom } from '@/ui';
 import { sportOf, type Known } from './book';
 import { steadyNow } from './steady';
-import { periodWords, scoreOf, scoreWords, statusWords, teamLabel } from './words';
+import { periodWords, scoreOf, scoreWords, statusWords, teamLabel, versus } from './words';
+
+const PADDING = 12;
 
 /** Who plays, the score, the clock, and how the match stands in words. */
 export function Scoreboard({ slug, match, now }: { slug: string; match: Known; now: number }) {
@@ -20,6 +22,9 @@ export function Scoreboard({ slug, match, now }: { slug: string; match: Known; n
   const { home, away, status } = fixture;
   const live = status === 'LIVE';
   const score = scoreOf(fixture);
+  const room = useRoom() - 2 * PADDING;
+  const scoreText = score && t('fixtures.score', score);
+  const number = scoreText ? fitNumber(scoreText, 44, fontScale, room) : undefined;
   const statusText =
     statusWords(t, fixture, now) ?? (score ? t('fixtures.status.COMPLETED') : null);
   const period = periodWords(t, match);
@@ -50,9 +55,18 @@ export function Scoreboard({ slug, match, now }: { slug: string; match: Known; n
     </Pressable>
   );
   return (
-    <View style={{ gap: 12, padding: 12, borderRadius: 12, backgroundColor: c.surface }}>
+    <View style={{ gap: 12, padding: PADDING, borderRadius: 12, backgroundColor: c.surface }}>
       <View style={{ flexDirection: stacked ? 'column' : 'row', gap: 8 }}>
         {team(home)}
+        {/* The names stand here once; this is the heading of the page for a screen reader. */}
+        <Text
+          muted
+          accessibilityRole="header"
+          accessibilityLabel={versus(t, fixture)}
+          style={{ alignSelf: 'center' }}
+        >
+          {t('mobile.fixture.between')}
+        </Text>
         {team(away)}
       </View>
       {score && (
@@ -63,15 +77,10 @@ export function Scoreboard({ slug, match, now }: { slug: string; match: Known; n
           style={{ alignItems: 'center' }}
         >
           <Text
-            style={{
-              fontSize: 44,
-              lineHeight: 52,
-              fontWeight: '700',
-              textAlign: 'center',
-              fontVariant: ['tabular-nums'],
-            }}
+            {...number}
+            style={[number?.style, { fontWeight: '700', fontVariant: ['tabular-nums'] }]}
           >
-            {t('fixtures.score', score)}
+            {scoreText}
           </Text>
         </View>
       )}
@@ -94,7 +103,7 @@ export function Scoreboard({ slug, match, now }: { slug: string; match: Known; n
             />
           )}
           {period && <Text>{period}</Text>}
-          {def && clock && <ClockFace def={def} clock={clock} now={steadyNow} />}
+          {def && clock && <ClockFace def={def} clock={clock} now={steadyNow} room={room} />}
         </View>
       )}
     </View>

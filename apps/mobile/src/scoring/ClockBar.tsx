@@ -1,9 +1,9 @@
 import { clockAt, type ClockState, type NewOp } from '@ss/scoring';
 import { periodWindow, type SportDefinition } from '@ss/sport-engine';
 import { useEffect, useState } from 'react';
-import { AppState, View, type TextStyle } from 'react-native';
+import { AppState, useWindowDimensions, View, type TextStyle } from 'react-native';
 import { useI18n } from '@/i18n';
-import { Banner, Button, ConfirmSheet, Sheet, SheetSteps, Text, TextField } from '@/ui';
+import { Banner, Button, ConfirmSheet, fitNumber, Sheet, SheetSteps, Text, TextField } from '@/ui';
 import { FinishMatch } from './FinishMatch';
 import { nextPeriod } from './rules';
 import { useOnce } from './useOnce';
@@ -23,8 +23,11 @@ export function ClockFace(props: {
   now?: () => number;
   /** For a small one, in a list. */
   style?: TextStyle;
+  /** The width there is: with large text the clock grows no wider. */
+  room?: number;
 }) {
-  const { def, clock, now = Date.now, style } = props;
+  const { def, clock, now = Date.now, style, room } = props;
+  const { fontScale } = useWindowDimensions();
   const read = () => clockAt(def, clock, now()).label;
   const [, setLabel] = useState(read);
   useEffect(() => {
@@ -46,16 +49,20 @@ export function ClockFace(props: {
       subscription.remove();
     };
   }, [def, clock, now]);
+  const label = read();
+  const fit = room === undefined ? undefined : fitNumber(label, 34, fontScale, room);
   return (
     <Text
       testID="clock"
       numberOfLines={1}
+      {...fit}
       style={[
         { fontSize: 34, lineHeight: 40, fontWeight: '700', fontVariant: ['tabular-nums'] },
+        fit?.style,
         style,
       ]}
     >
-      {read()}
+      {label}
     </Text>
   );
 }

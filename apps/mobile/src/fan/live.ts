@@ -23,6 +23,8 @@ export interface LiveHubOptions {
   baseUrl: string;
   deviceCredential: DeviceCredential;
   onMatch: (match: LiveMatch) => void;
+  /** The server can be reached, maybe again. */
+  onOnline: () => void;
   /** Fetches these matches of one site. */
   fetch: (slug: string, ids: string[]) => Promise<void>;
 }
@@ -31,7 +33,8 @@ export interface LiveHubOptions {
  * The one connection for live scores. It is open only while a page on screen watches a match
  * and the app is in front. While it does not work, the matches are fetched instead.
  */
-export function createLiveHub({ baseUrl, deviceCredential, onMatch, fetch }: LiveHubOptions) {
+export function createLiveHub(options: LiveHubOptions) {
+  const { baseUrl, deviceCredential, onMatch, onOnline, fetch } = options;
   /** By the page that wants them. */
   const wanted = new Map<object, readonly Watched[]>();
   /** What the connection was told to watch: match to site. */
@@ -85,8 +88,10 @@ export function createLiveHub({ baseUrl, deviceCredential, onMatch, fetch }: Liv
       deviceCredential,
       onMatch,
       onStatus(status) {
-        if (status === 'online') stopPolling();
-        else polling ??= setInterval(() => void poll().catch(() => {}), POLL_MS);
+        if (status === 'online') {
+          stopPolling();
+          onOnline();
+        } else polling ??= setInterval(() => void poll().catch(() => {}), POLL_MS);
       },
     });
     client = own;

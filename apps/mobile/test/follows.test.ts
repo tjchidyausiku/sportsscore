@@ -296,3 +296,28 @@ it('stays as it is when a scorer signs in or out', async () => {
   expect(await fan.device.credential()).toBe('phone1.secret1');
   expect((await start()).fan.follows.state().follows).toEqual([team('t1')]);
 });
+
+it('registers and sends again on a new phone that was restored from a backup', async () => {
+  const phones = serveDevices();
+  await (await start()).fan.follows.toggle(team('t1'));
+  await settle();
+  // app.db comes along; what is only for this phone does not.
+  secure.items.clear();
+  await start();
+  await settle();
+  expect(phones.registered).toBe(2);
+  expect(phones.known.get('phone2.secret2')).toEqual([team('t1')]);
+});
+
+it('does not take an unreadable keychain at the start for a lost credential', async () => {
+  const phones = serveDevices();
+  await (await start()).fan.follows.toggle(team('t1'));
+  await settle();
+  secure.failReads = true;
+  const { fan } = await start();
+  await settle();
+  secure.failReads = false;
+  fan.connected();
+  await settle();
+  expect(phones.registered).toBe(1);
+});

@@ -1,7 +1,8 @@
+import { router } from 'expo-router';
 import { act, fireEvent, screen } from 'expo-router/testing-library';
 import { Dimensions, StyleSheet } from 'react-native';
 import { boot } from '@/boot';
-import { live, network } from './fakes';
+import { appState, live, network } from './fakes';
 import {
   ended,
   goal,
@@ -179,6 +180,78 @@ describe('Home', () => {
     await pull();
     expect(cards()).toHaveLength(6);
     expect(screen.queryByText(/could not be updated/)).toBeNull();
+  });
+
+  const outage = () => {
+    const routes = [LISTS, 'GET /public/sites/*', 'GET /public/sites/*/competitions'];
+    const normal = routes.map((route) => [route, network.routes.get(route)!] as const);
+    for (const route of routes) network.on(route, { status: 503 });
+    return () => normal.forEach(([route, answer]) => network.on(route, answer));
+  };
+
+  it('recovers at once when the connection returns, however recent the last try', async () => {
+    await following(league('harare'));
+    const repair = outage();
+    await open('/');
+    expect(screen.getByText('Not on this phone yet')).toBeOnTheScreen();
+    repair();
+    await act(async () => network.change({ isConnected: false }));
+    await act(async () => network.change({ isConnected: true }));
+    await later(0);
+    expect(cards()).toHaveLength(5);
+  });
+
+  it('recovers when the socket is back, though the network of the phone never changed', async () => {
+    await following(league('harare'));
+    await open('/');
+    const repair = outage();
+    await pull();
+    await act(async () => live.socket().status('offline'));
+    await later(6 * 60_000);
+    expect(screen.getByText(/could not be updated/)).toBeOnTheScreen();
+    repair();
+    await act(async () => live.socket().status('online'));
+    await later(5000);
+    expect(screen.queryByText(/could not be updated/)).toBeNull();
+  });
+
+  it('tries again by itself, with growing pauses, and only in front', async () => {
+    await following(teamOf('byo', 't-milton'));
+    const repair = outage();
+    await open('/');
+    const tries = () => network.requests.length;
+    const after = [];
+    for (let minute = 0; minute < 10; minute += 1) {
+      const before = tries();
+      await later(60_000);
+      after.push(tries() - before);
+    }
+    // Three requests a try: often at first, then no more than one try a minute.
+    expect(after[0]).toBeGreaterThanOrEqual(6);
+    expect(Math.max(...after.slice(4))).toBeLessThanOrEqual(6);
+    await act(async () => appState.change('background'));
+    const before = tries();
+    await later(10 * 60_000);
+    expect(tries()).toBe(before);
+    repair();
+    await act(async () => appState.change('active'));
+    await later(0);
+    expect(cards()).toHaveLength(1);
+  });
+
+  it('never says "No matches yet" for what it could not ask', async () => {
+    await following(teamOf('byo', 't-milton'));
+    // Another page was told to be quiet, so Home does not even ask.
+    network.on('GET /public/sites/*/teams/*', { status: 429, body: { message: 'rate.limited' } });
+    await open('/team/byo/t-falcon');
+    network.requests.length = 0;
+    await act(async () => router.back());
+    await later(0);
+    expect(network.requests).toEqual([]);
+    expect(screen.queryByText('No matches yet')).toBeNull();
+    expect(button('Try again')).toBeOnTheScreen();
+    await later(75_000);
+    expect(cards()).toHaveLength(1);
   });
 
   it('tries again by itself what failed, also the name of an organisation', async () => {
@@ -413,16 +486,57 @@ describe('an organisation', () => {
   const TABLE = 'GET /public/sites/*/divisions/*/standings';
   const BOARDS = 'GET /public/sites/*/divisions/*/leaders';
 
-  it('follows its competitions one by one', async () => {
+  const list = () => boot().then(({ fan }) => fan.follows.state().follows);
+
+  it('follows its competitions one by one, in a sheet that is out of the way', async () => {
     harare.competitions = TWO;
     serveDevices();
     await open('/org/harare');
+    expect(screen.queryAllByRole('checkbox')).toEqual([]);
     await press('Follow Harare League');
-    const { fan } = await boot();
-    expect(fan.follows.state().follows).toEqual([league('harare', 'c1'), league('harare', 'c2')]);
-    await fireEvent.press(screen.getByRole('checkbox', { name: 'Cup' }));
-    await later(1000);
-    expect((await boot()).fan.follows.state().follows).toEqual([league('harare', 'c1')]);
+    await later(500);
+    const tick = async (name: string) => {
+      await fireEvent.press(screen.getByRole('checkbox', { name }));
+      await later(1000);
+    };
+    await tick('All competitions');
+    expect(await list()).toEqual([league('harare', 'c1'), league('harare', 'c2')]);
+    await tick('Cup');
+    expect(await list()).toEqual([league('harare', 'c1')]);
+    await press('Close');
+    expect(screen.getByText('Following 1 of 2')).toBeOnTheScreen();
+    expect(screen.queryAllByRole('checkbox')).toEqual([]);
+  });
+
+  it('follows the only competition with one tap', async () => {
+    serveDevices();
+    await open('/org/harare');
+    await press('Follow Harare League');
+    expect(await list()).toEqual([league('harare', 'c1')]);
+  });
+
+  it.each([
+    [320, 1, '25%'],
+    [390, 1.2, '25%'],
+    [320, 1.4, '50%'],
+    [320, 3.1, '100%'],
+  ])('at %s points and text size %s a section takes %s of the row', async (width, scale, share) => {
+    const size = jest.spyOn(Dimensions, 'get');
+    size.mockReturnValue({ width, height: 844, scale: 3, fontScale: scale });
+    await open('/org/harare');
+    for (const name of ['Matches', 'Tables', 'Leaders', 'News']) {
+      const style = screen.getByRole('radio', { name }).props.style as object;
+      expect(StyleSheet.flatten(style)).toMatchObject({ width: share, minHeight: 48 });
+    }
+    size.mockRestore();
+  });
+
+  it('has its tagline in short at the top, and all about it at the end', async () => {
+    harare.site = { ...harare.site, tagline: 'Since 1980', about: 'All of our story.' };
+    await open('/org/harare');
+    expect(screen.getByText('League · Since 1980')).toBeOnTheScreen();
+    expect(headings().at(-1)).toBe('About');
+    expect(screen.getByText('All of our story.')).toBeOnTheScreen();
   });
 
   it('says in words that 200 is the most', async () => {
@@ -492,6 +606,11 @@ describe('an organisation', () => {
     expect(button(/^1, Dynamos/)).toBeOnTheScreen();
     await press(/^Season and division: Premier, Division One, 2026\/27/);
     await later(500);
+    // By sight too, and not by colour alone: a tick, as the other lists of the app have.
+    const ticks = (name: RegExp) =>
+      screen.getByRole('radio', { name }).queryAll((e) => e.props.accessibilityElementsHidden)
+        .length;
+    expect([ticks(/Division One, 2026/), ticks(/Division Two/), ticks(/2025/)]).toEqual([1, 0, 0]);
     await choose(/2025\/26/);
     expect(button(/^1, Champions/)).toBeOnTheScreen();
   });
@@ -537,6 +656,28 @@ describe('an organisation', () => {
     expect(screen.getByText(/Wed 23 Dec/)).toBeOnTheScreen();
     await press(/^The park reopens/);
     expect(pathname()).toBe('/news/harare/reopens');
+  });
+});
+
+describe('titles', () => {
+  it('stay whole at the largest text size', async () => {
+    const size = jest.spyOn(Dimensions, 'get');
+    size.mockReturnValue({ width: 320, height: 568, scale: 2, fontScale: 3.1 });
+    await open('/team/harare/t-dynamos');
+    const title = screen.getByRole('header', { name: 'Dynamos' });
+    const style = StyleSheet.flatten(title.props.style) as { fontSize: number };
+    expect(title.props.allowFontScaling).toBe(false);
+    expect(style.fontSize).toBeCloseTo(24 * 1.6);
+    await act(async () => router.back());
+    // The title in the bar, which is 44 high, and the label of the tab.
+    const texts = screen.getAllByText('Home').map(({ props }) => ({
+      scaled: props.allowFontScaling as boolean,
+      ...(StyleSheet.flatten(props.style as never) as { fontSize: number; fontWeight: string }),
+    }));
+    const bar = texts.find(({ fontWeight }) => fontWeight === '700');
+    expect(bar?.scaled).toBe(false);
+    expect(bar?.fontSize).toBeCloseTo(24 * 1.3);
+    size.mockRestore();
   });
 });
 

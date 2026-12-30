@@ -19,6 +19,7 @@ import { steadyNow } from './steady';
 import { useFollows } from './useFollows';
 import { dueOf, useWatched } from './useLive';
 import { useNow } from './useNow';
+import { useRetry } from './useRetry';
 
 /** Coming back to Home asks again only after this long, */
 const FRESH_MS = 60_000;
@@ -48,7 +49,7 @@ export interface HomeView {
 }
 
 export function useHome(): HomeView {
-  const { data, site, onWake } = useFan();
+  const { data, site, onWake, inFront } = useFan();
   const { follows, hidden } = useFollows();
   const version = useSyncExternalStore(data.subscribe, data.version);
   const now = useNow();
@@ -144,11 +145,17 @@ export function useHome(): HomeView {
     const { sites: before, at } = last.current;
     if (before !== sites || steadyNow() - at > FRESH_MS) void update('stale');
   }, [sites, update]);
+  /** Whether something could not be updated, for what is not drawn. */
+  const hasFailed = useRef(false);
   useFocusEffect(
     useCallback(() => {
       lookAgain();
-      return onWake(lookAgain);
-    }, [lookAgain, onWake]),
+      return onWake((why) => {
+        if (why === 'server') return;
+        if (hasFailed.current) void update('retry');
+        else lookAgain();
+      });
+    }, [lookAgain, update, onWake]),
   );
 
   const view = useMemo(() => {
@@ -176,11 +183,18 @@ export function useHome(): HomeView {
 
   // Home that stays open: what failed is tried again, and the rest does not grow old.
   const { failed } = view;
+  useEffect(() => {
+    hasFailed.current = failed;
+  }, [failed]);
+  useRetry(
+    failed,
+    useCallback(() => update('retry'), [update]),
+  );
   useFocusEffect(
     useCallback(() => {
-      if (now === 0 || data.quiet()) return;
-      if (steadyNow() - last.current.at > (failed ? FRESH_MS : RENEW_MS)) lookAgain();
-    }, [now, failed, data, lookAgain]),
+      const old = now > 0 && steadyNow() - last.current.at > RENEW_MS;
+      if (old && inFront()) lookAgain();
+    }, [now, inFront, lookAgain]),
   );
   useEffect(
     () => () => {

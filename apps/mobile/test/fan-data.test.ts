@@ -31,7 +31,7 @@ type Fan = Awaited<ReturnType<typeof start>>;
 const loadMatch = (fan: Fan) => fan.data.load(KEY, () => fan.site('harare').fixture('f1'), 'pull');
 const shown = (data: FanData) => data.newest(GAME).fixture;
 const rows = () =>
-  disk.raw('app.db').prepare('SELECT key, value FROM fan_cache ORDER BY key').all() as {
+  disk.raw('app.db').prepare('SELECT key, value FROM fan_answers ORDER BY key').all() as {
     key: string;
     value: string;
   }[];
@@ -162,12 +162,69 @@ describe('what the phone keeps', () => {
     expect(fan.data.entry(KEY).data).toBeNull();
   });
 
+  it('writes no player into a list, also not after the site stopped showing players', async () => {
+    const other = match('f2', 'Ngezi', 'Triangle', '2026-12-23T11:55:00.000Z');
+    const sites = serveSites({
+      site: site('harare', 'Harare League'),
+      fixtures: [GAME, other],
+      matches: { f2: { timeline: [goal(9, 'home', 'Tino Banda')] } },
+    });
+    const fan = await start();
+    const LIST = 'fixtures/harare/all/upcoming';
+    const list = () => rows().find(({ key }) => key === LIST)?.value;
+    await fan.data.load(LIST, () => fan.site('harare').fixtures({ view: 'upcoming' }), 'pull');
+    await fan.data.load('match/harare/f2', () => fan.site('harare').fixture('f2'), 'pull');
+    // A field that a later server adds does not slip in either.
+    const more = { ...playing(GAME, [1, 0], 2), scorers: ['Farai Moyo'] };
+    fan.data.message(message('harare', more, [goal(3, 'home', 'Rudo Dube')]));
+    await later(2000);
+    expect(list()).toContain('"revision":2');
+    expect(list()).not.toMatch(/Tino Banda|Rudo Dube|Farai Moyo|timeline|lineups/);
+
+    await later(10 * 60_000);
+    sites[0]!.site = site('harare', 'Harare League', { showPlayers: false });
+    await fan.data.load('site/harare', () => fan.site('harare').get(), 'pull');
+    fan.data.message(message('harare', playing(GAME, [2, 0], 3)));
+    await later(2000);
+    expect(disk.dump()).not.toMatch(/Tino Banda|Rudo Dube|Farai Moyo/);
+  });
+
+  it('deletes what an earlier version of the app kept', async () => {
+    await start();
+    disk
+      .raw('app.db')
+      .exec(
+        "CREATE TABLE IF NOT EXISTS fan_cache (value TEXT); INSERT INTO fan_cache (value) VALUES ('Tino Banda')",
+      );
+    await start();
+    expect(disk.dump()).not.toContain('Tino Banda');
+  });
+
+  it.each([
+    ['news/harare', { items: [{ slug: 'a', title: 'A', excerpt: '' }], nextCursor: null }],
+    ['post/harare/a', { slug: 'a', title: 'A', body: 'B' }],
+  ])('refuses an answer with a date that cannot be written: %s', async (key, answer) => {
+    const fan = await start();
+    for (const publishedAt of ['soon', '', '+275760-09-13T00:00:00Z', '2026-13-45T00:00:00Z', 7]) {
+      const bad =
+        'items' in answer
+          ? { ...answer, items: [{ ...answer.items[0], publishedAt }] }
+          : { ...answer, publishedAt };
+      await fan.data.load(key, () => Promise.resolve(bad), 'pull');
+      expect(fan.data.entry(key)).toMatchObject({ data: null, failure: 'unreachable' });
+    }
+    expect(rows()).toEqual([]);
+    const badGame = { ...GAME, kickoffAt: '+275760-09-13T00:00:00Z' };
+    await fan.data.load(KEY, () => Promise.resolve(whole(badGame)), 'pull');
+    expect(fan.data.entry(KEY).data).toBeNull();
+  });
+
   it('counts damaged rows as none', async () => {
     serveSites({ site: site('harare', 'Harare League'), fixtures: [GAME] });
     await loadMatch(await start());
     const db = disk.raw('app.db');
     for (const value of ['{"id":', '7', '{"id":"f1"}', '{"id":"f1","timeline":[null]}', 'null']) {
-      db.prepare('UPDATE fan_cache SET value = ?').run(value);
+      db.prepare('UPDATE fan_answers SET value = ?').run(value);
       const fan = await start();
       await fan.data.read(KEY);
       expect(fan.data.entry(KEY).data).toBeNull();
@@ -177,7 +234,7 @@ describe('what the phone keeps', () => {
   it('is limited: the oldest unused goes first, what is followed last', async () => {
     const cache = await openFanCache(disk.open('limit.db'), () => new Set(['mine']));
     const keys = () =>
-      (disk.raw('limit.db').prepare('SELECT key FROM fan_cache').all() as { key: string }[]).map(
+      (disk.raw('limit.db').prepare('SELECT key FROM fan_answers').all() as { key: string }[]).map(
         (row) => row.key,
       );
     await cache.write('match/mine/f0', {}, 1);
@@ -197,7 +254,7 @@ describe('what the phone keeps', () => {
     await cache.write('match/other/big2', 'x'.repeat(MAX_CHARS / 4), 1);
     const { size } = disk
       .raw('limit.db')
-      .prepare('SELECT SUM(LENGTH(value)) AS size FROM fan_cache')
+      .prepare('SELECT SUM(LENGTH(value)) AS size FROM fan_answers')
       .get() as { size: number };
     expect(size).toBeLessThanOrEqual(MAX_CHARS);
   });
@@ -205,7 +262,7 @@ describe('what the phone keeps', () => {
   it('does not stop anything when it cannot be written', async () => {
     serveSites({ site: site('harare', 'Harare League'), fixtures: [GAME] });
     const fan = await start();
-    disk.broken = /fan_cache/;
+    disk.broken = /fan_answers/;
     await loadMatch(fan);
     expect(fan.data.entry<PublicMatch>(KEY).data?.id).toBe('f1');
   });
@@ -271,6 +328,16 @@ it('asks nothing by itself for a minute after "too many requests"', async () => 
   await later(31_000);
   await ask();
   expect(network.requests).toHaveLength(2);
+});
+
+it('says that it could not ask, when the server wants quiet', async () => {
+  serveSites({ site: site('harare', 'Harare League'), fixtures: [GAME] });
+  network.on('GET /public/sites/*', { status: 429, body: { message: 'rate.limited' } });
+  const fan = await start();
+  await fan.data.load('site/harare', () => fan.site('harare').get(), 'stale');
+  await fan.data.load(KEY, () => fan.site('harare').fixture('f1'), 'stale');
+  expect(network.requests).toHaveLength(1);
+  expect(fan.data.entry(KEY)).toMatchObject({ data: null, failure: 'unreachable' });
 });
 
 it('asks once when two pages want the same', async () => {

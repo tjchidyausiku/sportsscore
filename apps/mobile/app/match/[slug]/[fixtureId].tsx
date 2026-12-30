@@ -62,9 +62,6 @@ export default function MatchPage() {
 
   return (
     <Screen refreshControl={pull}>
-      <Text kind="title" accessibilityRole="header">
-        {versus(t, fixture)}
-      </Text>
       <Freshness since={staleSince([site, match])} />
       <Scoreboard slug={slug} match={known} now={now} />
       <Facts {...{ fixture, timezone, now, org: site.data.name }} />

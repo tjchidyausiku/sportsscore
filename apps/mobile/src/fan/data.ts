@@ -10,7 +10,7 @@ import { noAnswer } from '@/api/http';
 import { createBook, isNewer, type Known } from './book';
 import type { FanCache } from './cache';
 import { keys, kindOf, NAMING, slugOf } from './keys';
-import { fits, isDetail, isFixture } from './shapes';
+import { fits, isDetail, isFixture, plainFixture } from './shapes';
 import { steadyNow } from './steady';
 
 /** Something asked for so recently is not asked for again; the API's answers hold as long. */
@@ -45,10 +45,11 @@ const EMPTY: Entry = { data: null, at: null, failure: null, loading: false };
 
 /**
  * - `stale`: unless it was asked for just now, or the server wants quiet.
+ * - `retry`: as `stale`, but also what failed just now.
  * - `poll`: unless the server wants quiet.
  * - `pull`: in any case; somebody asked for it.
  */
-export type How = 'stale' | 'poll' | 'pull';
+export type How = 'stale' | 'retry' | 'poll' | 'pull';
 
 interface Held {
   entry: Entry;
@@ -151,7 +152,7 @@ export function createFanData({ cache, onGone, onSeen }: FanDataOptions) {
     if (kindOf(key) === 'fixtures') {
       // Without a connection the list is all there is, so it is saved with the latest scores.
       const page = data as Page<PublicFixture>;
-      data = { ...page, items: page.items.map((f) => book.get(f.id)?.fixture ?? f) };
+      data = { ...page, items: page.items.map((f) => book.get(f.id)?.fixture ?? plainFixture(f)) };
     }
     void cache.write(key, data, at);
   }
@@ -258,9 +259,15 @@ export function createFanData({ cache, onGone, onSeen }: FanDataOptions) {
       await read(key);
       const own = held(key);
       if (own.running) return own.running;
-      const wait = own.entry.failure === 'unreachable' ? RETRY_MS : FRESH_MS;
-      if (how === 'stale' && steadyNow() - own.triedAt < wait) return;
-      if (how !== 'pull' && steadyNow() < quietUntil) return;
+      const failed = own.entry.failure === 'unreachable';
+      const wait = !failed ? FRESH_MS : how === 'retry' ? 0 : RETRY_MS;
+      const since = steadyNow() - own.triedAt;
+      if ((how === 'stale' || how === 'retry') && since < wait) return;
+      if (how !== 'pull' && steadyNow() < quietUntil) {
+        // As if it had been asked for: the page says so, and it is tried again later.
+        if (own.entry.failure === null) change(key, { failure: 'unreachable' });
+        return;
+      }
       own.running = ask(key, question);
       return own.running;
     },
@@ -275,8 +282,8 @@ export function createFanData({ cache, onGone, onSeen }: FanDataOptions) {
       for (const fixture of fixtures) book.take(slug, fixture, order, false);
       tell();
     },
-    /** Whether the server wants to be left alone for a while. */
-    quiet: (): boolean => steadyNow() < quietUntil,
+    /** For how long the server still wants to be left alone; 0 when it does not. */
+    quietFor: (): number => Math.max(0, quietUntil - steadyNow()),
     /** A live message. */
     message(live: LiveMatch): void {
       const { slug, fixture, lineups, timeline } = live;
@@ -296,7 +303,9 @@ export function createFanData({ cache, onGone, onSeen }: FanDataOptions) {
           // So that the list is right without a connection too. It stays as old as it is.
           const page = data as Page<PublicFixture>;
           if (!page.items.some(({ id }) => id === fixture.id)) continue;
-          const items = page.items.map((item) => (item.id === fixture.id ? fixture : item));
+          const items = page.items.map((item) =>
+            item.id === fixture.id ? plainFixture(fixture) : item,
+          );
           own.entry = { ...own.entry, data: { ...page, items } };
         } else continue;
         unsaved.add(key);

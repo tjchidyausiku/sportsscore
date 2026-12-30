@@ -16,6 +16,13 @@ const SINGLE = 3;
 
 export type SiteApi = ReturnType<ReturnType<typeof createPublicClient>['site']>;
 
+/**
+ * - `front`: the app is on screen again.
+ * - `network`: the phone has another connection, or one again.
+ * - `server`: the live connection works. All phones hear that at once when a server returns.
+ */
+export type Wake = 'front' | 'network' | 'server';
+
 /** The half of the app that needs no account. */
 export interface Fan {
   device: FanDevice;
@@ -32,8 +39,9 @@ export interface Fan {
   front(): void;
   /** The phone has another network, or one again. */
   connected(): void;
-  /** Tells a page that it may be worth asking again: in front again, or connected. */
-  onWake(listener: () => void): () => void;
+  /** Tells a page that it may be worth asking again. */
+  onWake(listener: (why: Wake) => void): () => void;
+  inFront(): boolean;
 }
 
 export interface FanOptions {
@@ -46,9 +54,9 @@ export interface FanOptions {
 export async function openFan({ db, kv, baseUrl }: FanOptions): Promise<Fan> {
   let locale: Locale = 'en';
   let isBack = false;
-  const wakes = new Set<() => void>();
-  const wake = (): void => {
-    for (const listener of [...wakes]) listener();
+  const wakes = new Set<(why: Wake) => void>();
+  const wake = (why: Wake): void => {
+    for (const listener of [...wakes]) listener(why);
   };
 
   const device = createFanDevice({
@@ -93,6 +101,7 @@ export async function openFan({ db, kv, baseUrl }: FanOptions): Promise<Fan> {
     baseUrl,
     deviceCredential: device.credential,
     onMatch: data.message,
+    onOnline: () => wake('server'),
     fetch: fetchLive,
   });
 
@@ -125,13 +134,14 @@ export async function openFan({ db, kv, baseUrl }: FanOptions): Promise<Fan> {
       live.toFront();
       void device.retrySaving();
       follows.retry();
-      wake();
+      wake('front');
     },
     connected() {
       live.renew();
       follows.retry();
-      wake();
+      wake('network');
     },
+    inFront: () => !isBack,
     onWake(listener) {
       wakes.add(listener);
       return () => wakes.delete(listener);

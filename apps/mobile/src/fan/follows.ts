@@ -172,9 +172,17 @@ export async function openFollows(kv: KeyValue, device: FanDevice): Promise<Foll
     },
     start() {
       void (async () => {
+        // A keychain that cannot be read now says nothing.
+        const known = await device.credential().then(
+          (credential) => credential !== null,
+          () => null,
+        );
         // iOS keeps the credential of an app that was deleted. The server then still has the
-        // list of before, and would notify of what this phone does not follow.
-        const again = found === null && (await device.credential()) !== null;
+        // list of before, and would notify of what this phone does not follow. The other way
+        // round, a phone restored from a backup has the list, but the server does not know it.
+        const reinstalled = found === null && known === true;
+        const restored = now.follows.length > 0 && known === false;
+        const again = reinstalled || restored;
         if (again || now.partly) {
           await update((from) => ({ ...from, sent: false, partly: false }), false);
         }

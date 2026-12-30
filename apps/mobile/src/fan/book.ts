@@ -2,6 +2,7 @@ import { clockAt, type ClockState } from '@ss/scoring';
 import type { PublicFixture } from '@ss/sdk';
 import { periodWindow, type SportDefinition } from '@ss/sport-engine';
 import { SPORTS } from '@ss/sports';
+import { plainFixture } from './shapes';
 import { steadyNow } from './steady';
 
 /** A match as last known, whichever answer or message told it. */
@@ -56,7 +57,8 @@ export function createBook() {
   return {
     get: (id: string): Known | undefined => all.get(id),
     /** False when something newer is known already. */
-    take(slug: string, fixture: PublicFixture, order: number, kept: boolean): boolean {
+    take(slug: string, told: PublicFixture, order: number, kept: boolean): boolean {
+      const fixture = plainFixture(told);
       const old = all.get(fixture.id);
       const { revision, live } = fixture;
       if (

@@ -1,7 +1,11 @@
 import { Text as NativeText, type TextProps } from 'react-native';
 import { usePalette } from '@/theme';
 
-/** Follows the size of text chosen on the phone, without a limit. */
+/**
+ * Text follows the size chosen on the phone without a limit. Headings are large already: they
+ * stop growing before a single one fills the screen, or its words break.
+ */
+const MOST = { title: 1.6, heading: 2, strong: undefined, body: undefined, small: undefined };
 const styles = {
   title: { fontSize: 24, lineHeight: 30, fontWeight: '700' },
   heading: { fontSize: 18, lineHeight: 24, fontWeight: '700' },
@@ -20,6 +24,7 @@ export function Text({
   const c = usePalette();
   return (
     <NativeText
+      maxFontSizeMultiplier={MOST[kind]}
       {...rest}
       style={[styles[kind], { color: color ?? (muted ? c.muted : c.text) }, style]}
     />

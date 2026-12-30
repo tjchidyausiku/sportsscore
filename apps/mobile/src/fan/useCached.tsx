@@ -2,6 +2,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useFan } from '@/AppProvider';
 import type { Failure, How } from './data';
+import { useRetry } from './useRetry';
 
 export interface Cached<T> {
   data: T | null;
@@ -17,7 +18,7 @@ export interface Cached<T> {
 /**
  * What the phone kept under `key` (see keys.ts) at once, then what `load` gives. It is asked
  * for again when the page is opened again, when the app comes to the front and when the
- * connection returns, unless that was just now. A null key asks for nothing.
+ * connection returns, unless that was just now; and by itself while it fails. A null key asks for nothing.
  */
 export function useCached<T>(key: string | null, load: () => Promise<T>): Cached<T> {
   const { data, onWake } = useFan();
@@ -27,16 +28,23 @@ export function useCached<T>(key: string | null, load: () => Promise<T>): Cached
     latest.current = load;
   });
   const ask = useCallback(
-    (how: How) => {
-      if (key !== null) void data.load(key, () => latest.current(), how);
+    async (how: How) => {
+      if (key !== null) await data.load(key, () => latest.current(), how);
     },
     [data, key],
   );
   useFocusEffect(
     useCallback(() => {
-      ask('stale');
-      return onWake(() => ask('stale'));
+      void ask('stale');
+      return onWake((why) => {
+        // What has not failed is live, or as good as before.
+        if (why !== 'server') void ask('retry');
+      });
     }, [ask, onWake]),
+  );
+  useRetry(
+    entry.failure === 'unreachable',
+    useCallback(() => ask('retry'), [ask]),
   );
   return useMemo(
     () => ({
@@ -45,7 +53,7 @@ export function useCached<T>(key: string | null, load: () => Promise<T>): Cached
         entry.failure === 'unreachable' && entry.data !== null && entry.at !== null
           ? new Date(entry.at)
           : null,
-      refresh: () => ask('pull'),
+      refresh: () => void ask('pull'),
       failure: entry.failure,
       loading: entry.loading,
     }),

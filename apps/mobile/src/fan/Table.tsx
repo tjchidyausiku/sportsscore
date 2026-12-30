@@ -6,7 +6,6 @@ import { Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { TARGET, usePalette } from '@/theme';
 import { ListRow, Text } from '@/ui';
-import { Choice } from './Choice';
 import { teamLabel, word } from './words';
 
 const POINTS = 'PTS';
@@ -45,12 +44,17 @@ function changesOf(t: Translator, { adjustments, columns }: PublicStandings, tea
  * The table of a division. The names stay while the numbers scroll sideways; with large text
  * the numbers are written out below each name. A screen reader gets a whole row at once.
  */
-export function Table({ slug, standings }: { slug: string; standings: PublicStandings }) {
+export function Table(props: {
+  slug: string;
+  standings: PublicStandings;
+  /** Which matches count. */
+  view: keyof StandingsTables;
+}) {
+  const { slug, standings, view } = props;
   const { t } = useI18n();
   const c = usePalette();
   const router = useRouter();
   const { width, fontScale } = useWindowDimensions();
-  const [view, setView] = useState<keyof StandingsTables>('overall');
   /** A name can take several lines; the numbers beside it are as high. */
   const [heights, setHeights] = useState<Record<string, number>>({});
   const { columns, tables, teams } = standings;
@@ -87,16 +91,6 @@ export function Table({ slug, standings }: { slug: string; standings: PublicStan
 
   return (
     <View style={{ gap: 12 }}>
-      <Choice
-        label={t('mobile.org.whichTable')}
-        value={view}
-        onChange={setView}
-        options={[
-          { key: 'overall', label: t('standings.overall') },
-          { key: 'home', label: t('standings.home') },
-          { key: 'away', label: t('standings.away') },
-        ]}
-      />
       {rows.length === 0 && (
         <Text muted>{t(tables ? 'standings.empty' : 'standings.noTable')}</Text>
       )}
@@ -118,7 +112,7 @@ export function Table({ slug, standings }: { slug: string; standings: PublicStan
           <View style={{ flexDirection: 'row' }}>
             <View style={{ width: Math.min(width * 0.5, 280) }}>
               <View {...measured('head')} style={[line, { justifyContent: 'flex-end' }]}>
-                <Text kind="small" muted style={{ paddingVertical: 8 }}>
+                <Text kind="small" muted style={{ paddingVertical: 4 }}>
                   {t('standings.team')}
                 </Text>
               </View>
@@ -166,7 +160,7 @@ export function Table({ slug, standings }: { slug: string; standings: PublicStan
               {columns.map(({ key }, i) => (
                 <View key={key}>
                   <View style={[line, cell, { height: heights.head, justifyContent: 'flex-end' }]}>
-                    <Text kind="small" muted style={{ ...numbers, paddingVertical: 8 }}>
+                    <Text kind="small" muted style={{ ...numbers, paddingVertical: 4 }}>
                       {key}
                     </Text>
                   </View>

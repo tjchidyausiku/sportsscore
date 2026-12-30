@@ -1,8 +1,7 @@
 import type { PublicCompetition } from '@ss/sdk';
-import { useState } from 'react';
-import { View } from 'react-native';
 import { useI18n } from '@/i18n';
-import { Button, ListRow, Sheet, Text } from '@/ui';
+import { Text } from '@/ui';
+import { Pick } from './Pick';
 
 export interface DivisionOption {
   id: string;
@@ -22,6 +21,8 @@ export function divisionsOf(competitions: readonly PublicCompetition[]): Divisio
   return [...all.filter(({ current }) => current), ...all.filter(({ current }) => !current)];
 }
 
+const ALL = '';
+
 /** Chooses the season and division; null for all of them, where that is possible. */
 export function DivisionPicker(props: {
   options: DivisionOption[];
@@ -32,41 +33,26 @@ export function DivisionPicker(props: {
 }) {
   const { options, value, onChange, all = false } = props;
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  const nameOf = ({ competition, division, season }: DivisionOption) =>
-    t('mobile.org.divisionSeason', { competition, division, season });
-  const chosen = options.find(({ id }) => id === value);
-  const name = chosen ? nameOf(chosen) : t('mobile.org.allDivisions');
-  // Nothing to choose from: it only says what is shown.
-  if (options.length < 2) return chosen ? <Text muted>{name}</Text> : null;
-  const row = (id: string | null, title: string) => (
-    <ListRow
-      key={id ?? 'all'}
-      title={title}
-      checked={id === value}
-      onPress={() => {
-        setOpen(false);
-        onChange(id);
-      }}
-    />
-  );
+  const named = options.map(({ id, competition, division, season }) => ({
+    key: id,
+    label: t('mobile.org.divisionSeason', { competition, division, season }),
+  }));
+  if (named.length < 2) {
+    // Nothing to choose from: it only says what is shown.
+    const only = all ? undefined : named[0];
+    return only ? (
+      <Text kind="small" muted style={{ flex: 1, minWidth: 130 }}>
+        {only.label}
+      </Text>
+    ) : null;
+  }
   return (
-    <View>
-      <Button
-        kind="secondary"
-        label={name}
-        accessibilityLabel={t('mobile.org.choose', { name })}
-        onPress={() => setOpen(true)}
-      />
-      {open && (
-        <Sheet title={t('mobile.org.chooseTitle')} onClose={() => setOpen(false)}>
-          <View accessibilityRole="radiogroup">
-            {all && row(null, t('mobile.org.allDivisions'))}
-            {options.map((option) => row(option.id, nameOf(option)))}
-          </View>
-          <Button kind="secondary" label={t('common.cancel')} onPress={() => setOpen(false)} />
-        </Sheet>
-      )}
-    </View>
+    <Pick
+      title={t('mobile.org.chooseTitle')}
+      options={[...(all ? [{ key: ALL, label: t('mobile.org.allDivisions') }] : []), ...named]}
+      value={value ?? ALL}
+      onChange={(id) => onChange(id === ALL ? null : id)}
+      basis={130}
+    />
   );
 }

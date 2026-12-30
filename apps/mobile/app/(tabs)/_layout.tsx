@@ -12,6 +12,8 @@ const TABS: { name: string; label: string; icon: IconName; chosen: IconName }[] 
   { name: 'settings', label: 'mobile.tabs.settings', icon: 'settings-outline', chosen: 'settings' },
 ];
 
+const TITLE = 24;
+const MAX_TITLE_SCALE = 1.3;
 const LABEL = 13;
 /** Beyond this the four labels no longer fit beside each other. */
 const MAX_SCALE = 1.6;
@@ -21,9 +23,11 @@ const BAR = 49;
 export default function TabsLayout() {
   const { t } = useI18n();
   const c = usePalette();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width, height } = useWindowDimensions();
   const { bottom } = useSafeAreaInsets();
   const label = LABEL * Math.min(Math.max(fontScale, 1), MAX_SCALE);
+  // iOS makes the title bar 44 high, and 32 in landscape.
+  const title = TITLE * Math.min(Math.max(fontScale, 1), width > height ? 1 : MAX_TITLE_SCALE);
   return (
     <Tabs
       screenOptions={{
@@ -33,7 +37,8 @@ export default function TabsLayout() {
         tabBarAllowFontScaling: false,
         tabBarLabelStyle: { fontSize: label, fontWeight: '600' },
         tabBarStyle: { height: BAR + Math.ceil((label - LABEL) * 1.4) + bottom },
-        headerTitleStyle: { fontSize: 24, fontWeight: '700' },
+        headerTitleAllowFontScaling: false,
+        headerTitleStyle: { fontSize: title, fontWeight: '700' },
         headerTitleAlign: 'left',
       }}
     >

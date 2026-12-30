@@ -1,11 +1,16 @@
 import type { Follow, PublicCompetition } from '@ss/sdk';
+import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { TARGET, usePalette } from '@/theme';
-import { Banner, Button, Icon, Text } from '@/ui';
+import { Banner, Button, Icon, Sheet, Text } from '@/ui';
+import { FollowButton } from './FollowButton';
 import { useFollowing } from './useFollowing';
 
-/** An organisation is followed by its competitions: all of them, or some. */
+/**
+ * An organisation is followed by its competitions. The only one is followed at once; of several
+ * one chooses in a sheet, so that they do not push the page down.
+ */
 export function FollowOrg(props: {
   slug: string;
   name: string;
@@ -13,57 +18,75 @@ export function FollowOrg(props: {
 }) {
   const { slug, name, competitions } = props;
   const { t } = useI18n();
-  const c = usePalette();
   const { isOn, press, error } = useFollowing();
-  const all = competitions.map(({ id }): Follow => ({ slug, kind: 'COMPETITION', targetId: id }));
-  if (all.length === 0) return <Text muted>{t('mobile.follow.nothing')}</Text>;
-  const on = isOn(all);
-  const several = all.length > 1;
-  const start = several ? 'mobile.follow.startAll' : 'mobile.follow.start';
+  const [open, setOpen] = useState(false);
+  const all = competitions.map(({ id, name: title }): { title: string; follow: Follow } => ({
+    title,
+    follow: { slug, kind: 'COMPETITION', targetId: id },
+  }));
+  const [first] = all;
+  if (!first) return <Text muted>{t('mobile.follow.nothing')}</Text>;
+  if (all.length === 1) return <FollowButton name={name} follow={first.follow} />;
+
+  const count = all.filter(({ follow }) => isOn([follow])).length;
+  const state =
+    count === 0
+      ? t('mobile.follow.start')
+      : count === all.length
+        ? t('mobile.follow.on')
+        : t('mobile.follow.some', { count, all: all.length });
+  const rows = [
+    { title: t('mobile.follow.all'), follows: all.map(({ follow }) => follow) },
+    ...all.map(({ title, follow }) => ({ title, follows: [follow] })),
+  ];
   return (
-    <View style={{ gap: 12 }}>
+    <View style={{ alignItems: 'flex-start' }}>
       <Button
-        kind={on ? 'secondary' : 'primary'}
-        label={t(on ? 'mobile.follow.on' : start)}
-        accessibilityLabel={t(on ? 'mobile.follow.stopThis' : 'mobile.follow.startThis', { name })}
-        onPress={() => press(all)}
+        kind={count > 0 ? 'secondary' : 'primary'}
+        label={state}
+        accessibilityLabel={
+          count === 0
+            ? t('mobile.follow.startThis', { name })
+            : t('mobile.follow.change', { name, state })
+        }
+        onPress={() => setOpen(true)}
       />
-      {error && <Banner tone="error" text={error} />}
-      {several && (
-        <View accessibilityLabel={t('mobile.follow.which')}>
-          <Text kind="small" muted>
-            {t('mobile.follow.which')}
-          </Text>
-          {competitions.map((competition, i) => {
-            const follow = all[i] as Follow;
-            const checked = isOn([follow]);
-            return (
-              <Pressable
-                key={competition.id}
-                accessibilityRole="checkbox"
-                accessibilityLabel={competition.name}
-                accessibilityState={{ checked }}
-                onPress={() => press([follow])}
-                style={({ pressed }) => ({
-                  minHeight: TARGET,
-                  minWidth: TARGET,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 12,
-                  paddingVertical: 8,
-                  backgroundColor: pressed ? c.pressed : undefined,
-                })}
-              >
-                <Icon
-                  name={checked ? 'checkbox' : 'square-outline'}
-                  color={checked ? c.link : c.control}
-                />
-                <Text style={{ flex: 1 }}>{competition.name}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+      {open && (
+        <Sheet title={t('mobile.follow.which')} onClose={() => setOpen(false)}>
+          {error && <Banner tone="error" text={error} />}
+          <View>
+            {rows.map(({ title, follows }, i) => (
+              <Tick key={i} title={title} checked={isOn(follows)} onPress={() => press(follows)} />
+            ))}
+          </View>
+          <Button kind="secondary" label={t('mobile.close')} onPress={() => setOpen(false)} />
+        </Sheet>
       )}
     </View>
+  );
+}
+
+function Tick(props: { title: string; checked: boolean; onPress: () => void }) {
+  const { title, checked, onPress } = props;
+  const c = usePalette();
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityLabel={title}
+      accessibilityState={{ checked }}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        minHeight: TARGET,
+        minWidth: TARGET,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingVertical: 8,
+        backgroundColor: pressed ? c.pressed : undefined,
+      })}
+    >
+      <Icon name={checked ? 'checkbox' : 'square-outline'} color={checked ? c.link : c.control} />
+      <Text style={{ flex: 1 }}>{title}</Text>
+    </Pressable>
   );
 }

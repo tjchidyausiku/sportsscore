@@ -9,7 +9,7 @@ export function FollowButton({ name, follow }: { name: string; follow: Follow })
   const { isOn, press, error } = useFollowing();
   const on = isOn([follow]);
   return (
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: 12, alignItems: 'flex-start' }}>
       <Button
         kind={on ? 'secondary' : 'primary'}
         label={t(on ? 'mobile.follow.on' : 'mobile.follow.start')}

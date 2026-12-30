@@ -13,7 +13,7 @@ import { useNow } from '@/fan/useNow';
 import { usePull } from '@/fan/usePull';
 import { useWhen } from '@/fan/when';
 import { useI18n, writeFullDate } from '@/i18n';
-import { Screen, Text } from '@/ui';
+import { PageTitle, Screen, Text } from '@/ui';
 
 export default function PostPage() {
   const params = useLocalSearchParams();
@@ -47,9 +47,7 @@ export default function PostPage() {
   return (
     <Screen refreshControl={pull}>
       <View style={{ gap: 4 }}>
-        <Text kind="title" accessibilityRole="header">
-          {title}
-        </Text>
+        <PageTitle>{title}</PageTitle>
         <Text muted>{[site.data.name, writeFullDate(locale, date)].join(' · ')}</Text>
       </View>
       <Freshness since={staleSince([site, post])} />

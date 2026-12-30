@@ -32,7 +32,7 @@ export function Choice<K extends string>(props: {
               minWidth: TARGET,
               alignItems: 'center',
               justifyContent: 'center',
-              paddingHorizontal: 14,
+              paddingHorizontal: 10,
               paddingVertical: 10,
               borderRadius: 10,
               borderWidth: 2,
@@ -41,10 +41,10 @@ export function Choice<K extends string>(props: {
             })}
           >
             <Text
-              kind="strong"
+              kind="small"
               color={checked ? c.onBrand : c.text}
               // Not by its colour alone.
-              style={checked && { textDecorationLine: 'underline' }}
+              style={{ fontWeight: '600', textDecorationLine: checked ? 'underline' : 'none' }}
             >
               {option.label}
             </Text>

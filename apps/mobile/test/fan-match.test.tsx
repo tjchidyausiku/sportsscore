@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { act, fireEvent, screen } from 'expo-router/testing-library';
-import { AccessibilityInfo, Linking } from 'react-native';
+import { AccessibilityInfo, Dimensions, Linking, StyleSheet } from 'react-native';
 import { appState, live, network } from './fakes';
 import {
   ended,
@@ -272,6 +272,52 @@ describe('what a match page says', () => {
     expect(screen.getByText('Abandoned')).toBeOnTheScreen();
   });
 
+  it('names the teams once by sight, and in a heading for a screen reader', async () => {
+    await open(PAGE);
+    expect(screen.getByRole('header', { name: 'Dynamos v CAPS' })).toHaveTextContent('v');
+    expect(screen.getAllByText('Dynamos')).toHaveLength(1);
+    expect(screen.queryByText('Dynamos v CAPS')).toBeNull();
+  });
+
+  it.each([
+    [320, 3.1],
+    [390, 3.1],
+    [320, 1],
+  ])('cuts no number at %s points and text size %s', async (width, fontScale) => {
+    const size = jest.spyOn(Dimensions, 'get');
+    size.mockReturnValue({ width, height: 844, scale: 3, fontScale });
+    harare.fixtures = [playing(GAME, [120, 118], 1, { elapsedMs: 120 * 60_000 })];
+    await open(PAGE);
+    expect(clock()).toBe('120:00');
+    // The page and the card leave this much; a bold digit is 0.65 of the size, a colon 0.24.
+    const room = width - 2 * 16 - 2 * 12;
+    const sizeOf = (element: { props: Record<string, unknown> }) => {
+      expect(element.props.allowFontScaling).toBe(false);
+      return (StyleSheet.flatten(element.props.style as never) as { fontSize: number }).fontSize;
+    };
+    const time = sizeOf(screen.getByTestId('clock'));
+    expect(time * (5 * 0.65 + 0.24)).toBeLessThanOrEqual(room);
+    expect(time).toBeGreaterThanOrEqual(34);
+    const points = sizeOf(screen.getByText('120 – 118'));
+    expect(points * (6 * 0.65 + 0.58 + 2 * 0.2)).toBeLessThanOrEqual(room);
+    size.mockRestore();
+  });
+
+  it('explains itself after "too many requests", and asks again when that is over', async () => {
+    network.on(ONE, { status: 429, body: { message: 'rate.limited' } });
+    await open(PAGE);
+    await later(1000);
+    serveSites(harare);
+    await act(async () => router.push('/team/harare/t-dynamos'));
+    await later(0);
+    expect(button('Try again')).toBeOnTheScreen();
+    const before = network.sent('GET /public/sites/*/teams/*').length;
+    await later(58_000);
+    expect(network.sent('GET /public/sites/*/teams/*')).toHaveLength(before);
+    await later(13_000);
+    expect(screen.getByRole('header', { name: 'Dynamos' })).toBeOnTheScreen();
+  });
+
   it('can be followed, and no longer', async () => {
     const phones = serveDevices();
     await open(PAGE);
@@ -332,6 +378,16 @@ describe('without a connection', () => {
     await later(0);
     expect(score()).toBe('Dynamos 0, CAPS 0');
   });
+});
+
+it('a page recovers by itself while it stays open, though nothing else changes', async () => {
+  network.on(ONE, { status: 503 });
+  await open(PAGE);
+  expect(button('Try again')).toBeOnTheScreen();
+  await later(60_000);
+  serveSites(harare);
+  await later(35_000);
+  expect(score()).toBe('Dynamos 0, CAPS 0');
 });
 
 describe('a link that leads nowhere', () => {

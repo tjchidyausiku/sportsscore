@@ -8,6 +8,7 @@ import { isId, isSlug } from '@/fan/ids';
 import { keys } from '@/fan/keys';
 import { MatchSection } from '@/fan/MatchSection';
 import { Missing } from '@/fan/Missing';
+import { PageHead } from '@/fan/PageHead';
 import { standIn, staleSince, useSite } from '@/fan/SitePage';
 import { useCached } from '@/fan/useCached';
 import { useFixtures } from '@/fan/useFixtures';
@@ -15,7 +16,7 @@ import { useNow } from '@/fan/useNow';
 import { usePull } from '@/fan/usePull';
 import { playerWords, positionWords, teamDetail } from '@/fan/words';
 import { useI18n } from '@/i18n';
-import { ListRow, Screen, TeamBadge, Text } from '@/ui';
+import { ListRow, Screen, Text } from '@/ui';
 
 export default function TeamPage() {
   const params = useLocalSearchParams();
@@ -48,17 +49,9 @@ export default function TeamPage() {
 
   return (
     <Screen refreshControl={pull}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <TeamBadge name={name} logoUrl={logoUrl} size={56} />
-        <View style={{ flex: 1 }}>
-          <Text kind="title" accessibilityRole="header">
-            {name}
-          </Text>
-          <Text muted>
-            {[site.data.name, teamDetail(t, team.data)].filter(Boolean).join(' · ')}
-          </Text>
-        </View>
-      </View>
+      <PageHead name={name} logoUrl={logoUrl}>
+        <Text muted>{[site.data.name, teamDetail(t, team.data)].filter(Boolean).join(' · ')}</Text>
+      </PageHead>
       {homeVenue && <Text>{t('mobile.team.home', { venue: homeVenue.name })}</Text>}
       <Freshness since={staleSince([site, team, next.first, results.first])} />
       <FollowButton name={name} follow={{ slug, kind: 'TEAM', targetId: id }} />
