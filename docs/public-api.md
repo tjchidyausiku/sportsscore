@@ -567,7 +567,7 @@ This is how the Sports Score app tells us which phone is asking. It needs no acc
 and says nothing about a person. A website does not need it, and its pages cannot
 register: the browser does not let them.
 
-**Registering.** Send a `POST` to `/v1/devices` with
+**Registering.** Send `POST /v1/devices` with
 `{ "platform": "ios", "locale": "en" }`. `platform` is `ios` or `android`, `locale` is
 `en`, `sn` or `nd`. The answer is `{ "deviceId": "...", "secret": "..." }`. Keep both:
 the secret is given only once. One address can register 300 phones an hour, unless the

@@ -12,6 +12,8 @@ import { listRoutes } from './helpers';
  */
 const DOCUMENT = resolve(__dirname, '../../../docs/public-api.md');
 const PREFIX = '/v1/public';
+/** Outside the prefix. The other routes for devices are the app's own. */
+const REGISTER = 'POST /v1/devices';
 
 describe('docs/public-api.md', () => {
   let app: INestApplication;
@@ -21,8 +23,8 @@ describe('docs/public-api.md', () => {
   beforeAll(async () => {
     app = await createApp(loadConfig());
     routes = listRoutes(app)
-      .filter((r) => r.path === PREFIX || r.path.startsWith(`${PREFIX}/`))
-      .map((r) => `${r.method} ${r.path}`);
+      .map((r) => `${r.method} ${r.path}`)
+      .filter((route) => route === REGISTER || / \/v1\/public(\/|$)/.test(route));
     text = readFileSync(DOCUMENT, 'utf8');
   });
   afterAll(() => app.close());
@@ -33,9 +35,9 @@ describe('docs/public-api.md', () => {
       (m) => `${m[1]} ${m[2]!.replace(/\.+$/, '')}`,
     );
 
-  /** Every path under the prefix, wherever it stands. */
+  /** Every path of these, wherever it stands. */
   const mentioned = () =>
-    [...text.matchAll(/\/v1\/public(?:\/[A-Za-z0-9_:.-]+)*/g)]
+    [...text.matchAll(/\/v1\/(?:public|devices)(?:\/[A-Za-z0-9_:.-]+)*/g)]
       .map((m) => m[0].replace(/\.+$/, ''))
       .filter((path) => path !== PREFIX);
 
@@ -49,7 +51,8 @@ describe('docs/public-api.md', () => {
   };
 
   it('declares every public route', () => {
-    expect(routes.length).toBeGreaterThan(0);
+    expect(routes).toContain(REGISTER);
+    expect(routes.length).toBeGreaterThan(1);
     const inDocument = new Set(declared());
     expect(routes.filter((route) => !inDocument.has(route))).toEqual([]);
   });
