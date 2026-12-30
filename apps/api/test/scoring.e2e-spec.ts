@@ -507,6 +507,112 @@ describe('Scoring: fixtures, offline pack and sync', () => {
     });
   });
 
+  describe('changes on the web that name what they were based on', () => {
+    type Seen = { ifRevision: number | string; ifHolder: string };
+    const url = (m: Match, path = '') => `/v1/orgs/${orgId}/fixtures/${m.fixtureId}${path}`;
+    const typed = { home: { score: 5 }, away: { score: 4 } };
+    const ways = {
+      'typing a result': (m: Match) => http().put(url(m, '/result')).send(typed),
+      'a result from events': (m: Match) => http().post(url(m, '/result/from-events')),
+      'clearing a result': (m: Match) => http().delete(url(m, '/result')),
+      'abandoning a match': (m: Match) => http().patch(url(m)).send({ status: 'ABANDONED' }),
+    };
+    const run = (way: keyof typeof ways, m: Match, seen: Partial<Seen>) =>
+      ways[way](m)
+        .query(seen)
+        .set(...as(owner));
+    const seenOf = async (m: Match): Promise<Seen> => {
+      const { state } = await getPack(m);
+      return { ifRevision: state.revision, ifHolder: state.holder?.deviceId ?? '' };
+    };
+    /** A match in play on phone-a; one with a result and the phone back on it, for clearing. */
+    const start = async (way: keyof typeof ways) => {
+      const m = await mkMatch();
+      await sync(m, [lineup(m), clock(), goal(m)]);
+      if (way === 'clearing a result') {
+        await typeResult(m);
+        await sync(m, [goal(m)]);
+      }
+      return m;
+    };
+
+    it.each(Object.keys(ways) as (keyof typeof ways)[])(
+      '%s is refused once anything changed, and goes through when nothing did',
+      async (way) => {
+        const m = await start(way);
+        const seen = await seenOf(m);
+        await sync(m, [goal(m)]);
+        let before = await footprint(m);
+        const late = await run(way, m, seen).expect(409);
+        expect(late.body).toEqual({ message: 'fixtures.changed' });
+        expect(await footprint(m)).toEqual(before);
+
+        // A takeover alone leaves the revision as it is.
+        const current = await seenOf(m);
+        await sync(m, [], { deviceId: 'phone-b', takeOver: true });
+        await sync(m, [clock({ period: 99 })], { deviceId: 'phone-b', takeOver: true });
+        expect(await seenOf(m)).toEqual({ ...current, ifHolder: 'phone-b' });
+        before = await footprint(m);
+        expect((await run(way, m, current).expect(409)).body).toEqual({
+          message: 'fixtures.changed',
+        });
+        expect((await run(way, m, { ...current, ifHolder: '' }).expect(409)).body).toEqual({
+          message: 'fixtures.changed',
+        });
+        expect(await footprint(m)).toEqual(before);
+
+        await run(way, m, await seenOf(m)).expect(200);
+        expect((await getPack(m)).state.holder).toBeNull();
+      },
+    );
+
+    it.each(Object.keys(ways) as (keyof typeof ways)[])(
+      '%s needs no such words, and refuses ones it cannot read',
+      async (way) => {
+        const m = await start(way);
+        const before = await footprint(m);
+        for (const ifRevision of ['', 'x', '-1', '1.5']) {
+          const res = await run(way, m, { ifRevision }).expect(400);
+          expect(res.body).toEqual({ message: 'fixtures.invalidCondition' });
+        }
+        expect(await footprint(m)).toEqual(before);
+        await run(way, m, {}).expect(200);
+      },
+    );
+
+    it('a match that nobody touched is at revision 0 without a holder', async () => {
+      const m = await mkMatch();
+      await run('typing a result', m, { ifRevision: 0, ifHolder: 'phone-a' }).expect(409);
+      await run('typing a result', m, { ifRevision: 0, ifHolder: '' }).expect(200);
+    });
+
+    it('a goal and a conditional result at once: never both unseen', async () => {
+      for (let round = 0; round < 5; round++) {
+        const m = await start('typing a result');
+        const seen = await seenOf(m);
+        const [res] = await Promise.all([run('typing a result', m, seen), sync(m, [goal(m)])]);
+        const { status, homeScore } = (await getPack(m)).state;
+        expect(homeScore).toBe(2);
+        expect([res.status, status]).toEqual(
+          res.status === 200 ? [200, 'COMPLETED'] : [409, 'LIVE'],
+        );
+      }
+    });
+  });
+
+  it('a fixture list with a match in play cannot be deleted, not even before the first event', async () => {
+    const m = await mkMatch();
+    await sync(m, [clock()]);
+    const before = await footprint(m);
+    const res = await http()
+      .delete(`/v1/orgs/${orgId}/divisions/${m.divisionId}/fixtures`)
+      .set(...as(owner))
+      .expect(409);
+    expect(res.body).toEqual({ message: 'fixtures.beingPlayed' });
+    expect(await footprint(m)).toEqual(before);
+    expect(outcomes(await sync(m, [goal(m)]))).toEqual(['applied']);
+  });
+
   describe('sync: one phone at a time', () => {
     const B = { deviceId: 'phone-b' };
 

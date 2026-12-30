@@ -26,6 +26,7 @@ import type {
   CreateVenueInput,
   DivisionView,
   EventView,
+  ExpectedMatch,
   FixturePage,
   FixtureView,
   GenerateFixturesInput,
@@ -159,6 +160,9 @@ export function createApiClient(options: ApiClientOptions) {
 
     return readJson<T>(res);
   }
+
+  const conditions = (expected?: ExpectedMatch) =>
+    qs(expected && { ifRevision: expected.revision, ifHolder: expected.holder ?? '' });
 
   const org = (orgId: string) => `/orgs/${seg(orgId)}`;
 
@@ -333,8 +337,13 @@ export function createApiClient(options: ApiClientOptions) {
         }),
       get: (orgId: string, fixtureId: string) =>
         request<FixtureView>(`${org(orgId)}/fixtures/${seg(fixtureId)}`),
-      update: (orgId: string, fixtureId: string, input: UpdateFixtureInput) =>
-        request<FixtureView>(`${org(orgId)}/fixtures/${seg(fixtureId)}`, {
+      update: (
+        orgId: string,
+        fixtureId: string,
+        input: UpdateFixtureInput,
+        expected?: ExpectedMatch,
+      ) =>
+        request<FixtureView>(`${org(orgId)}/fixtures/${seg(fixtureId)}${conditions(expected)}`, {
           method: 'PATCH',
           body: input,
         }),
@@ -357,19 +366,33 @@ export function createApiClient(options: ApiClientOptions) {
         request<EventView>(`${org(orgId)}/fixtures/${seg(fixtureId)}/events/${seg(eventId)}/void`, {
           method: 'POST',
         }),
-      setResult: (orgId: string, fixtureId: string, input: SetResultInput) =>
-        request<FixtureView>(`${org(orgId)}/fixtures/${seg(fixtureId)}/result`, {
-          method: 'PUT',
-          body: input,
-        }),
-      resultFromEvents: (orgId: string, fixtureId: string) =>
-        request<FixtureView>(`${org(orgId)}/fixtures/${seg(fixtureId)}/result/from-events`, {
-          method: 'POST',
-        }),
-      clearResult: (orgId: string, fixtureId: string) =>
-        request<FixtureView>(`${org(orgId)}/fixtures/${seg(fixtureId)}/result`, {
-          method: 'DELETE',
-        }),
+      setResult: (
+        orgId: string,
+        fixtureId: string,
+        input: SetResultInput,
+        expected?: ExpectedMatch,
+      ) =>
+        request<FixtureView>(
+          `${org(orgId)}/fixtures/${seg(fixtureId)}/result${conditions(expected)}`,
+          {
+            method: 'PUT',
+            body: input,
+          },
+        ),
+      resultFromEvents: (orgId: string, fixtureId: string, expected?: ExpectedMatch) =>
+        request<FixtureView>(
+          `${org(orgId)}/fixtures/${seg(fixtureId)}/result/from-events${conditions(expected)}`,
+          {
+            method: 'POST',
+          },
+        ),
+      clearResult: (orgId: string, fixtureId: string, expected?: ExpectedMatch) =>
+        request<FixtureView>(
+          `${org(orgId)}/fixtures/${seg(fixtureId)}/result${conditions(expected)}`,
+          {
+            method: 'DELETE',
+          },
+        ),
     },
     scoring: {
       /** The fixtures a scorer may choose from, in kickoff order. */

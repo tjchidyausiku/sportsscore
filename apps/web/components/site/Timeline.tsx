@@ -1,8 +1,8 @@
 import type { Translator } from '@ss/i18n';
 import type { PublicTimelineEvent } from '@ss/sdk';
 
-/** An event of a match. Only the workspace is given those that were corrected. */
-export type TimelineItem = PublicTimelineEvent & { corrected?: boolean };
+/** An event of a match. Only the workspace is given those that were removed: undone or corrected. */
+export type TimelineItem = PublicTimelineEvent & { removed?: boolean };
 
 /** The players of an event, as far as they may be named. */
 function players(event: PublicTimelineEvent, t: Translator): string | null {
@@ -50,10 +50,8 @@ export function Timeline({
                 {names && ` · ${names}`}
               </span>
               <span className="text-xs text-slate-600">{event.side === 'home' ? home : away}</span>
-              {event.corrected && (
-                <span className="text-xs font-medium text-amber-900">
-                  {t('fixtures.corrected')}
-                </span>
+              {event.removed && (
+                <span className="text-xs font-medium text-amber-900">{t('fixtures.removed')}</span>
               )}
             </span>
           </li>

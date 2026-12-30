@@ -16,6 +16,7 @@ import { OrgAccessGuard } from '../orgs/org-access.guard';
 import { ADMIN_ROLES, LINEUP_ROLES, RESULT_ROLES } from '../orgs/role-grants';
 import { Roles } from '../orgs/roles.decorator';
 import { AdjustmentDto, LogEventDto, SetLineupDto } from './dto';
+import { Expected, type ExpectedMatch } from './expected';
 import { EventsService, type EventView } from './events.service';
 import { LineupsService, type LineupView } from './lineups.service';
 import { ResultsService } from './results.service';
@@ -95,21 +96,30 @@ export class ResultsController {
     @Ctx() ctx: ClubCtx,
     @Param('fixtureId') fixtureId: string,
     @Body() body: unknown,
+    @Expected() expected: ExpectedMatch,
   ): Promise<FixtureView> {
-    return this.results.set(ctx, fixtureId, body);
+    return this.results.set(ctx, fixtureId, body, expected);
   }
 
   @Post('fixtures/:fixtureId/result/from-events')
   @Roles(...RESULT_ROLES)
   @HttpCode(200)
-  fromEvents(@Ctx() ctx: ClubCtx, @Param('fixtureId') fixtureId: string): Promise<FixtureView> {
-    return this.results.fromEvents(ctx, fixtureId);
+  fromEvents(
+    @Ctx() ctx: ClubCtx,
+    @Param('fixtureId') fixtureId: string,
+    @Expected() expected: ExpectedMatch,
+  ): Promise<FixtureView> {
+    return this.results.fromEvents(ctx, fixtureId, expected);
   }
 
   @Delete('fixtures/:fixtureId/result')
   @Roles(...RESULT_ROLES)
-  clear(@Ctx() ctx: ClubCtx, @Param('fixtureId') fixtureId: string): Promise<FixtureView> {
-    return this.results.clear(ctx, fixtureId);
+  clear(
+    @Ctx() ctx: ClubCtx,
+    @Param('fixtureId') fixtureId: string,
+    @Expected() expected: ExpectedMatch,
+  ): Promise<FixtureView> {
+    return this.results.clear(ctx, fixtureId, expected);
   }
 }
 

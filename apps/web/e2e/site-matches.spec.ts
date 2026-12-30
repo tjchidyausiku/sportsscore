@@ -216,6 +216,7 @@ test('a match page shows score, venue with a map link, lineups, timeline and pas
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { level: 1 })).toHaveText('Dynamos FC v Highlanders FC');
   await expect(main).toContainText('2 – 0');
+  await expect(main.getByText('Dynamos FC 2, Highlanders FC 0', { exact: true })).toBeAttached();
   await expect(main).toContainText(
     /(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2} [A-Z][a-z]+ \d{4} · 15:00/,
   );
@@ -311,8 +312,13 @@ test('a live match shows its score and "Live, 2nd half" on the site, match page 
         await page.goto(siteAddress(org.slug, path));
         await expect(main.getByText(status, { exact: true }), path).toBeVisible();
         // Each team with its own score, for a screen reader too.
-        if (path.startsWith('/matches')) await expect(main).toContainText('2 – 1');
-        else await expect(matches(page), path).toContainText(/Dynamos\s*2\s*C\s*CAPS\s*1/);
+        if (path.startsWith('/matches')) {
+          await expect(main.getByText('Dynamos 2, CAPS 1', { exact: true })).toBeAttached();
+          await expect(main.getByText('2 – 1', { exact: true })).toHaveAttribute(
+            'aria-hidden',
+            'true',
+          );
+        } else await expect(matches(page), path).toContainText(/Dynamos\s*2\s*C\s*CAPS\s*1/);
         // Neither the minute nor the person who keeps it.
         await expect(page.locator('body'), path).not.toContainText(/4[5-9](\+\d+)?'|Completed/);
         expect(await page.content(), path).not.toMatch(/live-owner|phone-1|Private/);
@@ -322,7 +328,12 @@ test('a live match shows its score and "Live, 2nd half" on the site, match page 
     };
     await shows('Live, 1st half ended');
     await scoreOnPhone(owner, org, id, 'phone-1', [clock(2, 2)]);
-    await page.waitForTimeout(1_100);
+    // The site keeps its answers for a second.
+    for (const path of pages) {
+      await expect
+        .poll(async () => (await get(org, path)).body, { message: path })
+        .toContain('Live, 2nd half');
+    }
     await shows('Live, 2nd half');
     await expect(page.getByRole('heading', { name: 'Live now' })).toBeVisible();
 

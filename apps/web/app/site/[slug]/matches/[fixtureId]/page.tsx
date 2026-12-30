@@ -122,7 +122,17 @@ export default async function MatchPage({ params }: { params: Params }) {
           {side(match.home, names.home)}
           {score ? (
             <span className="text-3xl font-bold whitespace-nowrap tabular-nums sm:text-5xl">
-              {t('fixtures.score', { home: score.home, away: score.away })}
+              <span aria-hidden="true">
+                {t('fixtures.score', { home: score.home, away: score.away })}
+              </span>
+              <span className="sr-only">
+                {t('mobile.live.score', {
+                  home: names.home,
+                  homeScore: score.home,
+                  away: names.away,
+                  awayScore: score.away,
+                })}
+              </span>
             </span>
           ) : (
             <span className="text-2xl font-bold tabular-nums sm:text-4xl">

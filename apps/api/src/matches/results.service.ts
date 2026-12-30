@@ -22,6 +22,7 @@ import {
   toEventInput,
 } from './common';
 import { MAX_SIDE_VALUE } from './dto';
+import { assertExpected, type ExpectedMatch } from './expected';
 import { clearSignOffs, MatchStateService } from './match-state.service';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from './results-version';
 import { StandingsQueueService } from './standings-queue.service';
@@ -83,11 +84,16 @@ export class ResultsService {
   ) {}
 
   /** Enters the final score by hand (replacing any earlier result and the player stats). */
-  async set(ctx: ClubCtx, fixtureId: string, body: unknown): Promise<FixtureView> {
+  async set(
+    ctx: ClubCtx,
+    fixtureId: string,
+    body: unknown,
+    expected: ExpectedMatch = {},
+  ): Promise<FixtureView> {
     const divisionId = await divisionOfFixture(ctx.db, fixtureId);
     const sport = await sportDefinitionOfDivision(ctx.db, this.registry, divisionId);
     const sides = parseSides(sport, body);
-    return this.commit(ctx, fixtureId, divisionId, async (tx, version, previous) => {
+    return this.commit(ctx, fixtureId, divisionId, expected, async (tx, version, previous) => {
       await tx.playerMatchStat.deleteMany({ where: { fixtureId } });
       await tx.fixture.update({
         where: { id: fixtureId },
@@ -112,9 +118,13 @@ export class ResultsService {
   }
 
   /** Reduces the lineups and the non-voided events into the result and player stats. */
-  async fromEvents(ctx: ClubCtx, fixtureId: string): Promise<FixtureView> {
+  async fromEvents(
+    ctx: ClubCtx,
+    fixtureId: string,
+    expected: ExpectedMatch = {},
+  ): Promise<FixtureView> {
     const divisionId = await divisionOfFixture(ctx.db, fixtureId);
-    return this.commit(ctx, fixtureId, divisionId, (tx, version) =>
+    return this.commit(ctx, fixtureId, divisionId, expected, (tx, version) =>
       this.finishIn(tx, ctx, fixtureId, version),
     );
   }
@@ -213,12 +223,13 @@ export class ResultsService {
   }
 
   /** Removes the result and the player stats; events and lineups stay. */
-  async clear(ctx: ClubCtx, fixtureId: string): Promise<FixtureView> {
+  async clear(ctx: ClubCtx, fixtureId: string, expected: ExpectedMatch = {}): Promise<FixtureView> {
     const divisionId = await divisionOfFixture(ctx.db, fixtureId);
     return this.commit(
       ctx,
       fixtureId,
       divisionId,
+      expected,
       async (tx, version, previous) => {
         if (previous.homeResult === null || previous.awayResult === null) {
           throw new ConflictException({ message: NOT_ENTERED });
@@ -257,6 +268,7 @@ export class ResultsService {
     ctx: ClubCtx,
     fixtureId: string,
     divisionId: string,
+    expected: ExpectedMatch,
     work: (
       tx: TenantTx,
       version: number,
@@ -267,6 +279,7 @@ export class ResultsService {
     const outcome = await ctx.db.$transaction(async (tx) => {
       const bumped = await bumpDivisions(tx, [divisionId]);
       await lockFixture(tx, fixtureId);
+      await assertExpected(tx, fixtureId, expected);
       const fixture = await tx.fixture.findUnique({
         where: { id: fixtureId },
         select: { status: true, homeResult: true, awayResult: true },

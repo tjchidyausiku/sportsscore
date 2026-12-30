@@ -5,7 +5,7 @@ import type { TimelineItem } from '@/components/site/Timeline';
 import { sportOf } from './sports';
 
 /**
- * Everything logged in a match, corrected events included, in the order of play: stoppage
+ * Everything logged in a match, removed events included, in the order of play: stoppage
  * time of one half comes before the next half, whenever it was logged.
  */
 export function matchEvents({ fixture, squads, state }: ScoringPack): TimelineItem[] {
@@ -25,6 +25,6 @@ export function matchEvents({ fixture, squads, state }: ScoringPack): TimelineIt
       ...(sport ? matchMinute(sport, e) : { minute: Math.floor(e.clockMs / 60_000) + 1, added: 0 }),
       player: player(e.playerId),
       secondaryPlayer: player(e.secondaryPlayerId),
-      corrected: e.voided,
+      removed: e.voided,
     }));
 }

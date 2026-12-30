@@ -31,6 +31,7 @@ import type {
 } from './dto';
 import { isSupportedDate, roundKickoff } from './fixture-time';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
+import { assertExpected, type ExpectedMatch } from '../matches/expected';
 import { StandingsQueueService } from '../matches/standings-queue.service';
 import { LivePublisher } from '../live/live-publisher.service';
 import { MatchStateService } from '../matches/match-state.service';
@@ -307,7 +308,8 @@ export class FixturesService {
   /**
    * Deletes every fixture of a division (a wrongly generated list) with their
    * lineups, which the database cascades. Refused once anything was recorded: a
-   * result, or a match event, voided or not. Lock order: the division, then all its
+   * result, or a match event, voided or not; and while a match is on, when a phone may
+   * have only started its clock. Lock order: the division, then all its
    * fixtures, because events and lineups are saved under the fixture's lock alone.
    */
   async removeAll(ctx: ClubCtx, divisionId: string): Promise<{ deleted: number }> {
@@ -334,6 +336,9 @@ export class FixturesService {
       const events = await tx.matchEvent.count({ where: { fixtureId: { in: fixtureIds } } });
       if (withResult > 0 || events > 0) {
         throw new ConflictException({ message: 'fixtures.haveResults' });
+      }
+      if ((await tx.fixture.count({ where: { divisionId, status: 'LIVE' } })) > 0) {
+        throw new ConflictException({ message: 'fixtures.beingPlayed' });
       }
       await tx.fixture.deleteMany({ where: { divisionId } });
       await audit(tx, ctx, 'fixture.deleteAll', 'Division', divisionId, { count });
@@ -384,7 +389,12 @@ export class FixturesService {
     }
   }
 
-  async update(ctx: ClubCtx, id: string, dto: UpdateFixtureDto): Promise<FixtureView> {
+  async update(
+    ctx: ClubCtx,
+    id: string,
+    dto: UpdateFixtureDto,
+    expected: ExpectedMatch = {},
+  ): Promise<FixtureView> {
     if (!isId(id)) throw notFound(FIXTURE_NOT_FOUND);
     const timeZone =
       dto.kickoffDate !== undefined || dto.kickoffTime !== undefined
@@ -392,7 +402,7 @@ export class FixturesService {
         : null;
     let outcome: FixtureUpdate;
     try {
-      outcome = await this.updateIn(ctx, id, dto, timeZone);
+      outcome = await this.updateIn(ctx, id, dto, timeZone, expected);
     } catch (err) {
       throw mapForeignKey(err);
     }
@@ -406,6 +416,7 @@ export class FixturesService {
     id: string,
     dto: UpdateFixtureDto,
     timeZone: string | null,
+    expected: ExpectedMatch,
   ): Promise<FixtureUpdate> {
     return ctx.db.$transaction(async (tx) => {
       if (timeZone !== null) {
@@ -417,7 +428,10 @@ export class FixturesService {
         if (!where) throw notFound(FIXTURE_NOT_FOUND);
         await lockDivision(tx, where.divisionId);
         await lockFixture(tx, id);
+      } else if (Object.keys(expected).length > 0) {
+        await lockFixture(tx, id);
       }
+      await assertExpected(tx, id, expected);
       const current = await tx.fixture.findUnique({
         where: { id },
         select: { status: true, kickoffAt: true, divisionId: true, venueId: true },
