@@ -5,8 +5,8 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
-import type { Role, ScoringOp as ScoringOpRow } from '@ss/db';
-import type { NotifyJob } from '@ss/jobs';
+import type { MatchEvent, Role, ScoringOp as ScoringOpRow } from '@ss/db';
+import { originOf, type NotifyJob } from '@ss/jobs';
 import type { SportRegistry } from '@ss/sport-engine';
 import { audit, notFound, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, lockFixture } from '../competitions/common';
@@ -18,7 +18,12 @@ import {
   EVENT_NOT_FOUND,
   sportDefinitionOfDivision,
 } from '../matches/common';
-import { checkPeriod, EventsService, mayReplace } from '../matches/events.service';
+import {
+  checkPeriod,
+  EventsService,
+  mayReplace,
+  type LogEventInput,
+} from '../matches/events.service';
 import { LineupsService } from '../matches/lineups.service';
 import { MatchStateService } from '../matches/match-state.service';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
@@ -86,6 +91,8 @@ interface Batch {
   mayScore: boolean;
   /** It does more than set lineups, so no other phone may hold the match. */
   scores: boolean;
+  /** The operation is the void half of a correction: the event comes again in this batch. */
+  corrected: (op: ScoringOp) => boolean;
   /** What followers may be told, of the operations that have committed. */
   news: NotifyJob[];
 }
@@ -149,6 +156,15 @@ export class SyncService {
       serverTime: (at) => new Date(receivedAt - Math.max(0, input.sentAt - at)),
       mayScore,
       scores: mayScore && input.ops.some((op) => op.kind !== 'lineup'),
+      corrected: (op) =>
+        op.kind === 'void' &&
+        input.ops.some(
+          (o) =>
+            o.kind === 'event' &&
+            o.replaces !== undefined &&
+            o.replaces.eventId === op.eventId &&
+            o.replaces.eventOpId === op.eventOpId,
+        ),
       news: [],
     };
     if (batch.scores) await this.enter(batch, input.ops, input.takeOver ?? false);
@@ -248,8 +264,10 @@ export class SyncService {
       const news = await newsOf(
         tx,
         { organisationId: ctx.orgId, fixtureId },
-        op,
+        // The score in between is none.
+        batch.corrected(op) ? null : op,
         batch.serverTime(op.at),
+        () => sportDefinitionOfDivision(tx, this.registry, batch.divisionId),
         () => this.apply(tx, batch, op, bumped[0]?.version ?? 0),
       );
       await tx.scoringOp.create({
@@ -296,8 +314,13 @@ export class SyncService {
         return;
       case 'clock':
         return this.setClock(tx, batch, op);
-      case 'event':
-        if (op.replaces) await this.assertReplaceable(tx, batch, op.replaces);
+      case 'event': {
+        const replaced = op.replaces ? await this.assertReplaceable(tx, batch, op.replaces) : null;
+        // Another action, or for the other team, is another score.
+        const same = replaced?.type === op.type && replaced.teamId === op.teamId;
+        const origin: LogEventInput['origin'] = same
+          ? originOf(replaced)
+          : { at: batch.serverTime(op.at).toISOString() };
         await this.events.logEventIn(tx, ctx, fixtureId, {
           type: op.type,
           teamId: op.teamId,
@@ -307,8 +330,10 @@ export class SyncService {
           period: op.period,
           clockMs: op.clockMs,
           clientId: op.opId,
+          origin,
         });
         return;
+      }
       case 'void':
         await this.events.voidEventIn(
           tx,
@@ -389,16 +414,16 @@ export class SyncService {
    * void changed nothing, and the event must stay away. So must every later correction in a
    * row that a phone made before it heard of that: each names the one before it, which was
    * refused for this reason. One that was refused for another reason was only wrong itself, and
-   * its correction may be right.
+   * its correction may be right. Gives the event, if there is one.
    */
   private async assertReplaceable(
     tx: TenantTx,
     { fixtureId, deviceId }: Batch,
     { eventId, eventOpId }: EventRef,
-  ): Promise<void> {
+  ): Promise<Pick<MatchEvent, 'data' | 'seq' | 'type' | 'teamId'> | null> {
     const event = await tx.matchEvent.findFirst({
       where: { fixtureId, ...(eventId === undefined ? { clientId: eventOpId } : { id: eventId }) },
-      select: { data: true },
+      select: { data: true, seq: true, type: true, teamId: true },
     });
     const removed = event
       ? !mayReplace(event, deviceId)
@@ -407,6 +432,7 @@ export class SyncService {
           where: { fixtureId, opId: eventOpId, errorKey: EVENT_REMOVED },
         })) > 0;
     if (removed) throw new ConflictException({ message: EVENT_REMOVED });
+    return event;
   }
 
   private async signOff(

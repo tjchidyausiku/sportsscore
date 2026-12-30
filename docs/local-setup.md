@@ -142,8 +142,8 @@ pnpm --filter @ss/worker build && pnpm --filter @ss/worker start   # or: pnpm --
 ```
 
 It reads `DATABASE_URL`, `REDIS_URL`, `QUEUE_PREFIX` (must equal the API's),
-`WORKER_HEALTH_PORT`, `STANDINGS_SWEEP_SECONDS`, `PUSH_PROVIDER` and
-`EXPO_ACCESS_TOKEN` (both below) from the root `.env`, and exits at once with a
+`WORKER_HEALTH_PORT`, `STANDINGS_SWEEP_SECONDS`, `PUSH_PROVIDER`,
+`EXPO_ACCESS_TOKEN` and `EXPO_PROJECT` (all three below) from the root `.env`, and exits at once with a
 clear message if `DATABASE_URL` or `REDIS_URL` is missing.
 `GET /health` on the health port answers 200 while Redis is reachable and 503 when it is not.
 `SIGTERM`/`Ctrl-C` stops it taking jobs, lets running ones finish, then closes
@@ -173,10 +173,19 @@ match again, and if it is still true, tells the phones that follow a team, the
 competition or the match (queue `push`, one job per 100 phones). Results typed in
 on the web announce nothing, and nothing names a player.
 
+Each goal is announced once. Correcting its scorer announces nothing new; a goal that
+follows one that was undone does, also when the score is the same. A kick-off or a
+period end that was a mistake is announced again when it really comes.
+
 | Variable            | Default | Meaning                                                                                                     |
 | ------------------- | ------- | ----------------------------------------------------------------------------------------------------------- |
 | `PUSH_PROVIDER`     | `log`   | `log` sends nothing: the worker's log says how many messages there would be. `expo` sends them through Expo |
 | `EXPO_ACCESS_TOKEN` | unset   | Access token of the Expo project, if it requires one. Only used with `expo`                                 |
+| `EXPO_PROJECT`      | unset   | Our project at Expo, `@owner/app`. Set it whenever you use `expo`                                           |
+
+Expo refuses a request that mixes push tokens of several projects. `EXPO_PROJECT` says
+which are ours: the other phones then get nothing and their tokens are forgotten. Without
+it, each project's phones get a request of their own, for the 5 largest at most.
 
 Without Redis or a running worker, scoring goes on. A notification that Redis did
 not take is lost, and one that waited too long for a worker (10 minutes, a full

@@ -12,8 +12,10 @@ import {
   PHONES_PER_REQUEST,
   PUSH_QUEUE,
   pushJobOptions,
+  REQUESTS_PER_SECOND,
   sendJobId,
   sendNews,
+  SKIPPED,
   type PushJob,
   type SendJob,
 } from './send';
@@ -25,12 +27,31 @@ export interface NotificationOptions {
   prisma: PrismaClient;
   registry: SportRegistry;
   sender: PushSender;
+  /** Our Expo project, `@owner/app`: phones with a token of another are forgotten. */
+  project?: string;
   log?: (line: string) => void;
   /** The first pause before a failed request is sent again; each next one is twice as long. */
   retryMs?: number;
 }
 
 const CLOSE_DEADLINE_MS = 5000;
+
+/**
+ * Whether the news was queued before: by an earlier attempt, for a correction of the same
+ * goal, or for an earlier finish with the same score. The requests of it that told nobody,
+ * because the match had moved on, run again. With the same phones, so that none is told twice.
+ */
+async function queuedBefore(
+  queue: Queue<PushJob>,
+  job: NotifyJob,
+  version: string,
+): Promise<boolean> {
+  for (let i = 0; ; i++) {
+    const send = await queue.getJob(sendJobId(job, version, i));
+    if (!send) return i > 0;
+    if (send.returnvalue === SKIPPED) await send.retry('completed', { resetAttemptsMade: true });
+  }
+}
 
 /**
  * Finds the phones to tell, and queues one job per 100 of them, all at once or none.
@@ -43,8 +64,7 @@ async function announce(
 ): Promise<number | null> {
   const news = await readNews(prisma, registry, job);
   if (!news) return null;
-  // Already queued: by an earlier attempt of this job, or by an earlier finish of the match.
-  if (await queue.getJob(sendJobId(job, news.version, 0))) return null;
+  if (await queuedBefore(queue, job, news.version)) return null;
 
   const targets = await visibleTargets(news.db, news.targets);
   if (targets.length === 0) return null;
@@ -114,8 +134,6 @@ export function startNotifications(opts: NotificationOptions): { close(): Promis
   );
   news.on('completed', (job, phones) => {
     log(`notification ${job.id ?? '?'} ${phones === null ? 'skipped' : `for ${phones} phone(s)`}`);
-    // Its id must be free: a goal that was undone may be followed by one that counts.
-    if (phones === null) job.remove().catch(() => undefined);
   });
 
   const pushes = new Worker<PushJob, string>(
@@ -126,7 +144,12 @@ export function startNotifications(opts: NotificationOptions): { close(): Promis
           ? receipts(opts, job.data as ReceiptsJob)
           : sendNews(opts, pushQueue, job as Job<SendJob>),
       ),
-    { connection, prefix, concurrency: 4 },
+    {
+      connection,
+      prefix,
+      concurrency: 4,
+      limiter: { max: REQUESTS_PER_SECOND, duration: 1000 },
+    },
   );
   pushes.on('completed', (job, outcome) => log(`push ${job.id ?? '?'}: ${outcome}`));
 

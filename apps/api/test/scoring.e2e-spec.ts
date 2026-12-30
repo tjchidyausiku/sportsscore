@@ -1087,8 +1087,9 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         'lineups once',
         'periodEnd 1',
         'periodEnd 2',
-        'score 1-0',
-        'score 2-0',
+        // Of the first goal and the second, which was undone.
+        'score 1',
+        'score 2',
       ];
       expect(await names(m, all.length)).toEqual(all);
       for (const job of await toldOf(m, all.length)) {
@@ -1135,23 +1136,99 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       expect(await names(late, 0)).toEqual([]);
     });
 
-    it('a correction of the scorer is no new goal; one of the team is another score', async () => {
+    it('a correction of the scorer is the same goal; one of the team is a new score', async () => {
       const m = await mkMatch();
       const first = goal(m);
       await sync(m, [first]);
-      expect(await names(m, 1)).toEqual(['score 1-0']);
+      const [told] = await toldOf(m, 1);
+      expect(told?.data.marker).toBe('1');
       await news.obliterate({ force: true });
 
       const second = goal(m, { playerId: m.p2, replaces: { eventOpId: first.opId } });
       await sync(m, [op('void', { eventOpId: first.opId }), second]);
-      await sleep(200);
-      expect(await names(m, 0)).toEqual([]);
+      // The same news as before, which the worker does not announce twice.
+      expect((await toldOf(m, 1)).map((j) => j.data)).toEqual([told?.data]);
+      await news.obliterate({ force: true });
+      const third = goal(m, { playerId: m.p1, replaces: { eventOpId: second.opId } });
+      await sync(m, [op('void', { eventOpId: second.opId }), third]);
+      expect((await toldOf(m, 1)).map((j) => j.data)).toEqual([told?.data]);
+      await news.obliterate({ force: true });
 
       await sync(m, [
-        op('void', { eventOpId: second.opId }),
-        goal(m, { teamId: m.awayId, playerId: m.q1, replaces: { eventOpId: second.opId } }),
+        op('void', { eventOpId: third.opId }),
+        goal(m, { teamId: m.awayId, playerId: m.q1, replaces: { eventOpId: third.opId } }),
       ]);
-      expect(await names(m, 1)).toEqual(['score 0-1']);
+      expect(await names(m, 1)).toEqual(['score 4']);
+    });
+
+    it('undoing a goal reports the one before it, as of when that was scored', async () => {
+      const m = await mkMatch();
+      const first = { ...goal(m), at: Date.now() - 5 * 60_000 };
+      const second = goal(m);
+      await sync(m, [first, second]);
+      expect(await names(m, 2)).toEqual(['score 1', 'score 2']);
+      const [told] = (await toldOf(m, 2)).filter((j) => j.data.marker === '1');
+      await news.obliterate({ force: true });
+      await sync(m, [op('void', { eventOpId: second.opId })]);
+      expect((await toldOf(m, 1)).map((j) => j.data)).toEqual([told?.data]);
+
+      // 0-0 is no news.
+      await news.obliterate({ force: true });
+      await sync(m, [op('void', { eventOpId: first.opId })]);
+      await sleep(200);
+      expect(await names(m, 0)).toEqual([]);
+    });
+
+    it('the void half of a correction reports nothing', async () => {
+      const m = await mkMatch();
+      const second = goal(m);
+      await sync(m, [goal(m), second]);
+      expect(await names(m, 2)).toEqual(['score 1', 'score 2']);
+      await news.obliterate({ force: true });
+      await sync(m, [
+        op('void', { eventOpId: second.opId }),
+        goal(m, { playerId: m.p2, replaces: { eventOpId: second.opId } }),
+      ]);
+      await sleep(200);
+      expect(await names(m, 1)).toEqual(['score 2']);
+    });
+
+    it('but not one of more than 10 minutes ago, nor one logged on the web', async () => {
+      const old = await mkMatch();
+      const undone = goal(old);
+      await sync(old, [{ ...goal(old), at: Date.now() - 11 * 60_000 }, undone]);
+      expect(await names(old, 1)).toEqual(['score 2']);
+      await news.obliterate({ force: true });
+      await sync(old, [op('void', { eventOpId: undone.opId })]);
+
+      const web = await mkMatch();
+      const eventId = await post(`/fixtures/${web.fixtureId}/events`, {
+        type: 'goal',
+        teamId: web.homeId,
+        playerId: web.p1,
+        clockMs: 1000,
+      });
+      const mistake = goal(web);
+      await sync(web, [mistake]);
+      await toldOf(web, 1);
+      await news.obliterate({ force: true });
+      await sync(web, [op('void', { eventOpId: mistake.opId })]);
+      // A phone that corrects it does not make it live scoring.
+      await sync(web, [op('void', { eventId }), goal(web, { replaces: { eventId } })]);
+      await sleep(200);
+      expect([...(await names(old, 0)), ...(await names(web, 0))]).toEqual([]);
+    });
+
+    it('a match started again in the middle of a half is no kick-off', async () => {
+      const m = await mkMatch();
+      await sync(m, [clock({ elapsedMs: 30 * 60_000 })]);
+      await sleep(200);
+      expect(await names(m, 0)).toEqual([]);
+      const late = await mkMatch();
+      await sync(late, [clock({ elapsedMs: 2 * 60_000 })]);
+      const [job] = await toldOf(late, 1);
+      const at = Date.parse(job?.data.at ?? '');
+      expect(Math.abs(at - (Date.now() - 2 * 60_000))).toBeLessThan(10_000);
     });
 
     it('finishing again half a day later only corrects the match', async () => {

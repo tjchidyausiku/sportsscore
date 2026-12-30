@@ -8,7 +8,10 @@ export type NotifyJob = {
   organisationId: string;
   fixtureId: string;
   kind: NotifyKind;
-  /** `<home>-<away>` for a score, the period for a period end, else `once`. */
+  /**
+   * What tells it apart from others of its kind: for a score `EventOrigin.seq` of the event
+   * behind it, for a period end the period, else `once`.
+   */
   marker: string;
   /** When it happened, by the server's clock: an ISO date. */
   at: string;
@@ -32,15 +35,15 @@ export function notifyJobId(j: Pick<NotifyJob, 'fixtureId' | 'kind' | 'marker'>)
 }
 
 /**
- * The options every notification job is added with. The id of a finished job is kept
- * for an hour, so that nothing is announced twice. Not that of a full time: a match
- * may be finished by mistake, played on and finished again. The worker remembers
- * which final score it announced instead.
+ * The options every notification job is added with. While a job waits, the same news is not
+ * queued a second time. Once it has run its id is free, since things come again: a match is
+ * finished by mistake, played on and finished again. That nothing is announced twice is up
+ * to the worker, which remembers what it sent.
  */
 export function notifyJobOptions(job: NotifyJob): {
   jobId: string;
   delay: number;
-  removeOnComplete: true | { age: number };
+  removeOnComplete: true;
   removeOnFail: true;
   attempts: 3;
   backoff: { type: 'exponential'; delay: 1000 };
@@ -48,9 +51,43 @@ export function notifyJobOptions(job: NotifyJob): {
   return {
     jobId: notifyJobId(job),
     delay: NOTIFY_DELAY_MS,
-    removeOnComplete: job.kind === 'fullTime' ? true : { age: 60 * 60 },
+    removeOnComplete: true,
     removeOnFail: true,
     attempts: 3,
     backoff: { type: 'exponential', delay: 1000 },
   };
+}
+
+/**
+ * The first logging of an event, kept as `origin` in `MatchEvent.data`. A correction logs the
+ * event again, with a new seq, but takes the origin over: it is still the same goal.
+ */
+export type EventOrigin = {
+  seq: number;
+  /** When it happened, by the server's clock (ISO); null when no phone scored it live. */
+  at: string | null;
+};
+
+type LoggedEvent = { seq: number; data: unknown };
+
+export function originOf({ seq, data }: LoggedEvent): EventOrigin {
+  const origin = (data as { origin?: Partial<EventOrigin> | null } | null)?.origin;
+  return typeof origin?.seq === 'number' && (typeof origin.at === 'string' || origin.at === null)
+    ? { seq: origin.seq, at: origin.at }
+    : { seq, at: null };
+}
+
+/**
+ * The event that made the score what it is: of the scoring events that count, which the
+ * caller gives, the one that came last. Null when there are none.
+ */
+export function eventBehindScore<T extends LoggedEvent>(
+  events: readonly T[],
+): { event: T; origin: EventOrigin } | null {
+  let last: { event: T; origin: EventOrigin } | null = null;
+  for (const event of events) {
+    const origin = originOf(event);
+    if (!last || origin.seq > last.origin.seq) last = { event, origin };
+  }
+  return last;
 }

@@ -40,6 +40,7 @@ async function bootstrap(): Promise<void> {
       config.PUSH_PROVIDER === 'expo'
         ? new ExpoPushSender(fetch, config.EXPO_ACCESS_TOKEN)
         : new LogPushSender(log),
+    project: config.EXPO_PROJECT,
     log,
   });
   const server = createHealthServer(() => redisReachable(connection));

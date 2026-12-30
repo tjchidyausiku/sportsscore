@@ -42,6 +42,14 @@ describe('worker config', () => {
     expect(bad).not.toThrow(/two words/);
   });
 
+  it('takes an optional EXPO_PROJECT, as @owner/app', () => {
+    expect(loadWorkerConfig({ ...ok, EXPO_PROJECT: '' }).EXPO_PROJECT).toBeUndefined();
+    expect(loadWorkerConfig({ ...ok, EXPO_PROJECT: '@club/scores' }).EXPO_PROJECT).toBe(
+      '@club/scores',
+    );
+    expect(() => loadWorkerConfig({ ...ok, EXPO_PROJECT: 'scores' })).toThrow(/EXPO_PROJECT/);
+  });
+
   it('fails fast, naming each missing variable', () => {
     expect(() => loadWorkerConfig({})).toThrow(/DATABASE_URL/);
     expect(() => loadWorkerConfig({})).toThrow(/REDIS_URL/);

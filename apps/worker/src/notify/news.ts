@@ -8,7 +8,7 @@ import {
   type PrismaClient,
   type TenantPrismaClient,
 } from '@ss/db';
-import { newsUntil, type NotifyJob } from '@ss/jobs';
+import { eventBehindScore, newsUntil, type NotifyJob } from '@ss/jobs';
 import { matchMinute, type SportDefinition, type SportRegistry } from '@ss/sport-engine';
 import type { MessageMatch } from './message';
 
@@ -18,7 +18,11 @@ export interface News {
   db: TenantPrismaClient;
   slug: string;
   match: MessageMatch;
-  /** What the message will say has changed when this has: a final score, else the marker. */
+  /**
+   * Tells it apart from other news of its kind of this match: nothing with the same version
+   * is announced twice. A score has its event, a full time the final score. The others have
+   * the time at which they happened, so that they may come again after a mistake.
+   */
   version: string;
   /** What a phone may follow to hear of it. Whether each is public is not checked here. */
   targets: FollowTarget[];
@@ -82,7 +86,7 @@ export async function readNews(
     periodCount: sport.periods.count,
     scored: null,
   };
-  let version = job.marker;
+  let version = `${job.marker}-${Date.parse(job.at)}`;
   switch (job.kind) {
     case 'lineups': {
       if (status !== 'SCHEDULED') return null;
@@ -97,11 +101,14 @@ export async function readNews(
     case 'kickoff':
       if (live?.period !== 1 || live.periodEnded) return null;
       break;
-    case 'score':
+    case 'score': {
       if (!live || sport.notify !== 'everyScore') return null;
-      if (job.marker !== `${live.homeScore}-${live.awayScore}`) return null;
-      match.scored = await lastScored(db, sport, job.fixtureId);
+      const last = await lastScored(db, sport, job.fixtureId);
+      if (!last || job.marker !== String(last.seq)) return null;
+      match.scored = last.scored;
+      version = job.marker;
       break;
+    }
     case 'periodEnd':
       if (!live?.periodEnded || job.marker !== String(live.period)) return null;
       break;
@@ -127,18 +134,23 @@ export async function readNews(
   };
 }
 
-/** The scoring action that was logged last, which is the one that made the score. */
+/** The scoring action that made the score, and the seq of its origin. */
 async function lastScored(
   db: TenantPrismaClient,
   sport: SportDefinition,
   fixtureId: string,
-): Promise<MessageMatch['scored']> {
+): Promise<{ seq: number; scored: MessageMatch['scored'] } | null> {
   const scoring = sport.actions.filter((a) => a.effects.score || a.effects.opponentScore);
-  const event = await db.matchEvent.findFirst({
+  const events = await db.matchEvent.findMany({
     where: { fixtureId, voidedAt: null, type: { in: scoring.map((a) => a.key) } },
-    select: { type: true, period: true, clockMs: true },
-    orderBy: { seq: 'desc' },
+    select: { type: true, period: true, clockMs: true, seq: true, data: true },
   });
-  const action = event && scoring.find((a) => a.key === event.type);
-  return action ? { labelKey: action.labelKey, minute: matchMinute(sport, event) } : null;
+  const last = eventBehindScore(events);
+  const action = last && scoring.find((a) => a.key === last.event.type);
+  if (!action) return null;
+  const { event, origin } = last;
+  return {
+    seq: origin.seq,
+    scored: { labelKey: action.labelKey, minute: matchMinute(sport, event) },
+  };
 }

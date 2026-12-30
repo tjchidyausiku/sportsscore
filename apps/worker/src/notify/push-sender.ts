@@ -48,6 +48,25 @@ export class PushRequestError extends Error {
   }
 }
 
+/** Expo's code for a request whose tokens belong to more than one project. */
+const MIXED_PROJECTS = 'PUSH_TOO_MANY_EXPERIENCE_IDS';
+
+/** Expo took none of the messages, since their tokens belong to several projects. */
+export class MixedProjectsError extends PushRequestError {
+  /** Private, so that no log of the error shows a token. */
+  readonly #projects: Record<string, string[]>;
+
+  constructor(projects: Record<string, string[]>) {
+    super(MIXED_PROJECTS, 'never');
+    this.#projects = projects;
+  }
+
+  /** The tokens by the name of their project, such as `@owner/app`. */
+  projects(): Record<string, string[]> {
+    return this.#projects;
+  }
+}
+
 /** The default: nothing leaves this machine. */
 export class LogPushSender implements PushSender {
   constructor(private readonly log: (line: string) => void) {}
@@ -93,6 +112,31 @@ const receiptsSchema = z.object({
   data: z.record(z.union([z.object({ status: z.literal('ok') }), failed])),
 });
 
+/** A request that failed as a whole. Only the code may be logged: the rest can name tokens. */
+const errorsSchema = z.object({
+  errors: z
+    .array(z.object({ code: z.string().regex(/^\w{1,64}$/), details: z.unknown() }))
+    .nonempty(),
+});
+const projectsSchema = z.record(z.array(z.string()));
+
+/** By Expo's code; by the HTTP status when it gives none that is known. */
+function refusal(status: number, body: unknown): PushRequestError {
+  const parsed = errorsSchema.safeParse(body);
+  const errors = parsed.success ? parsed.data.errors : [];
+  const mixed = errors.find((e) => e.code === MIXED_PROJECTS);
+  if (mixed) {
+    const projects = projectsSchema.safeParse(mixed.details);
+    return projects.success
+      ? new MixedProjectsError(projects.data)
+      : new PushRequestError(`HTTP ${status} ${MIXED_PROJECTS}`, 'never');
+  }
+  const later =
+    status === 429 || status >= 500 || errors.some((e) => e.code === 'TOO_MANY_REQUESTS');
+  const code = errors[0] ? ` ${errors[0].code}` : '';
+  return new PushRequestError(`HTTP ${status}${code}`, later ? 'later' : 'never');
+}
+
 /** Sends through Expo, which passes the messages on to Apple and Google. */
 export class ExpoPushSender implements PushSender {
   constructor(
@@ -137,11 +181,8 @@ export class ExpoPushSender implements PushSender {
         : new PushRequestError('no answer', 'unknown');
     }
     if (!response.ok) {
-      const { status } = response;
-      throw new PushRequestError(
-        `HTTP ${status}`,
-        status === 429 || status >= 500 ? 'later' : 'never',
-      );
+      const body: unknown = await response.json().catch(() => null);
+      throw refusal(response.status, body);
     }
     try {
       return await response.json();

@@ -1,5 +1,6 @@
+import { inspect } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
-import { ExpoPushSender, type PushMessage } from '../src/notify/push-sender';
+import { ExpoPushSender, MixedProjectsError, type PushMessage } from '../src/notify/push-sender';
 
 const TOKEN = 'ExponentPushToken[abcdefghijklmnop]';
 const message: PushMessage = {
@@ -67,12 +68,44 @@ describe('ExpoPushSender', () => {
     });
   });
 
+  const mixed = (details: unknown) => ({
+    errors: [{ code: 'PUSH_TOO_MANY_EXPERIENCE_IDS', message: `mixed ${TOKEN}`, details }],
+  });
+
+  it.each([400, 500])('says which projects a refused request mixed (HTTP %i)', async (status) => {
+    const projects = { '@club/scores': [TOKEN], '@other/app': ['ExponentPushToken[x]'] };
+    const err = await new ExpoPushSender(answering(status, mixed(projects))).send([message]).then(
+      () => null,
+      (e: unknown) => e as MixedProjectsError,
+    );
+    expect(err).toBeInstanceOf(MixedProjectsError);
+    expect(err?.projects()).toEqual(projects);
+    expect(err?.message).toContain('PUSH_TOO_MANY_EXPERIENCE_IDS');
+    // Whoever logs the error does not log the tokens.
+    expect(
+      `${inspect(err, { showHidden: true })} ${JSON.stringify(err)} ${err?.stack}`,
+    ).not.toMatch(/abcdefghijklmnop|@club/);
+  });
+
+  it.each([undefined, null, [], 'x', { '@a/a': 'x' }, { '@a/a': [1] }])(
+    'gives a plain refusal, with the code, when the projects are unreadable (%j)',
+    async (details) => {
+      const sending = new ExpoPushSender(answering(500, mixed(details))).send([message]);
+      await expect(sending).rejects.toMatchObject({
+        name: 'PushRequestError',
+        outcome: 'never',
+        message: 'push request failed: HTTP 500 PUSH_TOO_MANY_EXPERIENCE_IDS',
+      });
+    },
+  );
+
   const refused = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
   const cutOff = Object.assign(new TypeError(`failed for ${TOKEN}`), {
     cause: { code: 'ECONNRESET' },
   });
   it.each([
     ['429', answering(429, 'slow down'), 'later'],
+    ['TOO_MANY_REQUESTS', answering(400, { errors: [{ code: 'TOO_MANY_REQUESTS' }] }), 'later'],
     ['503', answering(503, 'down'), 'later'],
     ['400', answering(400, { errors: [{ message: TOKEN }] }), 'never'],
     ['401', answering(401, 'secret-1'), 'never'],

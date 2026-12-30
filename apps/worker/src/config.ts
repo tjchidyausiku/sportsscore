@@ -23,6 +23,14 @@ const schema = z.object({
       .regex(/^[\x21-\x7e]+$/)
       .optional(),
   ),
+  /** Our project at Expo. Phones whose token is of another project are forgotten. */
+  EXPO_PROJECT: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z
+      .string()
+      .regex(/^@[\w.-]+\/[\w.-]+$/)
+      .optional(),
+  ),
 });
 
 export type WorkerConfig = z.infer<typeof schema>;

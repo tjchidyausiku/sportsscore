@@ -1,12 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { PrismaClient, type Prisma } from '@ss/db';
-import {
-  NOTIFICATIONS_QUEUE,
-  notifyJobId,
-  notifyJobOptions,
-  type NotifyJob,
-  type NotifyKind,
-} from '@ss/jobs';
+import { NOTIFICATIONS_QUEUE, notifyJobOptions, type NotifyJob, type NotifyKind } from '@ss/jobs';
 import { SPORTS } from '@ss/sports';
 import { Queue } from 'bullmq';
 import Redis from 'ioredis';
@@ -14,13 +8,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { startNotifications } from '../src/notify/notify';
 import {
   LogPushSender,
+  MixedProjectsError,
   PushRequestError,
   type PushMessage,
   type PushReceipt,
   type PushSender,
   type PushTicket,
 } from '../src/notify/push-sender';
-import { PUSH_QUEUE, type PushJob } from '../src/notify/send';
+import { PUSH_QUEUE, pushJobOptions, REQUESTS_PER_SECOND, type PushJob } from '../src/notify/send';
 import { deleteOwnKeys } from './redis-keys';
 import { dropOrgs, run, seedDivision, type Seeded } from './seed';
 
@@ -76,7 +71,7 @@ describe('match notifications', () => {
   let logged: string[];
   let running: ReturnType<typeof startNotifications>;
 
-  const start = (with_: PushSender, prisma = base): void => {
+  const start = (with_: PushSender, prisma = base, project?: string): void => {
     running = startNotifications({
       connection: redis,
       prefix: PREFIX,
@@ -85,6 +80,7 @@ describe('match notifications', () => {
       sender: with_,
       log: (line) => logged.push(line),
       retryMs: 20,
+      ...(project === undefined ? {} : { project }),
     });
   };
 
@@ -165,19 +161,24 @@ describe('match notifications', () => {
 
   let seq = 0;
   async function event(m: Match, fields: Partial<Prisma.MatchEventUncheckedCreateInput> = {}) {
-    await base.matchEvent.create({
+    const next = ++seq;
+    return base.matchEvent.create({
       data: {
         organisationId: m.orgId,
         fixtureId: m.fixtureId,
-        seq: ++seq,
+        seq: next,
         type: 'goal',
         teamId: m.home,
         clockMs: 22 * MINUTE,
         period: 1,
+        // As a scoring phone logs it.
+        data: { origin: { seq: next, at: ago(0) } },
         ...fields,
       },
     });
   }
+  const voidEvent = ({ id }: { id: string }) =>
+    base.matchEvent.update({ where: { id }, data: { voidedAt: new Date() } });
 
   type Target = 'home' | 'away' | 'competition' | 'match';
   /** A phone with notifications on that follows these; by default the home team. */
@@ -230,6 +231,9 @@ describe('match notifications', () => {
     marker,
     at,
   });
+  /** The news of the score that a scoring event made. */
+  const scoreNews = (m: Match, event: { seq: number }, at = ago(0)): NotifyJob =>
+    newsOf(m, 'score', String(event.seq), at);
   /** Queues them like the API does, but without the delay. */
   const queueNow = (...jobs: NotifyJob[]) =>
     news.addBulk(
@@ -272,9 +276,9 @@ describe('match notifications', () => {
     it('a goal, with the score, the minute and what opens the match', async () => {
       const m = await match();
       const { pushToken } = await phone(m);
-      await event(m);
+      const goal = await event(m);
       await setScore(m, 1, 0);
-      await tell(newsOf(m, 'score', '1-0'));
+      await tell(scoreNews(m, goal));
       expect(sender.accepted).toEqual([
         expect.objectContaining({
           to: pushToken,
@@ -291,37 +295,120 @@ describe('match notifications', () => {
     it('a goal undone before the job runs is not announced', async () => {
       const m = await match();
       await phone(m);
-      await setScore(m, 0, 0);
-      await tell(newsOf(m, 'score', '1-0'));
+      const goal = await event(m);
+      await voidEvent(goal);
+      await tell(scoreNews(m, goal));
       expect(sender.requests).toEqual([]);
 
       // And the same score is, when it does come.
-      await event(m);
+      const next = await event(m);
       await setScore(m, 1, 0);
-      await expect.poll(() => news.getJob(notifyJobId(newsOf(m, 'score', '1-0')))).toBeUndefined();
-      await tell(newsOf(m, 'score', '1-0'));
+      await tell(scoreNews(m, next));
       expect(said()).toEqual(["Goal! Dynamos 1–0 CAPS (23')"]);
       // Once.
-      await tell(newsOf(m, 'score', '1-0'));
+      await tell(scoreNews(m, next));
       expect(sender.requests).toHaveLength(1);
+    });
+
+    it('a goal is announced although the same score was before, and was undone', async () => {
+      const m = await match();
+      await phone(m);
+      const offside = await event(m, { clockMs: 4 * MINUTE });
+      await setScore(m, 1, 0);
+      await tell(scoreNews(m, offside));
+      await voidEvent(offside);
+      await setScore(m, 0, 0);
+
+      const goal = await event(m, { clockMs: 79 * MINUTE, period: 2 });
+      await setScore(m, 1, 0);
+      await tell(scoreNews(m, goal));
+      expect(said()).toEqual(["Goal! Dynamos 1–0 CAPS (5')", "Goal! Dynamos 1–0 CAPS (80')"]);
+    });
+
+    it('a goal whose send was skipped is announced when it stands again', async () => {
+      const m = await match();
+      await phone(m);
+      const goal = await event(m);
+      await setScore(m, 1, 0);
+      const accept = sender.answer;
+      let mistake: { id: string } | undefined;
+      const send = sender.send.bind(sender);
+      sender.send = async (messages) => {
+        // A second goal, by mistake, while the first request fails.
+        if (!mistake) {
+          mistake = await event(m);
+          await setScore(m, 2, 0);
+          sender.answer = () => {
+            throw new PushRequestError('HTTP 503', 'later');
+          };
+        }
+        return send(messages);
+      };
+      await tell(scoreNews(m, goal));
+      expect(sender.requests).toHaveLength(1);
+      expect(sender.accepted).toEqual([]);
+
+      sender.answer = accept;
+      await voidEvent(mistake as { id: string });
+      await setScore(m, 1, 0);
+      await tell(scoreNews(m, goal));
+      await tell(scoreNews(m, goal));
+      expect(said()).toEqual(["Goal! Dynamos 1–0 CAPS (23')"]);
+    });
+
+    it('a corrected goal is no new one, and does not lend its minute to a later goal', async () => {
+      const m = await match();
+      await phone(m);
+      const first = await event(m, { clockMs: 4 * MINUTE });
+      await setScore(m, 1, 0);
+      await tell(scoreNews(m, first));
+      await voidEvent(first);
+      const corrected = await event(m, { clockMs: 5 * MINUTE, data: first.data as object });
+      await tell(scoreNews(m, first));
+      expect(said()).toEqual(["Goal! Dynamos 1–0 CAPS (5')"]);
+
+      const second = await event(m);
+      await setScore(m, 2, 0);
+      await voidEvent(corrected);
+      await event(m, { clockMs: 6 * MINUTE, data: first.data as object });
+      await tell(scoreNews(m, second));
+      expect(said().slice(1)).toEqual(["Goal! Dynamos 2–0 CAPS (23')"]);
     });
 
     it('two quick goals announce 2–0 only', async () => {
       const m = await match();
       await phone(m);
-      await event(m);
-      await event(m, { clockMs: 46 * MINUTE });
+      const first = await event(m);
+      const second = await event(m, { clockMs: 46 * MINUTE });
       await setScore(m, 2, 0);
-      await tell(newsOf(m, 'score', '1-0'), newsOf(m, 'score', '2-0'));
+      await tell(scoreNews(m, first), scoreNews(m, second));
       expect(said()).toEqual(["Goal! Dynamos 2–0 CAPS (45+2')"]);
+    });
+
+    it('a period, a start or lineups that come again are announced again', async () => {
+      const m = await match();
+      await phone(m);
+      await tell(newsOf(m, 'kickoff', 'once', ago(9 * MINUTE)));
+      await tell(newsOf(m, 'kickoff', 'once', ago(MINUTE)));
+      await setState(m, { periodEnded: true, running: false });
+      const ended = newsOf(m, 'periodEnd', '1', ago(8 * MINUTE));
+      await tell(ended);
+      await tell(ended);
+      await tell(newsOf(m, 'periodEnd', '1', ago(MINUTE)));
+      expect(sender.accepted.map((x) => x.title)).toEqual([
+        'The match has started',
+        'The match has started',
+        'Half-time',
+        'Half-time',
+      ]);
     });
 
     it('basketball scores are not announced; period ends are', async () => {
       const m = await match('basketball');
       await phone(m);
-      await event(m, { type: 'twoPointer', clockMs: MINUTE });
+      const basket = await event(m, { type: 'twoPointer', clockMs: MINUTE });
       await setScore(m, 2, 0);
-      await tell(newsOf(m, 'score', '2-0'));
+      await tell(scoreNews(m, basket));
       expect(sender.requests).toEqual([]);
 
       await setState(m, { running: false, periodEnded: true, homeScore: 18, awayScore: 20 });
@@ -339,11 +426,11 @@ describe('match notifications', () => {
     it('a match synced hours later announces only full time', async () => {
       const m = await match('football', { period: 2, homeScore: 1 });
       await phone(m);
-      await event(m);
+      const goal = await event(m);
       await finish(m, 1, 0);
       await tell(
         newsOf(m, 'kickoff', 'once', ago(5 * HOUR)),
-        newsOf(m, 'score', '1-0', ago(4.5 * HOUR)),
+        scoreNews(m, goal, ago(4.5 * HOUR)),
         newsOf(m, 'periodEnd', '1', ago(4 * HOUR)),
         newsOf(m, 'periodEnd', '2', ago(3 * HOUR)),
         newsOf(m, 'fullTime', 'once', ago(3 * HOUR)),
@@ -354,9 +441,9 @@ describe('match notifications', () => {
     it('skips what is more than 10 minutes old, and a full time more than 12 hours old', async () => {
       const m = await match('football', { homeScore: 1 });
       await phone(m);
-      await event(m);
+      const goal = await event(m);
       await tell(newsOf(m, 'kickoff', 'once', ago(10 * MINUTE + 1000)));
-      await tell(newsOf(m, 'score', '1-0', ago(10 * MINUTE + 1000)));
+      await tell(scoreNews(m, goal, ago(10 * MINUTE + 1000)));
       expect(sender.requests).toEqual([]);
       await tell(newsOf(m, 'kickoff', 'once', ago(9 * MINUTE)));
       expect(said()).toEqual(['The match has started Dynamos v CAPS']);
@@ -561,17 +648,18 @@ describe('match notifications', () => {
     it('a retry says nothing when the match has moved on', async () => {
       const m = await match('football', { homeScore: 1 });
       await phone(m);
-      await event(m);
+      const goal = await event(m);
       sender.answer = () => {
         throw new PushRequestError('HTTP 503', 'later');
       };
       // Undone while the first attempt is under way.
       const send = sender.send.bind(sender);
       sender.send = async (messages) => {
+        await voidEvent(goal);
         await setScore(m, 0, 0);
         return send(messages);
       };
-      await tell(newsOf(m, 'score', '1-0'));
+      await tell(scoreNews(m, goal));
       expect(sender.requests).toHaveLength(1);
     });
 
@@ -612,6 +700,126 @@ describe('match notifications', () => {
       const text = JSON.stringify([logged, jobs.map((j) => [j.failedReason, j.stacktrace])]);
       expect(text).toContain('failed (attempt 1): Error');
       expect(text).not.toContain(pushToken);
+    });
+
+    it(`makes at most ${REQUESTS_PER_SECOND} requests a second`, async () => {
+      const m = await match();
+      await crowd(m, 600);
+      const times: number[] = [];
+      const send = sender.send.bind(sender);
+      sender.send = (messages) => {
+        times.push(Date.now());
+        return send(messages);
+      };
+      await tell(newsOf(m, 'kickoff'));
+      expect(times).toHaveLength(6);
+      expect((times[5] ?? 0) - (times[0] ?? 0)).toBeGreaterThan(900);
+    });
+
+    it('failed requests do not all come back at the same moment', () => {
+      expect(pushJobOptions('x').backoff).toMatchObject({ type: 'exponential', jitter: 0.5 });
+    });
+
+    describe('tokens of several projects in one request', () => {
+      const OURS = '@club/scores';
+      /** Refuses a request as Expo does when `projectOf` gives more than one project. */
+      const strict = (projectOf: (token: string) => string) => {
+        const accept = sender.answer;
+        sender.answer = (messages) => {
+          const projects: Record<string, string[]> = {};
+          for (const { to } of messages) (projects[projectOf(to)] ??= []).push(to);
+          if (Object.keys(projects).length > 1) throw new MixedProjectsError(projects);
+          return accept(messages);
+        };
+      };
+
+      it('are sent to project by project, each phone once', async () => {
+        const m = await match();
+        const phones = [await phone(m), await phone(m), await phone(m)];
+        strict((token) => (token === phones[1]?.pushToken ? '@other/app' : OURS));
+        await tell(newsOf(m, 'kickoff'));
+        expect(sender.requests.map((x) => x.length).sort()).toEqual([1, 2, 3]);
+        expect(sender.accepted.map((x) => x.to).sort()).toEqual(
+          phones.map((p) => p.pushToken).sort(),
+        );
+        for (const p of phones) expect(await tokenOf(p.id)).toBe(p.pushToken);
+        const kept = JSON.stringify([logged, (await pushes.getJobs()).map((j) => j.asJSON())]);
+        for (const p of phones) expect(kept).not.toContain(p.pushToken.slice(18, -1));
+      });
+
+      it('with our project known, others get nothing and lose an unchanged token', async () => {
+        const m = await match();
+        const [ours, foreign, changed] = [await phone(m), await phone(m), await phone(m)];
+        const fresh = newToken();
+        await running.close();
+        start(sender, base, OURS);
+        strict((token) => (token === ours.pushToken ? OURS : '@other/app'));
+        const send = sender.send.bind(sender);
+        sender.send = async (messages) => {
+          await base.device.update({ where: { id: changed.id }, data: { pushToken: fresh } });
+          return send(messages);
+        };
+        await tell(newsOf(m, 'kickoff'));
+        expect(sender.accepted.map((x) => x.to)).toEqual([ours.pushToken]);
+        expect(await tokenOf(ours.id)).toBe(ours.pushToken);
+        expect(await tokenOf(foreign.id)).toBeNull();
+        expect(await tokenOf(changed.id)).toBe(fresh);
+      });
+
+      it('clears nothing when our project is not among them: its name may be wrong', async () => {
+        const m = await match();
+        const phones = [await phone(m), await phone(m)];
+        await running.close();
+        start(sender, base, '@club/typo');
+        strict((token) => (token === phones[0]?.pushToken ? OURS : '@other/app'));
+        await tell(newsOf(m, 'kickoff'));
+        expect(sender.accepted).toEqual([]);
+        for (const p of phones) expect(await tokenOf(p.id)).toBe(p.pushToken);
+        expect(logged.join('\n')).toContain('PUSH_TOO_MANY_EXPERIENCE_IDS');
+      });
+
+      it('make at most 5 more requests, for the largest projects', async () => {
+        const m = await match();
+        const phones: { pushToken: string }[] = [];
+        for (let i = 0; i < 12; i++) phones.push(await phone(m));
+        const own = phones.slice(-3).map((p) => p.pushToken);
+        strict((token) => (own.includes(token) ? OURS : `@other/${token.slice(18, -1)}`));
+        await tell(newsOf(m, 'kickoff'));
+        expect(sender.requests).toHaveLength(6);
+        expect(sender.accepted.map((x) => x.to)).toEqual(expect.arrayContaining(own));
+      });
+
+      it.each([
+        ['the first', 1, 5],
+        ['a later', 2, 3],
+      ])('tells no phone twice when %s of them fails', async (_, failing, requests) => {
+        const m = await match();
+        const phones = [await phone(m), await phone(m), await phone(m)];
+        strict((token) => (token === phones[1]?.pushToken ? '@other/app' : OURS));
+        const answer = sender.answer;
+        sender.answer = (messages) => {
+          if (sender.requests.length === failing + 1)
+            throw new PushRequestError('HTTP 503', 'later');
+          return answer(messages);
+        };
+        await tell(newsOf(m, 'kickoff'));
+        expect(sender.requests).toHaveLength(requests);
+        const told = sender.accepted.map((x) => x.to);
+        expect(new Set(told).size).toBe(told.length);
+        expect(told).toHaveLength(failing === 1 ? 3 : 2);
+      });
+
+      it('are not split a second time', async () => {
+        const m = await match();
+        const phones = [await phone(m), await phone(m), await phone(m)];
+        sender.answer = (messages) => {
+          const [first, ...rest] = messages.map((x) => x.to);
+          throw new MixedProjectsError({ '@a/a': [first as string], '@b/b': rest });
+        };
+        await tell(newsOf(m, 'kickoff'));
+        expect(phones).toHaveLength(3);
+        expect(sender.requests).toHaveLength(3);
+      });
     });
 
     it('a send that a crash cut off is not repeated', async () => {
@@ -686,9 +894,9 @@ describe('match notifications', () => {
       await tell(newsOf(m, 'kickoff'));
       expect(sender.requests).toHaveLength(1);
       sender.answer = () => [{ status: 'ok', id: 'ticket' }];
-      await event(m);
+      const goal = await event(m);
       await setScore(m, 1, 0);
-      await tell(newsOf(m, 'score', '1-0'));
+      await tell(scoreNews(m, goal));
       expect(await receiptJobs()).toHaveLength(1);
       expect(sender.requests).toHaveLength(2);
 
@@ -738,8 +946,8 @@ describe('match notifications', () => {
         data: { organisationId: m.orgId, fixtureId: m.fixtureId, teamId, playerId, starter: true },
       });
     }
-    await event(m, { playerId: player.id });
-    await tell(newsOf(m, 'kickoff'), newsOf(m, 'score', '1-0'));
+    const goal = await event(m, { playerId: player.id });
+    await tell(newsOf(m, 'kickoff'), scoreNews(m, goal));
     await setState(m, { periodEnded: true, running: false });
     await tell(newsOf(m, 'periodEnd', '1'));
     await finish(m, 1, 0);

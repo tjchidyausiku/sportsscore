@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Prisma } from '@ss/db';
+import type { EventOrigin } from '@ss/jobs';
 import {
   MatchError,
   periodWindow,
@@ -62,8 +63,12 @@ export function toEventView(e: EventRow): EventView {
 /** More periods of extra time than any match has. */
 const MAX_EXTRA_PERIODS = 10;
 
-/** An event to log; only a scoring phone gives it an id of its own. */
-export type LogEventInput = LogEventDto & { clientId?: string | null };
+/** An event to log; only a scoring phone gives it an id of its own, and an origin. */
+export type LogEventInput = LogEventDto & {
+  clientId?: string | null;
+  /** Without a seq it is the event's own: it corrects no other. */
+  origin?: Pick<EventOrigin, 'at'> & Partial<EventOrigin>;
+};
 
 /** 400 when the sport has no such period. */
 export function checkPeriod(sport: SportDefinition, period: number): void {
@@ -74,6 +79,13 @@ export function checkPeriod(sport: SportDefinition, period: number): void {
     if (err instanceof MatchError) throw invalid(err.key);
     throw err;
   }
+}
+
+/** `data` of an event whose void is by `deviceId`. What else it holds stays. */
+function dataVoidedBy({ data }: Pick<EventRow, 'data'>, deviceId: string | null) {
+  const rest = { ...(data as Prisma.JsonObject | null) };
+  delete rest.voidedBy;
+  return (deviceId === null ? rest : { ...rest, voidedBy: deviceId }) as Prisma.InputJsonObject;
 }
 
 /** The phone whose last void it was that voided the event; null when it was another's. */
@@ -167,13 +179,14 @@ export class EventsService {
 
     await markIfAgeGroup(tx, input.teamId, distinct);
     const last = await tx.matchEvent.aggregate({ where: { fixtureId }, _max: { seq: true } });
+    const seq = (last._max.seq ?? 0) + 1;
     let created: EventRow;
     try {
       created = await tx.matchEvent.create({
         data: {
           organisationId: ctx.orgId,
           fixtureId,
-          seq: (last._max.seq ?? 0) + 1,
+          seq,
           clientId: input.clientId ?? null,
           type: action.key,
           teamId: input.teamId,
@@ -183,6 +196,7 @@ export class EventsService {
           period: input.period ?? null,
           position: input.position ?? null,
           createdById: ctx.userId,
+          data: input.origin ? { origin: { seq, ...input.origin } } : {},
         },
       });
     } catch (err) {
@@ -234,13 +248,16 @@ export class EventsService {
     if (event.voidedAt !== null) {
       // A second correction of the same event must not log it a second time.
       if (deviceId !== null && voidedBy(event) === deviceId) {
-        await tx.matchEvent.update({ where: { id: eventId }, data: { data: {} } });
+        await tx.matchEvent.update({
+          where: { id: eventId },
+          data: { data: dataVoidedBy(event, null) },
+        });
       }
       return toEventView(event);
     }
     const voided = await tx.matchEvent.update({
       where: { id: eventId },
-      data: { voidedAt: new Date(), data: deviceId === null ? {} : { voidedBy: deviceId } },
+      data: { voidedAt: new Date(), data: dataVoidedBy(event, deviceId) },
     });
     await clearSignOffs(tx, fixtureId);
     await this.states.touchState(tx, ctx, fixtureId);
