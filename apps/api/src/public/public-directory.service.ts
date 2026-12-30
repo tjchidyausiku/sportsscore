@@ -22,9 +22,12 @@ interface After {
   slug: string;
 }
 
-/** A string Postgres can take: it refuses the NUL character. */
+/**
+ * A string the database can take: Postgres refuses the NUL character, Prisma half
+ * a surrogate pair. Nothing read from the database holds either.
+ */
 const isText = (value: unknown): value is string =>
-  typeof value === 'string' && !value.includes('\0');
+  typeof value === 'string' && !/[\0\p{Cs}]/u.test(value);
 
 /** The words of `q`, each with the wildcards of LIKE made plain characters. */
 function parseWords(value: unknown): string[] {

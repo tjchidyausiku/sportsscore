@@ -18,35 +18,39 @@ import { loadPublicPlayers } from './visibility';
 
 const BOARD_ROWS = 20;
 
-/** What one player did for one team in the division, added up. */
+/** What one player did in the division, added up over all their teams. */
 interface Total {
   playerId: string;
+  /** The team of the latest match. */
   teamId: string;
   values: Map<string, number>;
 }
 
-/** One total for each player and team, of the given stats; zeros are not kept. */
+/**
+ * One total for each player, of the given stats; zeros are not kept. `rows` are
+ * in the order the matches were played.
+ */
 function totalsOf(
   rows: readonly { playerId: string; teamId: string; stats: Prisma.JsonValue }[],
   stats: readonly string[],
 ): Total[] {
   const totals = new Map<string, Total>();
   for (const row of rows) {
+    const total = totals.get(row.playerId) ?? {
+      playerId: row.playerId,
+      teamId: row.teamId,
+      values: new Map<string, number>(),
+    };
+    total.teamId = row.teamId;
+    totals.set(row.playerId, total);
     const stored = (row.stats ?? {}) as Record<string, unknown>;
     for (const stat of stats) {
       const value = stored[stat];
       if (typeof value !== 'number' || value === 0) continue;
-      const key = `${row.playerId}:${row.teamId}`;
-      const total = totals.get(key) ?? {
-        playerId: row.playerId,
-        teamId: row.teamId,
-        values: new Map<string, number>(),
-      };
       total.values.set(stat, (total.values.get(stat) ?? 0) + value);
-      totals.set(key, total);
     }
   }
-  return [...totals.values()];
+  return [...totals.values()].filter((total) => total.values.size > 0);
 }
 
 /**
@@ -70,8 +74,7 @@ function boardRows(
       (a, b) =>
         b.value - a.value ||
         compareText(a.player.name, b.player.name) ||
-        compareText(a.player.id, b.player.id) ||
-        compareText(a.team.id, b.team.id),
+        compareText(a.player.id, b.player.id),
     );
   return rows.slice(0, BOARD_ROWS).map((row) => ({
     // One more than the number who did better.
@@ -106,6 +109,8 @@ export class PublicLeadersService {
     const rows = await site.db.playerMatchStat.findMany({
       where: { fixture: { divisionId, status: 'COMPLETED' } },
       select: PUBLIC_STAT_SELECT,
+      // Matches at the same time go by id, so that the team is always the same one.
+      orderBy: [{ fixture: { kickoffAt: 'asc' } }, { fixtureId: 'asc' }],
     });
     const totals = totalsOf(
       rows,

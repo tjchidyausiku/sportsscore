@@ -359,8 +359,9 @@ There is one board for each thing the sport ranks players by, added up over the
 completed matches of the division that were scored event by event: a result typed
 in as a final score has no player statistics. Each board has at most 20 rows,
 best first, and leaves out zeros. Equal values share a `rank` (1, 2, 2, 4) and are
-in name order; a tie at the twentieth place is cut in that order. A player who
-played for two teams of the division has a row for each. Players who may not be
+in name order; a tie at the twentieth place is cut in that order. A player has
+one row: a player who played for two teams of the division has the numbers of both
+added up, and the `team` of the latest of those matches. Players who may not be
 named are left out before ranking, so the ranks show no gap. A sport without
 leaders has no boards. `labelKey` is a translation key, not text.
 

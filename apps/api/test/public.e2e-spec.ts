@@ -332,6 +332,9 @@ describe('Public API', () => {
       [`cursor=${cursor({ n: 'a' })}`, 'directory.invalidCursor'],
       [`cursor=${cursor({ n: 'a\u0000', s: 'b' })}`, 'directory.invalidCursor'],
       [`cursor=a&cursor=b`, 'directory.invalidCursor'],
+      // Half of a surrogate pair: JSON can spell it, the database client refuses it.
+      [`cursor=${cursor({ n: 'a\ud800', s: 'b' })}`, 'directory.invalidCursor'],
+      [`cursor=${cursor({ n: 'a', s: 'b\udc00' })}`, 'directory.invalidCursor'],
       [`q=${'a'.repeat(101)}`, 'directory.invalidQuery'],
       ['q=a&q=b', 'directory.invalidQuery'],
       ['q[a]=b', 'directory.invalidQuery'],
@@ -341,6 +344,27 @@ describe('Public API', () => {
       expect(res.body).toEqual({ message });
       expect(res.headers['cache-control']).toBe('no-store');
     });
+
+    it('takes back every cursor it gives out, whatever the name', async () => {
+      const odd = [`\u{1F600}`.repeat(50), '"\\ \u5175\u5EAB', 'Tab\there', 'z'.repeat(100)];
+      for (const name of odd) await addOrg(`${word} ${name}`);
+      const got: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: Listing = await get({ q: word, limit: '1', ...(cursor ? { cursor } : {}) });
+        got.push(...page.items.map((i) => i.name));
+        cursor = page.nextCursor;
+      } while (cursor !== null && got.length <= odd.length);
+      expect(got.sort()).toEqual(odd.map((name) => `${word} ${name}`).sort());
+    });
+
+    // Not text in any encoding: the query parser leaves such escapes as they are.
+    it.each(['q=%ED%A0%80', 'q=a%ED%B0%80', 'q=%C0%80', 'q=%FF', 'q=%F4%90%80%80'])(
+      '%s is answered',
+      async (query) => {
+        await http().get(`/v1/public/directory?${query}`).expect(200);
+      },
+    );
 
     it('takes a q of 100 characters', async () => {
       await get({ q: ` ${'a'.repeat(100)} ` });
@@ -865,6 +889,21 @@ describe('Public API', () => {
     it("a foreign org's id is 404, like one that cannot exist", async () => {
       const fixture = await addFixture('2026-07-02T13:00:00Z');
       const theirs = { fixture, team: home, division: league.divisionId };
+      // Their division is live, with statistics: its own site shows it.
+      await patchSite({ published: true });
+      await db.playerMatchStat.create({
+        data: {
+          organisationId: orgId,
+          fixtureId: await addFixture('2026-06-01T12:00:00Z', { status: 'COMPLETED' }),
+          playerId: await addPlayer('Theirs'),
+          teamId: home,
+          minutesPlayed: 90,
+          stats: { goals: 1 },
+        },
+      });
+      expect(await read(`/divisions/${theirs.division}/leaders`)).toMatchObject({
+        boards: [{ stat: 'goals', rows: [{ value: 1 }] }, { stat: 'assists' }],
+      });
       await newOrg();
       await patchSite({ published: true });
       for (const id of [theirs.fixture, 'nope', '%00', 'a'.repeat(200), '..%2Fx']) {
@@ -875,6 +914,7 @@ describe('Public API', () => {
       }
       for (const id of [theirs.division, 'nope', '%00']) {
         expect(await missing(`/divisions/${id}/standings`)).toEqual(DIVISION_404);
+        expect(await missing(`/divisions/${id}/leaders`)).toEqual(DIVISION_404);
       }
     });
 
@@ -1094,14 +1134,37 @@ describe('Public API', () => {
         expect((await rows('goals', other.divisionId)).map((r) => r.value)).toEqual([7]);
       });
 
-      it('a player of two teams has a row for each', async () => {
-        const tariro = await addPlayer('Tariro');
-        await addStat(await played(), tariro, { goals: 2 });
-        await addStat(await played(), tariro, { goals: 1 }, away);
-        expect((await rows()).map((r) => [r.rank, r.team.id, r.value])).toEqual([
-          [1, home, 2],
-          [2, away, 1],
+      const on = (day: string, more: object = {}) =>
+        played({ kickoffAt: new Date(`2026-06-${day}T12:00:00Z`), ...more });
+      const teamsAndValues = async () =>
+        (await rows()).map((r) => [r.rank, r.player.name.split(' ')[0], r.team.id, r.value]);
+
+      it('a player of two teams has one row, with the team of the latest match', async () => {
+        const [tariro, chipo] = [await addPlayer('Tariro'), await addPlayer('Chipo')];
+        // The later match is stored first.
+        await addStat(await on('20'), tariro, { goals: 3 }, away);
+        await addStat(await on('10'), tariro, { goals: 3 });
+        await addStat(await on('10'), chipo, { goals: 5 });
+        // Neither a match that is not completed nor one of another division moves them.
+        await addStat(await on('25', { status: 'ABANDONED' }), tariro, { goals: 1 });
+        const other = await addCompetition('Other', [home, away]);
+        await addStat(await on('26', { divisionId: other.divisionId }), tariro, { goals: 1 });
+        expect(await teamsAndValues()).toEqual([
+          [1, 'Tariro', away, 6],
+          [2, 'Chipo', home, 5],
         ]);
+
+        // A later match counts for the team even when the player did nothing in it.
+        await addStat(await on('28'), tariro, { goals: 0 });
+        expect((await teamsAndValues())[0]).toEqual([1, 'Tariro', home, 6]);
+      });
+
+      it('of two matches at the same time, the one with the later id names the team', async () => {
+        const tariro = await addPlayer('Tariro');
+        const [first, second] = [await on('10'), await on('10')].sort();
+        await addStat(second!, tariro, { goals: 1 }, away);
+        await addStat(first!, tariro, { goals: 1 });
+        expect(await teamsAndValues()).toEqual([[1, 'Tariro', away, 2]]);
       });
 
       it('ties share a rank: 1, 2, 2, 4', async () => {
@@ -1186,16 +1249,12 @@ describe('Public API', () => {
         expect(await boards()).toEqual([]);
       });
 
-      it('is 404 for an unknown, archived or foreign division', async () => {
+      it('is 404 for an unknown or archived division', async () => {
         for (const id of ['nope', 'c'.repeat(25)]) {
           expect(await missing(path(id))).toEqual(DIVISION_404);
         }
-        const theirs = league.divisionId;
         await archive(league.competitionId);
-        expect(await missing(path(theirs))).toEqual(DIVISION_404);
-        await newOrg();
-        await patchSite({ published: true });
-        expect(await missing(path(theirs))).toEqual(DIVISION_404);
+        expect(await missing(path())).toEqual(DIVISION_404);
       });
     });
 
