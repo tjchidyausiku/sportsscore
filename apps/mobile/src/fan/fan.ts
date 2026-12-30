@@ -55,9 +55,10 @@ export interface Fan {
 
 /**
  * How far `erase` got: the server was asked, or it has forgotten this phone. `pages`: only saved
- * pages are left to delete, since the user follows something again.
+ * pages are left to delete, since the user follows something again. `askedAgain`: `asked`, with
+ * such pages left from the time before.
  */
-type Erasing = 'asked' | 'gone' | 'pages';
+type Erasing = 'asked' | 'gone' | 'pages' | 'askedAgain';
 
 export interface FanOptions {
   /** app.db */
@@ -109,6 +110,9 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
   follows.subscribe(() => {
     if (follows.state().follows.length > 0) beginAgain();
   });
+  push.subscribe(() => {
+    if (push.state().wanted !== null) beginAgain();
+  });
 
   /** What the phone has itself. All of it is tried; false when something is left. */
   async function wipe(): Promise<boolean> {
@@ -118,11 +122,13 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
     return results.every(({ status }) => status === 'fulfilled');
   }
   async function erase(): Promise<'done' | 'partly'> {
-    await mark('asked');
+    const before = await kv.get<Erasing>('erase');
+    // After `gone` the server knows nothing, and the phone has nothing new.
+    if (before !== 'gone') await mark(before === null ? 'asked' : 'askedAgain');
     try {
       await device.remove();
     } catch (err) {
-      await kv.remove('erase').catch(() => {});
+      await (before === null ? kv.remove('erase') : mark(before)).catch(() => {});
       // The server may have done it, and only its answer was lost. Then it hears all again.
       follows.resend();
       throw err;
@@ -136,15 +142,17 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
   let erasing: ReturnType<typeof erase> | null = null;
   // The app ended in the middle of it, or the phone could not delete something.
   const unfinished = await kv.get<Erasing>('erase');
-  if (unfinished === 'gone' || unfinished === 'pages') {
+  const asked = unfinished === 'asked' || unfinished === 'askedAgain';
+  if (unfinished !== null && unfinished !== 'asked') {
     partly = !(await (unfinished === 'gone'
       ? wipe()
       : data.clear().then(
           () => true,
           () => false,
         )));
-    if (!partly) await kv.remove('erase').catch(() => {});
+    if (!partly && !asked) await kv.remove('erase').catch(() => {});
   }
+  const pagesLeft = partly;
 
   const api = createPublicClient({
     baseUrl,
@@ -190,9 +198,9 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
     directory: (query?: PublicDirectoryQuery) => api.directory(query),
     start(first) {
       locale = first;
-      if (unfinished === 'asked') {
+      if (asked) {
         follows.resend();
-        void kv.remove('erase').catch(() => {});
+        void (pagesLeft ? mark('pages') : kv.remove('erase')).catch(() => {});
       }
       follows.start();
       return push.start();

@@ -23,8 +23,6 @@ export interface PushState {
   wanted: boolean | null;
   /** What the phone says; null before it was asked. `denied`: it will not ask the user again. */
   permission: 'granted' | 'denied' | 'undetermined' | null;
-  /** They are being turned on, and the phone's question may be on screen. */
-  asking: boolean;
   /**
    * Why no notification can arrive although they are wanted and allowed: `waiting` for a
    * connection or an answer, or `unavailable`, since the build lacks something. Both are tried
@@ -52,9 +50,10 @@ export interface Push {
   state(): PushState;
   /**
    * Turns notifications on, and asks the phone for permission if it has not been asked. `on`
-   * also when the server hears of it only later. Rejects when the phone cannot save it.
+   * also when the server hears of it only later. Rejects when the phone cannot save it, or does
+   * not answer. `onAnswered` is called once the phone has its answer: the token can take long.
    */
-  enablePush(): Promise<'on' | 'denied' | 'unavailable'>;
+  enablePush(onAnswered?: () => void): Promise<'on' | 'denied' | 'unavailable'>;
   /** Turns them off here at once, and at the server now or later. Rejects as `enablePush`. */
   disablePush(): Promise<void>;
   /** The app is on screen for the first time. Returns what to do when it is taken down. */
@@ -127,7 +126,6 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
   let token: string | null = null;
   let native: string | null = null;
   let asking = false;
-  let questioning = false;
   /** The phone has given its token back, since the server could not be told. */
   let quiet = false;
   let front = true;
@@ -144,7 +142,6 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
     available: projectId !== null,
     wanted: saved.wanted,
     permission,
-    asking: questioning,
     trouble: saved.wanted ? trouble : null,
     leaving: saved.wanted !== true && saved.taken !== null && stuck,
   });
@@ -220,6 +217,8 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
     if (id === null) return;
     const now = locale();
     if (saved.locale === `${id} ${now}`) return;
+    // Before it is sent: if the answer is lost, the server may have it.
+    if (saved.locale !== null) await save({ locale: null });
     await device.run((phone) => phone.update({ locale: now }));
     const told = `${await deviceId()} ${now}`;
     if (own === life) await save({ locale: told });
@@ -229,6 +228,8 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
     if (saved.taken === null) return;
     // A phone that is not registered has nothing there.
     if ((await device.credential()) !== null) {
+      // Before it is sent: if the answer is lost, the server may have none any more.
+      if (saved.taken !== UNSURE) await save({ taken: UNSURE });
       await device.run((phone) => phone.update({ pushToken: null }));
     }
     await save({ taken: null });
@@ -331,20 +332,14 @@ export async function openPush({ kv, device, projectId, locale }: PushOptions): 
       return () => listeners.delete(listener);
     },
     state: () => state,
-    async enablePush() {
+    async enablePush(onAnswered) {
       if (projectId === null) return 'unavailable';
-      questioning = true;
-      try {
-        await save({ wanted: true });
-        await nameChannel().catch(() => {});
-        const now = await Notifications.getPermissionsAsync();
-        if (!now.granted && now.canAskAgain) await Notifications.requestPermissionsAsync();
-        await readPermission();
-      } finally {
-        // Our own question can close now: the token may take long.
-        questioning = false;
-        tell();
-      }
+      await save({ wanted: true });
+      await nameChannel().catch(() => {});
+      const now = await Notifications.getPermissionsAsync();
+      if (!now.granted && now.canAskAgain) await Notifications.requestPermissionsAsync();
+      await readPermission();
+      onAnswered?.();
       failures = 0;
       await sync();
       if (permission !== 'granted') return 'denied';

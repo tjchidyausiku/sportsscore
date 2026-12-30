@@ -10,11 +10,12 @@ export function PushSettings({ attempt }: { attempt: (task: () => Promise<unknow
   const { t } = useI18n();
   const c = usePalette();
   const { push } = useFan();
-  const { available, wanted, permission, asking, trouble, leaving } = usePush();
+  const { available, wanted, permission, trouble, leaving } = usePush();
   if (!available) return <Text muted>{t('mobile.push.unavailable')}</Text>;
   /** Wanted here, but not allowed by the phone. */
   const missing = wanted === true && permission !== null && permission !== 'granted';
-  const refused = missing && !asking;
+  // Else the switch brings up the phone's question.
+  const refused = wanted === true && permission === 'denied';
   const on = wanted === true && !missing;
   const state = t(on ? 'mobile.push.on' : 'mobile.push.off');
   return (
@@ -24,7 +25,7 @@ export function PushSettings({ attempt }: { attempt: (task: () => Promise<unknow
         checked={on}
         title={t('mobile.push.switch')}
         subtitle={t('mobile.push.help')}
-        onPress={() => attempt(on ? push.disablePush : push.enablePush)}
+        onPress={() => attempt(() => (on ? push.disablePush() : push.enablePush()))}
         trailing={
           <>
             <Text>{state}</Text>

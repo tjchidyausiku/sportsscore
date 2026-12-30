@@ -95,6 +95,10 @@ jest.mock('expo-notifications', () => {
     AndroidImportance: { HIGH: 6 },
     getPermissionsAsync: async () => permission(),
     async requestPermissionsAsync() {
+      if (pushes.failPermission) {
+        await pushes.question;
+        throw new Error('The phone gave no answer');
+      }
       if (pushes.permission.status !== 'granted' && pushes.permission.canAskAgain) {
         pushes.questions += 1;
         pushes.log.push('question');

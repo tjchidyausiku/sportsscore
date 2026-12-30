@@ -188,6 +188,32 @@ describe('the question', () => {
     expect(pushes.questions).toBe(0);
   });
 
+  it('stays, and says so, when the phone cannot ask its own', async () => {
+    await open(TEAM);
+    await press('Follow Dynamos');
+    pushes.failPermission = true;
+    let fail = (): void => {};
+    pushes.question = new Promise((r) => (fail = r));
+    await answer('Turn on notifications');
+    // As in the app, where a change is drawn at once and not only after all of them.
+    const react = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    react.IS_REACT_ACT_ENVIRONMENT = false;
+    fail();
+    for (let step = 0; step < 30; step++) {
+      await Promise.resolve();
+      jest.advanceTimersByTime(1);
+    }
+    react.IS_REACT_ACT_ENVIRONMENT = true;
+    await later(0);
+    expect(screen.getByText(ASK)).toBeOnTheScreen();
+    expect(screen.getByRole('alert')).toBeOnTheScreen();
+    pushes.failPermission = false;
+    await press('Turn on notifications');
+    await later(0);
+    expect(screen.queryByText(ASK)).toBeNull();
+    expect(phones.tokens.get('phone1')).toBe(TOKEN);
+  });
+
   it('is not asked when the follow could not be saved', async () => {
     await open(TEAM);
     disk.broken = /INSERT.*follows/;
@@ -395,6 +421,51 @@ describe('the switch', () => {
     await later(0);
     expect(phones.tokens.get('phone1') ?? null).toBeNull();
     expect(fan.push.state()).toMatchObject({ wanted: false, leaving: false });
+  });
+
+  /** The server does what it is told, but its answer does not arrive. */
+  function loseAnswers(lost: () => Promise<never>): () => void {
+    const normal = network.routes.get(UPDATE)!;
+    network.on(UPDATE, async (request) => {
+      await normal(request);
+      return lost();
+    });
+    return () => network.on(UPDATE, normal);
+  }
+
+  it('on again sends the token again when the answer to off was lost', async () => {
+    await notified();
+    const { fan } = await boot();
+    fan.start('en');
+    await later(0);
+    const restore = loseAnswers(async () => {
+      throw new TypeError('Network request failed');
+    });
+    await fan.push.disablePush();
+    await later(0);
+    expect(phones.tokens.get('phone1')).toBeNull();
+    restore();
+    await expect(fan.push.enablePush()).resolves.toBe('on');
+    expect(phones.tokens.get('phone1')).toBe(TOKEN);
+  });
+
+  it('on again sends the token again when the app was closed before the answer to off', async () => {
+    await notified();
+    const app = await boot();
+    app.fan.start('en');
+    await later(0);
+    const restore = loseAnswers(() => new Promise(() => {}));
+    await app.fan.push.disablePush();
+    await later(0);
+    void app.fan.push.enablePush();
+    await later(0);
+    expect(phones.tokens.get('phone1')).toBeNull();
+    restore();
+    const { fan } = await boot();
+    expect(fan.push.state().wanted).toBe(true);
+    fan.start('en');
+    await later(0);
+    expect(phones.tokens.get('phone1')).toBe(TOKEN);
   });
 
   it('quietens the phone at once when the server cannot be told', async () => {
@@ -631,17 +702,18 @@ describe('Android', () => {
     await screen.unmount();
 
     await open('/settings');
-    expect(screen.getByText(/phone's settings don't allow/)).toBeOnTheScreen();
+    // The switch still brings up the phone's question.
+    expect(notifications()).not.toBeChecked();
+    expect(screen.queryByText(/phone's settings don't allow/)).toBeNull();
     pushes.question = new Promise((r) => (say = r));
-    pushes.says = 'granted';
     await flip();
-    // Not while the question is on screen.
     expect(pushes.questions).toBe(2);
     expect(screen.queryByText(/phone's settings don't allow/)).toBeNull();
     await act(async () => say());
     await later(0);
-    await later(0);
-    expect(notifications()).toBeChecked();
+    // After the second no it asks no more.
+    expect(notifications()).not.toBeChecked();
+    expect(screen.getByText(/phone's settings don't allow/)).toBeOnTheScreen();
   });
 });
 
@@ -664,6 +736,25 @@ describe('the language', () => {
     network.requests.length = 0;
     await open('/settings');
     expect(network.sent(UPDATE)).toEqual([]);
+  });
+
+  it('is sent again when it is changed back after an answer was lost', async () => {
+    await notified();
+    const { fan } = await boot();
+    fan.start('en');
+    await later(0);
+    const normal = network.routes.get(UPDATE)!;
+    network.on(UPDATE, async (request) => {
+      await normal(request);
+      throw new TypeError('Network request failed');
+    });
+    fan.setLocale('sn');
+    await later(0);
+    expect(phones.locales.get('phone1')).toBe('sn');
+    network.on(UPDATE, normal);
+    fan.setLocale('en');
+    await later(0);
+    expect(phones.locales.get('phone1')).toBe('en');
   });
 
   it('registers no phone by itself', async () => {
@@ -814,6 +905,51 @@ describe('deleting my data', () => {
     expect(await kv.get('erase')).toBeNull();
     expect(disk.raw('app.db').prepare('SELECT * FROM fan_answers').all()).toEqual([]);
   });
+
+  /** The phone could not delete the saved pages. */
+  async function partly() {
+    await full();
+    const app = await boot();
+    app.fan.start('en');
+    disk.broken = /DELETE FROM fan_answers/;
+    await expect(app.fan.erase()).resolves.toBe('partly');
+    return app;
+  }
+  const pages = () => disk.raw('app.db').prepare('SELECT * FROM fan_answers').all();
+
+  it('keeps that notifications were turned on offline after it', async () => {
+    const app = await partly();
+    disk.broken = null;
+    offline(true);
+    await app.fan.push.enablePush();
+    await later(0);
+    const { fan, kv } = await boot();
+    expect(fan.push.state().wanted).toBe(true);
+    expect(await kv.get('erase')).toBeNull();
+    expect(pages()).toEqual([]);
+  });
+
+  it.each(['refused', 'never answered'])(
+    'still deletes the pages that were left when the next deletion is %s',
+    async (how) => {
+      const app = await partly();
+      await app.fan.follows.change([league('harare')]);
+      await later(0);
+      await later(0);
+      expect(pages()).not.toEqual([]);
+      network.on(REMOVE, how === 'refused' ? { status: 503 } : () => new Promise(() => {}));
+      const again = app.fan.erase();
+      if (how === 'refused') await expect(again).rejects.toThrow();
+      await later(0);
+      disk.broken = null;
+      const { fan, kv } = await boot();
+      expect(pages()).toEqual([]);
+      expect(fan.follows.state().follows).toEqual([league('harare')]);
+      fan.start('en');
+      await later(0);
+      expect(await kv.get('erase')).toBeNull();
+    },
+  );
 
   it.each([0, 1, 2])('is not undone by a token sent %i ms after it', async (ms) => {
     await notified();
