@@ -16,6 +16,8 @@ import {
 
 /** Coming back to the list asks the server again only after this long. */
 const FRESH_MS = 60_000;
+/** Several matches are often sent one after another. They are worth one question. */
+const SETTLE_MS = 500;
 
 /** The last answer for each organisation, and when it was asked for. */
 type Lists = Record<string, { at: number; fixtures: ScoringFixture[] }>;
@@ -28,6 +30,8 @@ export interface MatchList {
   days: MatchDay[];
   /** Unsent actions by match; matches without any are left out. */
   unsent: ReadonlyMap<string, number>;
+  /** Matches that were finished on this phone, which the server does not know yet. */
+  finished: ReadonlySet<string>;
   /** Actions by match that the server refused and the user has not dismissed. */
   problems: ReadonlyMap<string, number>;
   /** How old the oldest part of the list is; null when nothing was ever received. */
@@ -57,6 +61,7 @@ export function useMatches(): MatchList {
 
   const [lists, setLists] = useState<Lists>({});
   const [unsent, setUnsent] = useState<ReadonlyMap<string, number>>(new Map());
+  const [finished, setFinished] = useState<ReadonlySet<string>>(new Set());
   const [problems, setProblems] = useState<ReadonlyMap<string, number>>(new Map());
   /** Matches with something unsent or refused. The list may not have them. */
   const [kept, setKept] = useState<ListedMatch[]>([]);
@@ -93,13 +98,16 @@ export function useMatches(): MatchList {
     const turn = ++counts.current;
     const waiting = new Map<string, number>();
     const refused = new Map<string, number>();
+    const ends = new Set<string>();
     const matches: ListedMatch[] = [];
     let broken = false;
     try {
       for (const { orgId, fixture, timezone } of await store.packs(userId)) {
-        const ops = (await store.pending(fixture.id, userId)).length;
+        const mine = await store.pending(fixture.id, userId);
+        const ops = mine.length;
         const mistakes = (await store.problems(fixture.id)).filter((p) => p.userId === userId);
         if (ops > 0) waiting.set(fixture.id, ops);
+        if (mine.some((op) => op.kind === 'finish')) ends.add(fixture.id);
         if (mistakes.length > 0) refused.set(fixture.id, mistakes.length);
         if (ops === 0 && mistakes.length === 0) continue;
         const org = orgs.find((o) => o.id === orgId) ?? { id: orgId, name: '', timezone };
@@ -113,6 +121,7 @@ export function useMatches(): MatchList {
     // What was counted before is nearer the truth than half a count.
     if (broken) return;
     setUnsent(waiting);
+    setFinished(ends);
     setProblems(refused);
     setKept(matches);
   }, [store, userId, orgs]);
@@ -197,13 +206,35 @@ export function useMatches(): MatchList {
     if (!same || Date.now() - at > FRESH_MS) void update();
   }, [count, update, mine]);
 
+  /** The list is what the user looks at. */
+  const focused = useRef(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = scoring.onAnswer(() => {
+      // The server has a newer status and score than the list, also when it is seen only later.
+      asked.current.at = 0;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (focused.current) lookAgain();
+      }, SETTLE_MS);
+    });
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
+  }, [scoring, lookAgain]);
+
   useFocusEffect(
     useCallback(() => {
+      focused.current = true;
       lookAgain();
       const subscription = AppState.addEventListener('change', (state) => {
         if (state === 'active') lookAgain();
       });
-      return () => subscription.remove();
+      return () => {
+        focused.current = false;
+        subscription.remove();
+      };
     }, [lookAgain]),
   );
 
@@ -222,6 +253,7 @@ export function useMatches(): MatchList {
   return {
     days,
     unsent,
+    finished,
     problems,
     updatedAt: times.length > 0 ? Math.min(...times) : null,
     failed,

@@ -171,16 +171,18 @@ describe('the score tab', () => {
 
   it('marks a match with unsent actions in words', async () => {
     await phoneOf(2);
+    network.on('POST /orgs/*/scoring/fixtures/*/sync', { status: 503 });
     await open('/score');
-    expect(await screen.findByText('2 to send')).toBeOnTheScreen();
+    expect(await screen.findByText('Finished on this phone · 2 to send')).toBeOnTheScreen();
   });
 
   it('still shows a match with unsent actions that is too old for the list', async () => {
     await phoneOf(1);
     serve({ fixtures: [LATER] });
+    network.on('POST /orgs/*/scoring/fixtures/*/sync', { status: 503 });
     await open('/score');
     expect(await screen.findByText('Ngezi')).toBeOnTheScreen();
-    expect(screen.getByText('1 to send')).toBeOnTheScreen();
+    expect(screen.getByText('Finished on this phone · 1 to send')).toBeOnTheScreen();
     expect(screen.getByText('CAPS United')).toBeOnTheScreen();
   });
 
@@ -249,10 +251,11 @@ describe('the score tab, when things go wrong', () => {
   it('keeps a match with unsent actions when the scoring role is gone', async () => {
     await phoneOf(2);
     serve({ orgs: [org('o1', 'Harare League', ['PLAYER'])] });
+    network.on('POST /orgs/*/scoring/fixtures/*/sync', { status: 503 });
     await open('/score');
     await act(() => jest.advanceTimersByTimeAsync(100));
     expect(await screen.findByText('CAPS United')).toBeOnTheScreen();
-    expect(screen.getByText('2 to send')).toBeOnTheScreen();
+    expect(screen.getByText('Finished on this phone · 2 to send')).toBeOnTheScreen();
   });
 
   it('keeps it when the organisation is gone, at the time of its own timezone', async () => {
@@ -487,13 +490,16 @@ describe('signing out', () => {
     const SYNC = 'POST /orgs/*/scoring/fixtures/*/sync';
     const normal = network.routes.get(SYNC);
     let answer = (): void => {};
+    // What the app sends by itself fails until the question is on screen.
+    network.on(SYNC, { status: 503 });
+    await open('/settings');
+    await press('Log out');
+    await screen.findByText(/^2 actions/);
     network.on(SYNC, async (request) => {
       await new Promise<void>((r) => (answer = r));
       return normal!(request);
     });
-    await open('/settings');
-    await press('Log out');
-    await screen.findByText(/^2 actions/);
+    const before = network.sent(SYNC).length;
     await readAndPress('Send now');
     expect(screen.getByRole('button', { name: 'Delete them' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
@@ -504,7 +510,8 @@ describe('signing out', () => {
     await act(() => jest.advanceTimersByTimeAsync(30_000));
     expect(screen.getByText('Logged in as Rudo Moyo')).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Log out' })).toBeEnabled();
-    expect(network.sent('POST /orgs/*/scoring/fixtures/*/sync')).toHaveLength(1);
+    // That one, and then the app's own again.
+    expect(network.sent(SYNC)).toHaveLength(before + 2);
   });
 
   it('says so when the phone cannot look for unsent actions', async () => {

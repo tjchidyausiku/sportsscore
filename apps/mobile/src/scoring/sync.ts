@@ -6,6 +6,8 @@ import { eachLimited } from './limited';
 
 /** For one attempt to send a match, renewing the tokens included. */
 export const SYNC_MS = 20_000;
+/** After the server said that there were too many requests. */
+const BUSY_MS = 60_000;
 
 export interface ScoringSync {
   /**
@@ -22,6 +24,20 @@ export interface ScoringSync {
    * would not either. `left`: actions still unsent; `blocked`: what stood in the way first.
    */
   syncAll(signal?: AbortSignal): Promise<{ left: number; blocked: SyncOutcome | null }>;
+  /**
+   * The same without the matches in `skip`, which is asked again right before each one.
+   * `onStuck`: matches that the server does not take from this phone or this user, as it is.
+   * True when something got no answer, so that it is worth trying again later.
+   */
+  syncWaiting(options: {
+    signal: AbortSignal;
+    skip: (fixtureId: string) => boolean;
+    onStuck: (fixtureId: string) => void;
+  }): Promise<boolean>;
+  /** How long to leave the server alone, in milliseconds, because it has too many requests. */
+  pause(): number;
+  /** Tells whenever the server has answered for something that waited. */
+  onAnswer(listener: () => void): () => void;
   /**
    * Fetches the match and keeps it for use without a connection. Rejects with an ApiError, or
    * with another error when the phone could not save it.
@@ -43,12 +59,18 @@ export function createScoringSync(deps: {
 }): ScoringSync {
   const { session, baseUrl, deviceId } = deps;
   const userId = () => session.state().user?.id ?? null;
+  const answered = new Set<() => void>();
+  let busyUntil = 0;
 
   /** Signing out deletes the squads. An answer that comes later must not bring them back. */
   const store: ScoringStore = {
     ...deps.store,
     savePack: async (user, ...rest) => {
       if (userId() === user) await deps.store.savePack(user, ...rest);
+    },
+    settle: async (...args) => {
+      await deps.store.settle(...args);
+      for (const tell of answered) tell();
     },
   };
 
@@ -68,6 +90,7 @@ export function createScoringSync(deps: {
     const user = userId();
     if (user === null) return 'signedOut';
     const limit = new AbortController();
+    const ask = limitedFetch(limit.signal);
 
     /**
      * `syncMatch` stamps what it sends before it asks for a token, and the server dates every
@@ -80,7 +103,11 @@ export function createScoringSync(deps: {
         api: createApiClient({
           baseUrl,
           getAccessToken: () => token,
-          fetch: limitedFetch(limit.signal),
+          fetch: async (...request) => {
+            const answer = await ask(...request);
+            if (answer.status === 429) busyUntil = Date.now() + BUSY_MS;
+            return answer;
+          },
         }),
         deviceId,
         fixtureId,
@@ -141,35 +168,85 @@ export function createScoringSync(deps: {
     return found;
   }
 
+  /**
+   * The matches that got no answer when they were last tried. They come after the others: one
+   * that the server cannot answer must not stand in the way of the rest.
+   */
+  const late = new Set<string>();
+
+  /** Sends these matches of the user, until one gets no answer. Tells what became of each. */
+  async function syncEach(
+    of: string,
+    matches: string[],
+    signal: AbortSignal | undefined,
+    /** False: not this one now. */
+    wanted: (fixtureId: string) => boolean,
+    tell: (outcome: SyncOutcome, fixtureId?: string) => void,
+  ): Promise<void> {
+    if (matches.length === 0) return;
+    // Once for all of them. Not waiting for it must not end it: its answer would be lost.
+    const token = await Promise.race([
+      session.accessToken().catch(() => 'offline' as const),
+      aborted(signal),
+    ]);
+    if (token === 'offline') return tell('offline');
+    if (token === null) return tell('signedOut');
+    let going = true;
+    matches.sort((a, b) => Number(late.has(a)) - Number(late.has(b)));
+    await eachLimited(matches, 3, async (fixtureId) => {
+      if (!going || signal?.aborted || userId() !== of || !wanted(fixtureId)) return;
+      const outcome = await sync(fixtureId, { signal });
+      if (outcome === 'offline' || outcome === 'signedOut') going = false;
+      if (outcome === 'offline') late.add(fixtureId);
+      else late.delete(fixtureId);
+      tell(outcome, fixtureId);
+    });
+  }
+
   return {
     sync,
 
     async syncAll(signal) {
       const user = userId();
       if (user === null) return { left: 0, blocked: 'signedOut' };
-      const matches = await waiting(user);
       let blocked: SyncOutcome | null = null;
-      let going = matches.length > 0;
-      const stop = (outcome: SyncOutcome): void => {
-        blocked ??= outcome;
-        going = false;
-      };
-      if (going) {
-        // Once for all of them. Not waiting for it must not end it: its answer would be lost.
-        const token = await Promise.race([
-          session.accessToken().catch(() => 'offline' as const),
-          aborted(signal),
-        ]);
-        if (token === 'offline') stop('offline');
-        else if (token === null) stop('signedOut');
-      }
-      await eachLimited(matches, 3, async (fixtureId) => {
-        if (!going) return;
-        const outcome = await sync(fixtureId, { signal });
-        if (outcome === 'offline' || outcome === 'signedOut') stop(outcome);
-        else if (outcome !== 'synced') blocked ??= outcome;
-      });
+      await syncEach(
+        user,
+        await waiting(user),
+        signal,
+        () => true,
+        (outcome) => {
+          if (outcome !== 'synced') blocked ??= outcome;
+        },
+      );
       return { left: await store.unsentCount(user), blocked };
+    },
+
+    async syncWaiting({ signal, skip, onStuck }) {
+      const user = userId();
+      // Most of the time there is nothing, and reading every match is a lot of work.
+      if (user === null || (await store.unsentCount(user)) === 0) return false;
+      const matches = (await waiting(user)).filter((id) => !skip(id));
+      let unanswered = false;
+      await syncEach(
+        user,
+        matches,
+        signal,
+        (id) => !skip(id),
+        (outcome, fixtureId) => {
+          if (outcome === 'offline' || outcome === 'signedOut') unanswered = true;
+          else if (outcome !== 'synced' && fixtureId !== undefined) onStuck(fixtureId);
+        },
+      );
+      return unanswered;
+    },
+
+    // Never longer than that, also when the phone's clock was set back.
+    pause: () => Math.min(Math.max(busyUntil - Date.now(), 0), BUSY_MS),
+
+    onAnswer(listener) {
+      answered.add(listener);
+      return () => answered.delete(listener);
     },
 
     async savePack(orgId, fixtureId) {

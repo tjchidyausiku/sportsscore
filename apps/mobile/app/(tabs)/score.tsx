@@ -19,7 +19,7 @@ function Matches() {
   const c = usePalette();
   const { orgs } = useSession();
   const list = useMatches();
-  const { days, unsent, problems, updating, refresh } = list;
+  const { days, unsent, finished, problems, updating, refresh } = list;
 
   const heading = ({ when, date }: MatchDay) =>
     when === 'date' ? writeDate(locale, date) : t(`mobile.matches.${when}`);
@@ -51,6 +51,7 @@ function Matches() {
           <MatchRow
             match={item}
             unsent={unsent.get(item.fixture.id) ?? 0}
+            finished={finished.has(item.fixture.id)}
             problems={problems.get(item.fixture.id) ?? 0}
             showOrg={orgs.length > 1}
           />

@@ -18,6 +18,7 @@ import type { Fan } from './fan/fan';
 import { FanRuntime } from './fan/FanRuntime';
 import { I18nProvider, phoneTranslator, type LanguageChoice } from './i18n';
 import type { OpenMatches } from './scoring/openMatch';
+import { SenderRuntime } from './scoring/SenderRuntime';
 import type { ScoringSync } from './scoring/sync';
 import { SignOutSheet } from './session/SignOutSheet';
 import type { SessionState } from './session/session';
@@ -80,7 +81,7 @@ function BootFailure({ error, onRetry }: { error: Error; onRetry: () => void }) 
 }
 
 function Running({ app, children }: { app: Booted; children: ReactNode }) {
-  const { store, kv, session, scoring, language } = app;
+  const { store, kv, session, scoring, sender, language } = app;
   /** The question at sign-out, while it is on screen. */
   const [asking, setAsking] = useState<{
     unsent: number;
@@ -97,11 +98,17 @@ function Running({ app, children }: { app: Booted; children: ReactNode }) {
   }, [session]);
 
   const signOut = useCallback(async () => {
-    const { user } = session.state();
-    const unsent = user ? await store.unsentCount(user.id) : 0;
-    if (unsent === 0) return session.end();
-    return new Promise<void>((done, fail) => setAsking({ unsent, done, fail }));
-  }, [session, store]);
+    // Nothing is sent behind the question: the answer may be to delete it.
+    const release = sender.hold();
+    try {
+      const { user } = session.state();
+      const unsent = user ? await store.unsentCount(user.id) : 0;
+      if (unsent === 0) return await session.end();
+      await new Promise<void>((done, fail) => setAsking({ unsent, done, fail }));
+    } finally {
+      release();
+    }
+  }, [session, sender, store]);
 
   const rememberLanguage = useCallback(
     (choice: LanguageChoice) => kv.set('language', choice),
@@ -113,6 +120,7 @@ function Running({ app, children }: { app: Booted; children: ReactNode }) {
     <I18nProvider initial={language} onChoice={rememberLanguage}>
       <Context.Provider value={value}>
         <FanRuntime fan={app.fan} />
+        <SenderRuntime sender={sender} />
         {children}
         {asking && (
           <SignOutSheet

@@ -7,6 +7,7 @@ import { openFan, type Fan } from './fan/fan';
 import type { LanguageChoice } from './i18n';
 import { createOpenMatches, mayScoreIn, type OpenMatches } from './scoring/openMatch';
 import { deletePictures } from './scoring/pictures';
+import { createSender, type Sender } from './scoring/sender';
 import { createScoringSync, type ScoringSync } from './scoring/sync';
 import { createSession, type Session } from './session/session';
 
@@ -16,6 +17,7 @@ export interface Booted {
   session: Session;
   scoring: ScoringSync;
   openMatches: OpenMatches;
+  sender: Sender;
   fan: Fan;
   language: LanguageChoice;
 }
@@ -42,16 +44,18 @@ export async function boot(): Promise<Booted> {
   const session = createSession({ store, kv, baseUrl });
   await session.restore();
   const scoring = createScoringSync({ session, store, baseUrl, deviceId });
+  const openMatches = createOpenMatches({
+    store,
+    scoring,
+    mayScore: (orgId) => mayScoreIn(session.state().orgs, orgId),
+  });
   return {
     store,
     kv,
     session,
     scoring,
-    openMatches: createOpenMatches({
-      store,
-      scoring,
-      mayScore: (orgId) => mayScoreIn(session.state().orgs, orgId),
-    }),
+    openMatches,
+    sender: createSender({ session, scoring, openMatches }),
     fan: await openFan({ db, kv, baseUrl }),
     language: (await kv.get<LanguageChoice>('language')) ?? 'system',
   };

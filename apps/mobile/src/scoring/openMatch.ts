@@ -241,6 +241,8 @@ function createOpenMatch(deps: {
   async function attempts(): Promise<void> {
     while (again) {
       again = false;
+      // Too many requests: `schedule` plans the next one.
+      if (!takeOver && scoring.pause() > 0) return;
       // For this attempt only: if its answer is lost, someone else may have the match by then.
       const options = takeOver ? { takeOver } : {};
       takeOver = false;
@@ -264,7 +266,13 @@ function createOpenMatch(deps: {
   function schedule(): void {
     clearTimeout(timer);
     if (sending || !foreground || listeners.size === 0 || state.mine.length === 0) return;
-    timer = setTimeout(() => void send(), RETRY_MS);
+    const pause = scoring.pause();
+    // The server does not take them from this phone. Only a change can help: an action,
+    // "Take over", the connection, coming back to the app. Without an answer to the last
+    // attempt that may be out of date, and during a pause something may be new.
+    const refused = state.takenOverBy !== null || state.blocked === 'forbidden';
+    if (refused && state.unanswered === 0 && pause === 0) return;
+    timer = setTimeout(() => void send(), Math.max(RETRY_MS, pause));
   }
 
   // --- Actions -----------------------------------------------------------------
@@ -407,6 +415,10 @@ function createOpenMatch(deps: {
 /** Gives every screen of a match the same `OpenMatch`, so that only one sends it. */
 export interface OpenMatches {
   get(userId: string, orgId: string, fixtureId: string): OpenMatch;
+  /** Whether it is on screen, or below what is. Then it sends its own actions. */
+  isOpen(userId: string, fixtureId: string): boolean;
+  /** Tells when a match is no longer open. */
+  onClose(listener: () => void): () => void;
 }
 
 export function createOpenMatches(deps: {
@@ -416,9 +428,13 @@ export function createOpenMatches(deps: {
   mayScore: (orgId: string) => boolean;
 }): OpenMatches {
   const open = new Map<string, OpenMatch>();
+  const closing = new Set<() => void>();
+  const keyOf = (...ids: string[]) => JSON.stringify(ids);
+  /** User and match of those in `open`. */
+  const active = new Set<string>();
   return {
     get(userId, orgId, fixtureId) {
-      const key = JSON.stringify([userId, orgId, fixtureId]);
+      const key = keyOf(userId, orgId, fixtureId);
       return (
         open.get(key) ??
         createOpenMatch({
@@ -426,10 +442,22 @@ export function createOpenMatches(deps: {
           userId,
           orgId,
           fixtureId,
-          onStart: (match) => open.set(key, match),
-          onStop: () => open.delete(key),
+          onStart: (match) => {
+            open.set(key, match);
+            active.add(keyOf(userId, fixtureId));
+          },
+          onStop: () => {
+            open.delete(key);
+            active.delete(keyOf(userId, fixtureId));
+            for (const tell of closing) tell();
+          },
         })
       );
+    },
+    isOpen: (userId, fixtureId) => active.has(keyOf(userId, fixtureId)),
+    onClose(listener) {
+      closing.add(listener);
+      return () => closing.delete(listener);
     },
   };
 }

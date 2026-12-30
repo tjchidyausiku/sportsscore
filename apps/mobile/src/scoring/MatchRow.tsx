@@ -32,6 +32,8 @@ export interface MatchRowProps {
   match: ListedMatch;
   /** Actions of this match that wait to be sent. */
   unsent: number;
+  /** That it was finished is one of them. */
+  finished?: boolean;
   /** Actions of this match that the server refused. */
   problems: number;
   /** For someone in more than one organisation. */
@@ -39,12 +41,16 @@ export interface MatchRowProps {
 }
 
 /** One line of the fixture sheet: when, who, where, and what stands out about it. */
-export function MatchRow({ match: { org, fixture }, unsent, problems, showOrg }: MatchRowProps) {
+export function MatchRow(props: MatchRowProps) {
+  const { match, unsent, finished = false, problems, showOrg } = props;
+  const { org, fixture } = match;
   const { t } = useI18n();
   const c = usePalette();
   const router = useRouter();
   const { home, away, status, homeResult, awayResult } = fixture;
-  const live = status === 'LIVE';
+  /** Here it is over, whatever the server still says. */
+  const over = finished && unsent > 0 && status !== 'COMPLETED';
+  const live = status === 'LIVE' && !over;
   const { time } = localParts(new Date(fixture.kickoffAt), org.timezone);
   const place = [
     showOrg ? org.name : null,
@@ -52,8 +58,11 @@ export function MatchRow({ match: { org, fixture }, unsent, problems, showOrg }:
     fixture.divisionName,
     fixture.venue?.name,
   ].filter(Boolean);
-  const statusText = status === 'SCHEDULED' ? null : t(`fixtures.status.${status}`);
-  const unsentText = unsent > 0 ? t('mobile.matches.unsent', { count: unsent }) : null;
+  const statusText = status === 'SCHEDULED' || over ? null : t(`fixtures.status.${status}`);
+  const unsentText =
+    unsent > 0
+      ? t(over ? 'mobile.matches.finishedUnsent' : 'mobile.matches.unsent', { count: unsent })
+      : null;
   const problemsText = problems > 0 ? t('mobile.matches.problems', { count: problems }) : null;
   const score =
     homeResult && awayResult

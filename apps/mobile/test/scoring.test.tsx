@@ -928,7 +928,7 @@ describe('sending', () => {
     expect(screen.getByText('Up to date')).toBeOnTheScreen();
   });
 
-  it('ends when the match is closed', async () => {
+  it('goes on without the match when that is closed, less often', async () => {
     football(running());
     await start('');
     await press('Score this match');
@@ -942,9 +942,14 @@ describe('sending', () => {
     expect(network.sent(SYNC)).toHaveLength(before + 1);
     await act(async () => router.back());
     await advance(100);
-    const left = network.requests.length;
-    await advance(MINUTE);
-    expect(network.requests).toHaveLength(left);
+    network.requests.length = 0;
+    await advance(10 * MINUTE);
+    // The match itself is not fetched any more.
+    expect(network.requests).toHaveLength(network.sent(SYNC).length);
+    expect(network.sent(SYNC).length).toBeLessThanOrEqual(13);
+    network.down = false;
+    await advance(MINUTE + 5000);
+    expect(await pending()).toEqual([]);
   });
 
   it('is not planned again by an answer that comes after the match was closed', async () => {
