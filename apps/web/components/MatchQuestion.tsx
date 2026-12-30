@@ -1,5 +1,6 @@
 import type { Translator } from '@ss/i18n';
 import type { SideResult } from '@ss/sdk';
+import { useEffect, useRef } from 'react';
 import type { MatchQuestion as Question } from '@/lib/forms';
 import type { MatchChange } from '@/lib/match-guard';
 import { scorerText } from '@/lib/scorer-text';
@@ -29,7 +30,10 @@ export function MatchQuestion({
   sides: readonly ResultSide[];
   t: Translator;
 }) {
-  const { scorer, changed, confirm, home, away } = question;
+  const { scorer, changed, confirm, home, away, loses } = question;
+  // The button that was pressed is gone, and the focus with it.
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => ref.current?.focus(), [question]);
   const line = ({ side, legend, fields }: ResultSide, result: SideResult | null) => (
     <li key={side}>
       {t('fixtures.resultSide', {
@@ -45,7 +49,7 @@ export function MatchQuestion({
   );
   const shown = home && away && (changed || change === 'clear');
   return (
-    <div role="alert" className="alert flex max-w-2xl flex-col gap-1">
+    <div ref={ref} tabIndex={-1} role="alert" className="alert flex max-w-2xl flex-col gap-1">
       {scorer !== null && <p className="font-semibold">{scorerText(scorer, t)}</p>}
       {scorer !== null && change === 'save' && <p>{t('fixtures.scoringWarning')}</p>}
       {change === 'abandon' && <p>{t('fixtures.abandonWarning')}</p>}
@@ -57,6 +61,18 @@ export function MatchQuestion({
       {shown && <ul>{sides.map((side) => line(side, side.side === 'home' ? home : away))}</ul>}
       {shown && (
         <p>{t(change === 'clear' ? 'fixtures.clearWarning' : 'fixtures.resultReplaced')}</p>
+      )}
+      {loses.events && <p>{t('fixtures.losesEvents')}</p>}
+      {(loses.stats || loses.signOffs) && (
+        <p>
+          {t(
+            loses.stats && loses.signOffs
+              ? 'fixtures.losesBoth'
+              : loses.stats
+                ? 'fixtures.losesStats'
+                : 'fixtures.losesSignOffs',
+          )}
+        </p>
       )}
       <input type="hidden" name="confirm" value={confirm} />
     </div>

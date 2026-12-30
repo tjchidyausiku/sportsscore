@@ -16,6 +16,16 @@ export interface MatchQuestion {
   seen: string;
   home: SideResult | null;
   away: SideResult | null;
+  /** What saving a typed result removes with the stored one. All false for other changes. */
+  loses: MatchLosses;
+}
+
+export interface MatchLosses {
+  /** The stored result was worked out from the match events. */
+  events: boolean;
+  /** With it came player statistics: only players in a lineup have them. */
+  stats: boolean;
+  signOffs: boolean;
 }
 
 /** What a form action hands back: an error key and the typed values, so a failed save keeps them. */

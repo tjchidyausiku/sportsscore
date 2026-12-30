@@ -638,7 +638,7 @@ test('an admin deletes a wrong fixture list after confirming, and can generate a
   await page.getByRole('link', { name: 'Delete fixtures' }).click();
   await confirm.getByRole('button', { name: 'Yes, delete all fixtures' }).click();
   await expect(confirm.getByRole('alert')).toHaveText(
-    "These fixtures can't be deleted because a match is being played",
+    "These fixtures can't be deleted because a match is being played. Finish or abandon it first.",
   );
   expect(await count()).toBe(6);
   await owner.api.fixtures.update(org.id, fixtures[1]!.id, { status: 'ABANDONED' });
@@ -938,6 +938,59 @@ test('a result that the phone made official during the warning is not replaced u
       await expectScores(on, fixture, 3, 1);
       expect(await stored()).toEqual(['COMPLETED', 3, 1, 0, undefined]);
     }
+  });
+});
+
+test('typing over a result from the phone asks first, and says what goes with it', async ({
+  page,
+  browser,
+}) => {
+  const { owner, org } = await leagueWithOwner('typed-over');
+  const { fixtures } = await league(owner.api, org.id, 'football', FOUR);
+  const { id: playerId } = await owner.api.players.create(org.id, {
+    firstName: 'Tendai',
+    lastName: 'Moyo',
+    gender: 'MALE',
+  });
+  await login(page, owner.email);
+  await bothWays(page, browser, async (on, way) => {
+    const fixture = fixtures[way]!;
+    const { id } = fixture;
+    const stored = storedOf(owner.api, org.id, id);
+    await owner.api.fixtures.setLineup(org.id, id, fixture.home.id, [
+      { playerId, starter: true, position: 'FWD' },
+    ]);
+    await scoreOnPhone(owner, org, id, 'phone-1', [clock(2), { kind: 'finish' }]);
+    await on.goto(`/en/orgs/${org.id}/fixtures/${id}`);
+    const result = form(on, 'Result');
+    const warning = result.getByRole('alert');
+    const confirm = result.getByRole('button', { name: 'Yes, save this result' });
+    const save = result.getByRole('button', { name: 'Save result' });
+
+    // The person sees this result, but not what goes with it.
+    await typeScores(on, fixture, 2, 0);
+    await save.press('Enter');
+    await expect(warning).toContainText('the player statistics of this match are removed');
+    await expect(warning).not.toContainText('sign-offs');
+    await expect(warning).not.toContainText('has changed');
+    if (way === 0) await expect(warning).toBeFocused();
+    await expectScores(on, fixture, 2, 0);
+
+    // The referee signs before the answer.
+    await scoreOnPhone(owner, org, id, 'phone-1', [{ ...SIGNED, homeScore: 0, awayScore: 0 }]);
+    await confirm.press('Enter');
+    await expect(warning).toContainText('the player statistics and the sign-offs of this match');
+    if (way === 0) await expect(warning).toBeFocused();
+    expect(await stored()).toEqual(['COMPLETED', 0, 0, 1, undefined]);
+    await confirm.click();
+    await expect(saved(on)).toBeVisible();
+    expect(await stored()).toEqual(['COMPLETED', 2, 0, 0, undefined]);
+
+    // The other form that asks.
+    await on.getByRole('button', { name: 'Clear result' }).press('Enter');
+    const clearing = on.getByRole('alert').filter({ hasText: 'This removes the official result' });
+    await expect(clearing).toBeVisible();
+    if (way === 0) await expect(clearing).toBeFocused();
   });
 });
 

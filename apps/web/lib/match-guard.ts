@@ -7,7 +7,7 @@ import {
   type ScoringPack,
   type ScoringState,
 } from '@ss/sdk';
-import type { MatchQuestion } from './forms';
+import type { MatchLosses, MatchQuestion } from './forms';
 import { seenResult } from './seen-result';
 
 /** What somebody wants to do to a match that a phone may be scoring. */
@@ -16,11 +16,26 @@ export type MatchChange = 'save' | 'clear' | 'abandon';
 /** Tries again after a change in between, before the person is told to. */
 const TRIES = 3;
 
-/** Stands for one scorer on one phone, or nobody, without giving the phone's id to the browser. */
-const markOf = (holder: ScoringState['holder']): string =>
+/**
+ * Stands for one scorer on one phone, or nobody, and for all that saving would remove, without
+ * giving the phone's id or the names of who signed to the browser.
+ */
+const markOf = (holder: ScoringState['holder'], lost: readonly unknown[]): string =>
   createHash('sha256')
-    .update(JSON.stringify(holder && [holder.deviceId, holder.name]))
+    .update(JSON.stringify([holder && [holder.deviceId, holder.name], lost]))
     .digest('hex');
+
+function lossesOf(change: MatchChange, state: ScoringState): MatchLosses {
+  // Clearing says what it removes each time, and abandoning removes nothing.
+  if (change !== 'save') return { events: false, stats: false, signOffs: false };
+  const events = state.resultSource === 'EVENTS';
+  const { home, away } = state.lineups;
+  return {
+    events,
+    stats: events && home.length + away.length > 0,
+    signOffs: state.signOffs.length > 0,
+  };
+}
 
 /**
  * What the person must be asked first; null when they know all that the change would undo.
@@ -33,8 +48,11 @@ function questionOf(
 ): MatchQuestion | null {
   // Clearing also takes a finished match from a phone that has come back to it.
   const holder = change === 'clear' || state.status === 'LIVE' ? state.holder : null;
-  const mark = markOf(holder);
-  const agreed = confirm === mark || (change !== 'clear' && holder === null);
+  const loses = lossesOf(change, state);
+  const signed = state.signOffs.map(({ role, name, signedAt }) => [role, name, signedAt]);
+  const mark = markOf(holder, loses.events || loses.signOffs ? [loses, signed] : []);
+  const nothing = holder === null && !loses.events && !loses.signOffs;
+  const agreed = confirm === mark || (change !== 'clear' && nothing);
   const current = seenResult(fixture);
   const changed = change !== 'abandon' && seen !== current;
   if (agreed && !changed) return null;
@@ -45,6 +63,7 @@ function questionOf(
     seen: current,
     home: fixture.homeResult,
     away: fixture.awayResult,
+    loses,
   };
 }
 

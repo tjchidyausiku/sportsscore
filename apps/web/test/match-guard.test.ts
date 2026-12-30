@@ -9,7 +9,13 @@ interface Match {
   holder?: { deviceId: string; name: string } | null;
   home?: SideResult | null;
   away?: SideResult | null;
+  source?: 'EVENTS' | 'MANUAL' | null;
+  signOffs?: { role: string; name: string; signedAt: string }[];
+  /** Whether somebody was in a lineup, so that there are player statistics. */
+  players?: boolean;
 }
+const referee = { role: 'REFEREE', name: 'Ref Dube', signedAt: '2027-04-03T15:00:00.000Z' };
+const captain = { ...referee, role: 'HOME_CAPTAIN', name: 'Cap Ncube' };
 const rudo = { deviceId: 'phone-1', name: 'Rudo' };
 const farai = { deviceId: 'phone-2', name: 'Farai' };
 const NONE = seenResult({ homeResult: null, awayResult: null });
@@ -18,11 +24,21 @@ const won = { home: { score: 2, tries: 1 }, away: { score: 1, tries: 0 } };
 /** Asks for a change of a match that is in these states, one after the other. */
 function run(change: MatchChange, values: Record<string, string>, ...matches: Match[]) {
   const pack = vi.fn();
-  for (const { status = 'LIVE', revision = 1, holder = null, home = null, away = null } of matches)
+  for (const match of matches) {
+    const { status = 'LIVE', revision = 1, holder = null, home = null, away = null } = match;
+    const { source = null, signOffs = [], players = false } = match;
     pack.mockResolvedValueOnce({
       fixture: { homeResult: home, awayResult: away },
-      state: { status, revision, holder },
+      state: {
+        status,
+        revision,
+        holder,
+        resultSource: source,
+        signOffs,
+        lineups: { home: players ? [{ playerId: 'h1' }] : [], away: [] },
+      },
     });
+  }
   const make = vi.fn<(expected: ExpectedMatch) => Promise<unknown>>().mockResolvedValue({});
   const api = { scoring: { pack } } as unknown as ApiClient;
   return { make, pack, go: () => changeMatch(api, ['org', 'match'], change, values, make) };
@@ -69,6 +85,53 @@ describe('changeMatch', () => {
       changed: true,
       home: { tries: 2 },
       seen: seenResult({ homeResult: tries.home, awayResult: tries.away }),
+    });
+  });
+
+  describe('saving over what only the phone knew', () => {
+    const seen = seenResult({ homeResult: won.home, awayResult: won.away });
+    const typed = { status: 'COMPLETED', source: 'MANUAL', ...won } as const;
+    const scored = { ...typed, source: 'EVENTS', players: true } as const;
+
+    it.each([
+      ['a result from the events', scored, { events: true, stats: true, signOffs: false }],
+      ['signed off', { ...scored, signOffs: [referee] }, { stats: true, signOffs: true }],
+      ['no lineups', { ...scored, players: false }, { events: true, stats: false }],
+      ['typed and signed', { ...typed, signOffs: [referee] }, { events: false, signOffs: true }],
+    ] as const)('%s: asks, and names what goes', async (_, match, loses) => {
+      const asked = run('save', { seen }, match as Match);
+      const question = await asked.go();
+      expect(question).toMatchObject({ scorer: null, changed: false, loses });
+      expect(asked.make).not.toHaveBeenCalled();
+      expect(JSON.stringify(question)).not.toContain('Ref Dube');
+      const agreed = run('save', { seen, confirm: question!.confirm }, match as Match);
+      expect(await agreed.go()).toBeNull();
+    });
+
+    it('a typed result that nobody signed has nothing to lose', async () => {
+      expect(await run('save', { seen }, { ...typed, players: true }).go()).toBeNull();
+    });
+
+    it('asks again when a sign-off came after the question', async () => {
+      const { confirm } = (await run('save', { seen }, { ...scored, signOffs: [referee] }).go())!;
+      const more = { ...scored, signOffs: [referee, captain] };
+      expect(await run('save', { seen, confirm }, more).go()).toMatchObject({
+        changed: false,
+        loses: { signOffs: true },
+      });
+      // Also when it came between reading the match and saving.
+      const late = run('save', { seen }, typed, { ...typed, signOffs: [referee] });
+      late.make.mockRejectedValueOnce(raced());
+      expect(await late.go()).toMatchObject({ loses: { signOffs: true } });
+    });
+
+    it('asks again when the same score was typed first and now comes from the events', async () => {
+      const signed = { ...typed, signOffs: [referee] };
+      const { confirm } = (await run('save', { seen }, signed).go())!;
+      const now = { ...scored, signOffs: [referee] };
+      expect(await run('save', { seen, confirm }, now).go()).toMatchObject({
+        loses: { events: true, stats: true },
+      });
     });
   });
 
