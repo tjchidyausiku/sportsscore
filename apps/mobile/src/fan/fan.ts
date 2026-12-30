@@ -78,8 +78,10 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
   };
 
   const mark = (at: Erasing): Promise<void> => kv.set('erase', at);
-  /** Something was left on the phone when all was deleted. */
+  /** Something was left on the phone when all was deleted, if only the mark of it. */
   let partly = false;
+  /** A mark that stays would take along at the next start what is new by then. */
+  const unmark = (): Promise<void> => kv.remove('erase').catch(() => void (partly = true));
   let erasing: Promise<'done' | 'partly'> | null = null;
   let beginning: Promise<void> | null = null;
   /**
@@ -150,12 +152,17 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
       await mark('gone').catch(() => {});
       return 'partly';
     }
-    await kv.remove('erase').catch(() => {});
+    await unmark();
     return 'done';
   }
   // The app ended in the middle of it, or the phone could not delete something.
-  const unfinished = await kv.get<Erasing>('erase');
-  const asked = unfinished === 'asked' || unfinished === 'askedAgain';
+  let unfinished = await kv.get<Erasing>('erase');
+  let asked = unfinished === 'asked' || unfinished === 'askedAgain';
+  // Without a credential the server knows nothing of this phone: only the mark was not written.
+  if (asked && (await device.credential().catch(() => undefined)) === null) {
+    unfinished = 'gone';
+    asked = false;
+  }
   if (unfinished !== null && unfinished !== 'asked') {
     partly = !(await (unfinished === 'gone'
       ? wipe()
@@ -163,7 +170,7 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
           () => true,
           () => false,
         )));
-    if (!partly && !asked) await kv.remove('erase').catch(() => {});
+    if (!partly && !asked) await unmark();
   }
   const pagesLeft = partly;
 

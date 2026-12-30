@@ -1173,6 +1173,67 @@ describe('deleting my data', () => {
     expect(await kv.get('erase')).toBeNull();
   });
 
+  it.each(['asked', 'askedAgain'])(
+    'deletes the rest at the next start when only its last mark is missing (%s)',
+    async (at) => {
+      await notified();
+      // The credential goes last, so all else that the phone could delete is deleted.
+      disk.raw('app.db').exec(`INSERT INTO key_value VALUES ('erase', '"${at}"')`);
+      secure.items.delete('device');
+      phones.known.clear();
+      const { fan, kv } = await boot();
+      fan.start('en');
+      await later(0);
+      await later(0);
+      expect(fan.follows.state().follows).toEqual([]);
+      expect(phones.known.size).toBe(0);
+      expect(saved()).not.toMatch(/dynamos/i);
+      expect(await kv.get('erase')).toBeNull();
+    },
+  );
+
+  it('keeps all when the credential cannot be read at that start', async () => {
+    await notified();
+    disk.raw('app.db').exec("INSERT INTO key_value VALUES ('erase', '\"asked\"')");
+    secure.failReads = true;
+    const { fan } = await boot();
+    secure.failReads = false;
+    expect(fan.follows.state().follows).toHaveLength(1);
+  });
+
+  const UNMARK = /DELETE FROM key_value.*erase/;
+  it('does not take what is followed after it when its mark could not be deleted', async () => {
+    await notified();
+    const app = await boot();
+    app.fan.start('en');
+    await later(0);
+    disk.broken = UNMARK;
+    await expect(app.fan.erase()).resolves.toBe('done');
+    disk.broken = null;
+    await app.fan.follows.change([league('harare')]);
+    await later(0);
+    await later(0);
+    const { fan, kv } = await boot();
+    expect(fan.follows.state().follows).toEqual([league('harare')]);
+    expect(await kv.get('erase')).toBeNull();
+  });
+
+  it('nor when that failed at the start that finished it', async () => {
+    const before = await leftOver(FOLLOWS);
+    recover();
+    expect(await before.kv.get('erase')).toBe('gone');
+    disk.broken = UNMARK;
+    const app = await boot();
+    app.fan.start('en');
+    disk.broken = null;
+    await app.fan.follows.change([league('harare')]);
+    await later(0);
+    await later(0);
+    const { fan, kv } = await boot();
+    expect(fan.follows.state().follows).toEqual([league('harare')]);
+    expect(await kv.get('erase')).toBeNull();
+  });
+
   it('is not undone by a list that is just being sent', async () => {
     await notified();
     const { fan } = await boot();
