@@ -44,3 +44,10 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
   }
   return result.data;
 }
+
+/** What works, but not as it should; for the log at the start. */
+export function configWarning(config: WorkerConfig): string | null {
+  return config.PUSH_PROVIDER === 'expo' && config.EXPO_PROJECT === undefined
+    ? 'EXPO_PROJECT is not set: phones with push tokens of other projects are not forgotten, and each project costs extra requests'
+    : null;
+}

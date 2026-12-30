@@ -3,7 +3,7 @@ import { STANDINGS_QUEUE, type StandingsJob } from '@ss/jobs';
 import { SPORTS } from '@ss/sports';
 import { Queue } from 'bullmq';
 import Redis from 'ioredis';
-import { loadWorkerConfig } from './config';
+import { configWarning, loadWorkerConfig } from './config';
 import { within } from './deadline';
 import { createHealthServer, redisReachable } from './health';
 import { startNotifications } from './notify/notify';
@@ -16,6 +16,8 @@ const CLOSE_DEADLINE_MS = 5000;
 
 async function bootstrap(): Promise<void> {
   const config = loadWorkerConfig();
+  const warning = configWarning(config);
+  if (warning !== null) console.warn(`warning: ${warning}`);
 
   const prisma = new PrismaClient({ datasources: { db: { url: config.DATABASE_URL } } });
   // maxRetriesPerRequest: null is BullMQ's requirement for a worker connection.

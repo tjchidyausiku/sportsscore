@@ -185,7 +185,8 @@ period end that was a mistake is announced again when it really comes.
 
 Expo refuses a request that mixes push tokens of several projects. `EXPO_PROJECT` says
 which are ours: the other phones then get nothing and their tokens are forgotten. Without
-it, each project's phones get a request of their own, for the 5 largest at most.
+it, each project's phones get a request of their own, for the 5 largest at most, and the
+worker warns of that when it starts.
 
 Without Redis or a running worker, scoring goes on. A notification that Redis did
 not take is lost, and one that waited too long for a worker (10 minutes, a full
