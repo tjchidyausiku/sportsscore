@@ -350,7 +350,8 @@ Each run builds the app, starts its **own** API (:4300) and worker (health :4310
 prefix `ss-e2e-mobile`, and stops them at the end. It uses the **dev** database like the web e2e:
 it applies migrations and the seed, never resets it, and makes a new league each time. It
 installs the app and clears its data on that simulator. Logs and Maestro's screenshots are in
-`.data/e2e-mobile/logs`.
+`.data/e2e-mobile/logs`. `play.log` there has every step as it happens, so it also shows how far a run
+came that was stopped. The flows are played one after another, also after one that failed.
 
 **Two teams without a simulator.** This plays the match of `two-teams` with a second script in
 place of the app, against the same API and worker. It needs neither Maestro nor a build of the app,

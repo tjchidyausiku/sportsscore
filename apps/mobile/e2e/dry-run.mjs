@@ -84,7 +84,8 @@ export async function playHome(match, tell, say) {
     assert.deepEqual(end.score, { home: 1, away: 2 });
     await tell('check-result');
   } catch (err) {
-    err.message = `${doing}: ${err.message}\nhome phone: ${await phone.describe()}`;
+    const how = await phone.describe().catch((why) => `unknown: ${why.message}`);
+    err.message = `${doing}: ${err.message}\nhome phone: ${how}`;
     throw err;
   } finally {
     phone.close();

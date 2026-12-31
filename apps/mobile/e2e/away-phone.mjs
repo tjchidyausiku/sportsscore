@@ -1,6 +1,13 @@
 // A second phone at the match, without a screen: the store, the projection and the sending of the
 // app itself (`@ss/scoring`) against the real API, signed in with an account of its own. In the
 // flow `two-teams` it is the away team's phone; in the dry run another one plays the home side.
+//
+// It repeats small parts of the app, so a fault in the app's own code for these does not show here:
+// - `memoryDb`: how the app opens its database (expo-sqlite, `src/boot.ts`);
+// - `follow` and `until`: when the app asks for news, and what it then does with it (`openMatch.ts`);
+// - `startAlone`: `goAlone` in `src/scoring/parts.ts`, and `clock`: the buttons of `ClockBar.tsx`;
+// - `sign` and `refereeSign`: what the page "Check and sign" asks, allows and sends.
+// The app's unit tests and the flow itself are for these.
 import { SPORTS } from '@ss/sports';
 import { clockAt, openStore, project, syncMatch } from '@ss/scoring';
 import assert from 'node:assert/strict';

@@ -3,12 +3,12 @@
 // See docs/local-setup.md. The flows ask for what only the script can do, such as stopping the
 // API, through the small server in `listen`.
 import { spawn } from 'node:child_process';
-import { mkdirSync, openSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, openSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { parseArgs } from 'node:util';
+import { inspect, parseArgs } from 'node:util';
 import * as platforms from './platforms.mjs';
 
 const HELP = `node e2e/run-e2e.mjs ios|android [options] [flow...]
@@ -24,6 +24,8 @@ const ROOT = resolve(APP, '../..');
 /** Git-ignored: logs, Maestro's screenshots, and what Xcode builds. */
 const OUT = join(ROOT, '.data/e2e-mobile');
 const LOGS = join(OUT, 'logs');
+/** What was played, step by step, written as it happens: a run that is killed leaves it too. */
+const PLAY = join(LOGS, 'play.log');
 
 const API_PORT = 4300;
 const WORKER_PORT = 4310;
@@ -130,6 +132,31 @@ async function checkPorts() {
   }
 }
 
+/** On the terminal and in the play log. */
+function show(text) {
+  process.stdout.write(text);
+  appendFileSync(PLAY, text);
+}
+/** A line of our own, with the time: Maestro's steps have none. */
+const mark = (text) => show(`[${new Date().toTimeString().slice(0, 8)}] ${text}\n`);
+
+/** Like `run`, and what the command says is in the play log too. */
+async function play(command, args) {
+  const child = start(command, args, { stdio: ['pipe', 'pipe'] });
+  for (const stream of [child.stdout, child.stderr]) stream?.setEncoding('utf8').on('data', show);
+  const problem = await child.ended;
+  if (problem) throw new Error(`${command}: ${problem}`);
+}
+
+/** How a match stands, for a failure. It never fails or hangs itself, which would hide that one. */
+async function standing(describe) {
+  const late = sleep(15_000, 'unknown: no answer in 15 s', { ref: false });
+  const told = Promise.resolve()
+    .then(describe)
+    .catch((why) => `unknown: ${why.message}`);
+  return Promise.race([told, late]);
+}
+
 /** One of our servers. It writes to a log file, and is ready when `/health` says so. */
 function server(name, port) {
   const log = openSync(join(LOGS, `${name}.log`), 'a');
@@ -174,7 +201,7 @@ async function listen(actions) {
     action().then(
       (said) => answer(200, said),
       (err) => {
-        console.error(`${req.url.slice(1)} failed:`, err);
+        mark(`${req.url.slice(1)} failed: ${inspect(err)}`);
         answer(500, err.message);
       },
     );
@@ -318,11 +345,11 @@ async function main() {
   const env = {};
   const actions = new Map();
   const missing = new Set();
-  let twoTeams = null;
+  const games = new Map();
   for (const flow of flows) {
     const made = await FLOWS[flow](seed, api);
     Object.assign(env, made.env);
-    if (made.match) twoTeams = made.match;
+    games.set(flow, made);
     for (const action of made.must) missing.add(`${flow}/${action}`);
     for (const [action, task] of Object.entries(made.actions)) {
       actions.set(`${flow}/${action}`, async () => {
@@ -330,11 +357,11 @@ async function main() {
         try {
           said = (await task()) ?? 'done';
         } catch (err) {
-          const how = await made.describe?.().catch((why) => `unknown: ${why.message}`);
-          throw new Error([err.message, how].filter(Boolean).join('\n'), { cause: err });
+          if (!made.describe) throw err;
+          throw new Error(`${err.message}\n${await standing(made.describe)}`, { cause: err });
         }
         missing.delete(`${flow}/${action}`);
-        console.log(`${flow}/${action}: ${said}`);
+        mark(`${flow}/${action}: ${said}`);
         return said;
       });
     }
@@ -347,20 +374,37 @@ async function main() {
   if (isDry) {
     const { playHome } = await import('./dry-run.mjs');
     const tell = (action) => ask(env.CONTROL_URL, `two-teams/${action}`);
-    await playHome(twoTeams, tell, (step) => console.log(`home phone: ${step}`));
+    await playHome(games.get('two-teams').match, tell, (step) => mark(`home phone: ${step}`));
     checkAsked();
     console.log('The dry run passed');
     return;
   }
 
   await platform.install(sh, device, place);
-  console.log(`Playing ${flows.join(' and ')} on ${device.name}`);
-  await run('maestro', [
-    ...['--udid', device.id, 'test', '--no-ansi', '--flatten-debug-output'],
-    ...['--debug-output', join(LOGS, 'maestro')],
-    ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
-    ...flows.map((flow) => join(import.meta.dirname, 'flows', `${flow}.yaml`)),
-  ]);
+  // One at a time: of several at once Maestro says only at the end of each how it went, and not
+  // its steps. A flow that fails does not keep the others from being played.
+  const failed = [];
+  for (const flow of flows) {
+    // A flow that failed may have left it stopped.
+    await api.start();
+    mark(`Playing ${flow} on ${device.name}`);
+    try {
+      await play('maestro', [
+        ...['--udid', device.id, 'test', '--no-ansi', '--flatten-debug-output'],
+        ...['--debug-output', join(LOGS, 'maestro', flow)],
+        ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
+        join(import.meta.dirname, 'flows', `${flow}.yaml`),
+      ]);
+      mark(`${flow} passed`);
+    } catch (err) {
+      if (interrupted) throw err;
+      failed.push(flow);
+      mark(`${flow} failed: ${err.message}`);
+      const { describe } = games.get(flow);
+      if (describe) mark(await standing(describe));
+    }
+  }
+  if (failed.length > 0) throw new Error(`failed: ${failed.join(', ')}. The steps are in ${PLAY}`);
   checkAsked();
   console.log('All flows passed');
 }
