@@ -131,7 +131,7 @@ describe('the review page', () => {
     await press('Remove');
     await press('Yes, remove it');
     await advance(500);
-    expect(text('The teams disagree about nothing.')).toBeOnTheScreen();
+    expect(text('There is nothing to settle.')).toBeOnTheScreen();
     expect(server.state.officialScore).toEqual({ home: 1, away: 1 });
     expect(isDisabled(SIGN_HOME)).toBe(false);
   });
@@ -144,7 +144,33 @@ describe('the review page', () => {
     expect(text('Chipo recorded CAPS, as nobody from that team did.')).toBeOnTheScreen();
   });
 
-  it('puts two entries of one team, action and minute together, and says that they may be one', async () => {
+  it('says that two entries may be one, where an admin added one that a team missed', async () => {
+    const { server, theirs } = await match();
+    const { deviceId } = (await boot()).scoring;
+    const missing = { type: 'goal', period: 1, clockMs: 29 * MINUTE };
+    // In the same minute as the goal that CAPS has entered.
+    const ours = server.phoneOf(ME.displayName, ['home'], deviceId);
+    ours([{ kind: 'flag', side: 'home', missing }]);
+    const added = { ...AWAY_GOAL, playerId: 'a1', clockMs: 29 * MINUTE + 20_000 };
+    server.decide(server.state.flags[0]?.id ?? '', 'upheld', added);
+    theirs([{ ...AWAY_GOAL, clockMs: 60 * MINUTE, period: 2 }]);
+    await review();
+    expect(screen.getAllByText(/another entry like this in the same minute/)).toHaveLength(2);
+    expect(find(/^(Edit|Disagree): Goal, 4 Sibanda, 30'.*another entry like this/)).not.toBeNull();
+  });
+
+  it('but not of what an admin added where nothing else is', async () => {
+    const { server } = await match();
+    const { deviceId } = (await boot()).scoring;
+    const missing = { type: 'goal', period: 1, clockMs: 29 * MINUTE };
+    server.phoneOf(ME.displayName, ['home'], deviceId)([{ kind: 'flag', side: 'home', missing }]);
+    const added = { ...AWAY_GOAL, clockMs: 40 * MINUTE };
+    server.decide(server.state.flags[0]?.id ?? '', 'upheld', added);
+    await review();
+    expect(text(/another entry like this/)).toBeNull();
+  });
+
+  it('puts two entries of one team, action and minute together, which are both right', async () => {
     const { server, theirs } = await match();
     // In the same minute as the goal of CAPS, and between its two entries.
     server.phoneOf(
@@ -154,7 +180,7 @@ describe('the review page', () => {
     )([{ ...HOME_GOAL, type: 'yellowCard', playerId: 'h7', clockMs: 29 * MINUTE + 10_000 }]);
     theirs([{ ...AWAY_GOAL, clockMs: 29 * MINUTE + 20_000 }]);
     await review();
-    expect(screen.getAllByText(/another entry like this in the same minute/)).toHaveLength(2);
+    expect(text(/another entry like this/)).toBeNull();
     const names = screen.getAllByText(/, 30'/).map((e) => String(e.props.children));
     expect(names).toEqual([
       "Goal, 4 Sibanda, 30'",
@@ -173,6 +199,56 @@ describe('the review page', () => {
     expect(find('Sign off')).toBeNull();
     await press('Check and sign');
     expect(find(SIGN_HOME)).not.toBeNull();
+  });
+});
+
+describe('the report', () => {
+  const BANNER = 'This result is provisional until both teams have signed it.';
+  const labels = () => screen.getAllByText(/./).map((e) => [e.props.children].flat().join(''));
+
+  it('has the next step right after the result while a signature is missing, once', async () => {
+    const { server } = await match();
+    await start('/report', FOOTBALL, ['home']);
+    expect(labels()[labels().indexOf(BANNER) + 1]).toBe('Check and sign');
+    expect(screen.getAllByRole('button', { name: 'Check and sign' })).toHaveLength(1);
+    // Once this team has signed, it is a page to look at like the others.
+    server.signFor('home', 'Farai');
+    await news();
+    expect(labels().indexOf('Check and sign')).toBeGreaterThan(labels().indexOf('Signatures'));
+    expect(screen.getAllByRole('button', { name: 'Check and sign' })).toHaveLength(1);
+  });
+
+  it.each<[string, SideKey[], SideKey | null]>([
+    ['is linked to neither team', [], null],
+    ['has signed for the other team', ['home', 'away'], 'away'],
+  ])('has it further down for somebody who %s', async (_, teamSides, signed) => {
+    const { server } = await match();
+    Object.assign(server.pack, { mySides: ['home', 'away'], teamSides });
+    if (signed) server.signFor(signed, ME.displayName, ME.id);
+    await start('/report', FOOTBALL, ['home']);
+    expect(labels().indexOf('Check and sign')).toBeGreaterThan(labels().indexOf('Signatures'));
+  });
+
+  it('shows what the teams disagree about at the entry, and what is missing', async () => {
+    const { server, theirs } = await match();
+    const about = { eventId: server.state.events.find((e) => e.playerId === 'h9')?.id };
+    const missing = { type: 'redCard', period: 2, clockMs: 69 * MINUTE };
+    theirs([
+      { kind: 'flag', side: 'away', about, note: 'Offside' },
+      { kind: 'flag', side: 'away', missing },
+    ]);
+    await start('/report', FOOTBALL, ['home']);
+    expectOrder(
+      'Timeline',
+      /^Goal, 9 Banda, 12'/,
+      'CAPS says this is wrong: Offside',
+      /^Goal, 7 Moyo, 80'/,
+      /Red Card, 70'/,
+      'CAPS says something is missing',
+    );
+    server.decide(server.state.flags[0]?.id ?? '', 'dismissed');
+    await news();
+    expect(text(/says this is wrong/)).toBeNull();
   });
 });
 

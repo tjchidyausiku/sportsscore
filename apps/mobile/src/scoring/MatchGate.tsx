@@ -83,7 +83,7 @@ function seatView(state: OpenMatchState): SeatView | null {
     isTheirs: (event) =>
       findEvent(match, event)?.mine === false ||
       stranded.some(({ opIds }) => opIds.some((id) => id === event.opId)),
-    strandedOf: (side) => stranded.find((s) => s.side === side)?.opIds.length ?? 0,
+    strandedOf: (what) => stranded.find((s) => s.of === what)?.opIds.length ?? 0,
   };
 }
 

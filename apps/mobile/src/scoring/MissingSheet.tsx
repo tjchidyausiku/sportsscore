@@ -3,7 +3,7 @@ import { matchMinute } from '@ss/sport-engine';
 import { useState } from 'react';
 import { useI18n } from '@/i18n';
 import { Banner, Button, ListRow, Sheet, SheetSteps, Text, TextField } from '@/ui';
-import { NoteField, useFlagging } from './FlagSheet';
+import { ClearsSignatures, NoteField, useFlagging } from './FlagSheet';
 import { ChoiceSheet } from './PlayerPicker';
 import { clockOfPlayed, momentOf, otherSide, type Side } from './rules';
 import type { MatchView } from './useMatch';
@@ -66,6 +66,7 @@ export function MissingSheet(props: {
     <SheetSteps>
       <Sheet title={t('mobile.flag.missingWhen')} onClose={onClose}>
         <Text>{t('mobile.live.actionFor', { team, action: words.action(type) })}</Text>
+        <ClearsSignatures view={view} words={words} />
         {problem && <Banner tone="error" text={problem} />}
         <TextField
           label={t('mobile.edit.minute')}

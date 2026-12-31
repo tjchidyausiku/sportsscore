@@ -61,6 +61,31 @@ describe('asking for the state', () => {
     expect(asked() - later).toBe(6);
   });
 
+  it('is as quick after the end while two teams are still to agree, and then calm', async () => {
+    const server = football(ended(2, 90));
+    Object.assign(server.pack, { mySides: ['home'], teamSides: ['home'] });
+    const caps = server.phoneOf('Tendai', ['away']);
+    caps([{ kind: 'finish' }, { kind: 'done', side: 'away' }]);
+    const { deviceId } = (await boot()).scoring;
+    server.phoneOf('Rudo', ['home'], deviceId)([{ kind: 'done', side: 'home' }]);
+    await start('/report', FOOTBALL, ['home']);
+    expect(server.answer().state.verification).toBe('provisional');
+    await advance(60_000);
+    expect(asked()).toBe(6);
+    // The two minutes without a change count here too.
+    await advance(60_000);
+    const before = asked();
+    await advance(MINUTE);
+    expect(asked() - before).toBeLessThanOrEqual(3);
+    server.signFor('home', 'Farai', 'u3');
+    server.signFor('away');
+    server.state.revision += 1;
+    await advance(30_000);
+    const confirmed = asked();
+    await advance(MINUTE);
+    expect(asked() - confirmed).toBe(2);
+  });
+
   it('is not done by all phones in the same moment', async () => {
     random.mockReturnValue(0.99);
     football(running());

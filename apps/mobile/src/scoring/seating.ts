@@ -60,22 +60,44 @@ export function standpointOf(
   return { pack, phone: { deviceId, sides, localClock, own } };
 }
 
-/** The user's unsent entries for a side that the server does not take from this phone. */
+/**
+ * What of the user's the server does not take from this phone: unsent entries for a side, or
+ * the names that they typed as sign-offs.
+ */
 export interface Stranded {
-  side: Side;
+  of: Side | 'signOffs';
   opIds: readonly string[];
 }
 
-/** `known`: every operation on this phone, to find what one is about. */
-export function strandedOf({ pack, phone }: Standpoint, known: readonly ScoringOp[]): Stranded[] {
+/**
+ * `known`: every operation on this phone, to find what one is about. `signOffsRefused`: the
+ * server said that the user may give none.
+ */
+export function strandedOf(
+  { pack, phone }: Standpoint,
+  known: readonly ScoringOp[],
+  signOffsRefused: boolean,
+): Stranded[] {
   const without = withoutEffect(pack, phone, phone.own, known);
   // What was done to a clock that another phone runs is no entry, and goes by itself.
   const ops = phone.own.filter((op) => without.has(op.opId) && !needsClock(op));
-  return SIDES.map((side) => ({
-    side,
+  const entries = SIDES.map((side) => ({
+    of: side,
     opIds: ops.filter((op) => sidesOfOp(pack, op, known)[0] === side).map((op) => op.opId),
-  })).filter(({ opIds }) => opIds.length > 0);
+  }));
+  const typed = maySignFor(pack) && !signOffsRefused ? [] : phone.own.filter(isSignOff);
+  const signOffs = { of: 'signOffs' as const, opIds: typed.map((op) => op.opId) };
+  return [...entries, signOffs].filter(({ opIds }) => opIds.length > 0);
 }
+
+const isSignOff = ({ kind }: ScoringOp): boolean => kind === 'signOff';
+
+/**
+ * Whether the user may type the names of who signs, as far as the match says. Two teams sign
+ * with their accounts, and there the server answers for good.
+ */
+const maySignFor = ({ mySides, state }: StoredPack): boolean =>
+  state.twoTeam || mySides.length === SIDES.length;
 
 /** Who has a side on another phone. The name may be empty. Null: nobody. */
 export const holderOf = (pack: StoredPack, deviceId: string, side: Side): string | null =>

@@ -9,7 +9,8 @@ import type { Words } from './words';
 export const openFlags = ({ flags }: Pick<LocalMatch, 'flags'>): LocalFlag[] =>
   flags.filter((flag) => flag.outcome === 'open');
 
-const isAbout = ({ about }: LocalFlag, { opId, eventId }: LocalEvent): boolean =>
+/** Also whether an admin added the entry for a flag that something is missing. */
+export const isAbout = ({ about }: LocalFlag, { opId, eventId }: LocalEvent): boolean =>
   about !== null && (eventId === null ? about.opId === opId : about.eventId === eventId);
 
 /** The side that may flag from this phone now, or null. */

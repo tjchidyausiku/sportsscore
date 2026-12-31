@@ -56,7 +56,7 @@ export interface OpenMatchState {
   clockLost: boolean;
   /** The unsent operations of the signed-in user. */
   mine: readonly ScoringOp[];
-  /** Those of them that do not count, because of who records the side. */
+  /** Those of them that do not count, because of who records the side or may sign. */
   stranded: readonly Stranded[];
   /** When the server last said how the match stands, by the phone's clock. */
   heardAt: number;
@@ -74,6 +74,8 @@ export interface OpenMatchState {
   unanswered: number;
   /** What else stands in the way of sending. */
   blocked: 'signedOut' | 'forbidden' | null;
+  /** The server said that the user may give no typed sign-off. */
+  signOffsRefused: boolean;
   /** The sides for which the server refused something since the match was fetched. */
   forbidden: readonly Side[];
   /** What the last undo took away, until the next action. */
@@ -100,6 +102,7 @@ const NOTHING: OpenMatchState = {
   unsaved: false,
   unanswered: 0,
   blocked: null,
+  signOffsRefused: false,
   forbidden: [],
   undone: null,
 };
@@ -222,12 +225,16 @@ function createOpenMatch(deps: {
     const denied = isDenied(next);
     const { pack, phone } = standpointOf(stored, { ...next, deviceId, own: next.mine, denied });
     const theirs = pending.filter((op) => !next.mine.some((own) => own.opId === op.opId));
-    // Nothing of a user who may do nothing counts, not even the clock.
-    const mine = denied ? [] : next.mine;
-    const match = def && project(def, pack, denied ? theirs : pending, refused, phone);
-    const own = theirs.length === 0 ? match : def && project(def, pack, mine, refused, phone);
     const known = [...pending, ...refused.map(({ op }) => op)];
-    const stranded = strandedOf({ pack, phone }, known);
+    const stranded = strandedOf({ pack, phone }, known, next.signOffsRefused);
+    // A name that the server does not take must not look signed.
+    const unsigned = stranded.find(({ of }) => of === 'signOffs')?.opIds ?? [];
+    const counts = (op: ScoringOp) => !unsigned.includes(op.opId);
+    // Nothing of a user who may do nothing counts, not even the clock.
+    const mine = denied ? [] : next.mine.filter(counts);
+    const all = denied ? theirs : pending.filter(counts);
+    const match = def && project(def, pack, all, refused, phone);
+    const own = theirs.length === 0 ? match : def && project(def, pack, mine, refused, phone);
     /** When this state was given. */
     const givenAt = Date.parse(pack.state.serverNow) - pack.serverAheadMs;
     const heardAt = Math.max(next.heardAt, givenAt);
@@ -421,10 +428,12 @@ function createOpenMatch(deps: {
           // The answer had the latest state too, with the names of who took what.
           const heardAt = Date.now();
           change = { unanswered: 0, blocked: null, failure: null, forbidden, heardAt };
+          if (outcome === 'synced') change.signOffsRefused = false;
+          if (outcome === 'notAllowed') change.signOffsRefused = true;
         }
         await refresh(change);
         // Only a fetched match says what the user may still record.
-        if (forbidden.length === 0) continue;
+        if (forbidden.length === 0 && outcome !== 'notAllowed') continue;
         needs += 1;
         void fetchPack();
       } catch {
@@ -478,7 +487,12 @@ function createOpenMatch(deps: {
       sending === null &&
       state.pack !== null &&
       !isDenied(state),
-    calm: () => !['SCHEDULED', 'LIVE'].includes(state.pack?.state.status ?? ''),
+    calm: () => {
+      const { status, twoTeam, verification } = state.pack?.state ?? {};
+      if (status === 'SCHEDULED' || status === 'LIVE') return false;
+      // Two teams still settle, enter and sign.
+      return !(status === 'COMPLETED' && twoTeam && verification === 'provisional');
+    },
     pause: scoring.pause,
     ask: follow,
   });

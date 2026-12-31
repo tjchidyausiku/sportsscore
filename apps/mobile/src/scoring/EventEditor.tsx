@@ -4,6 +4,8 @@ import { View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { Banner, Button, ConfirmSheet, ListRow, Sheet, SheetSteps, TextField } from '@/ui';
 import { EventGone } from './EventGone';
+import { FlagLine } from './FlagLine';
+import { flagsOn, tellFlag } from './flags';
 import { ChoiceSheet, PlayerPicker } from './PlayerPicker';
 import {
   clockOfPlayed,
@@ -220,8 +222,10 @@ function Correcting(props: EventEditorProps) {
   );
   const nameOf = (id: string | null, none: string) => (id === null ? none : words.player(side, id));
   const missing = t('mobile.edit.choose');
+  const { open: flag } = flagsOn(match, event);
   return (
     <Sheet title={t('mobile.edit.title')} onClose={onClose}>
+      {flag && <FlagLine text={tellFlag(t, words, flag, side)} />}
       {problem && <Banner tone="error" text={problem} />}
       <View>
         {row(t('mobile.edit.type'), words.action(type), 'type')}

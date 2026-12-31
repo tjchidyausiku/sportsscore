@@ -27,8 +27,11 @@ export interface Parts {
   runClock(from: string | null): Promise<Asked>;
   /** Goes on with a clock that only this phone shows: with the next period, or with its end. */
   goAlone(to: 'start' | 'end'): Promise<boolean>;
-  /** Deletes the user's unsent entries for a side, or for the whole match. False: it failed. */
-  discard(side: Side | null): Promise<boolean>;
+  /**
+   * Deletes the user's unsent entries for a side, their typed sign-offs, or with null all that
+   * they have unsent in the match. False: it failed.
+   */
+  discard(what: Side | 'signOffs' | null): Promise<boolean>;
   /** The scorer knows that what they did to the clock does not count. */
   clockLostSeen(): void;
 }
@@ -150,10 +153,11 @@ export function createParts(deps: {
       return refresh();
     },
 
-    async discard(side) {
+    async discard(what) {
       try {
-        if (side === null) await store.discardMatch(userId, fixtureId);
-        else await store.discardSide(userId, fixtureId, side);
+        if (what === null) await store.discardMatch(userId, fixtureId);
+        else if (what === 'signOffs') await store.discardSignOffs(userId, fixtureId);
+        else await store.discardSide(userId, fixtureId, what);
       } catch {
         return false;
       }

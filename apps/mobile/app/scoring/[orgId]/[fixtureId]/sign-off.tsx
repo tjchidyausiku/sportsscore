@@ -6,7 +6,7 @@ import { AccessibilityInfo, View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { matchScreen } from '@/scoring/MatchGate';
 import { MatchNotices } from '@/scoring/MatchNotices';
-import { canSign, standingOf } from '@/scoring/report';
+import { canSign, maySign, standingOf } from '@/scoring/report';
 import { ReviewPage } from '@/scoring/ReviewPage';
 import { useMatch, type MatchView } from '@/scoring/useMatch';
 import { useOnce } from '@/scoring/useOnce';
@@ -25,7 +25,7 @@ function SignOff({ fixtureId }: { fixtureId: string }) {
   const router = useRouter();
   const view = useMatch(fixtureId);
   const words = useWords(view);
-  const { match, closure, pack } = view;
+  const { match, closure, pack, seat } = view;
   if (match.twoTeam) return <ReviewPage view={view} words={words} />;
   return (
     <Screen>
@@ -34,8 +34,13 @@ function SignOff({ fixtureId }: { fixtureId: string }) {
         <Banner tone="warning" text={t('mobile.signOff.notYet')} />
       ) : closure === 'role' ? null : canSign(standingOf(view), view) ? (
         <Form view={view} words={words} />
-      ) : (
+      ) : maySign(view) ? (
         <Banner tone="warning" text={t('mobile.signOff.notOfficial')} />
+      ) : (
+        // With names of theirs on this phone, the notice above says it.
+        seat.strandedOf('signOffs') === 0 && (
+          <Banner tone="info" text={t('mobile.signOff.notYou')} />
+        )
       )}
       <Button
         kind="secondary"

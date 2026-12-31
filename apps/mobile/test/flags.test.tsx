@@ -1,5 +1,5 @@
-import { act, fireEvent, screen } from 'expo-router/testing-library';
-import { AccessibilityInfo } from 'react-native';
+import { act, fireEvent, screen, within } from 'expo-router/testing-library';
+import { AccessibilityInfo, StyleSheet } from 'react-native';
 import { boot } from '@/boot';
 import { network } from './fakes';
 import {
@@ -48,6 +48,8 @@ const HOME_GOAL = {
 };
 const AWAY_GOAL = { ...HOME_GOAL, teamId: FOOTBALL.away.id, playerId: 'a4' };
 const THEIR_GOAL = /^Disagree: Goal, 4 Sibanda, 5', CAPS/;
+const FLAGGED_GOAL =
+  /^Take the flag back: Goal, 4 Sibanda, 5', CAPS\. Your team says this is wrong/;
 
 /** Dynamos on this phone, CAPS on another, and a goal of CAPS. */
 async function twoTeams(state = running(), away: object[] = [AWAY_GOAL]) {
@@ -72,6 +74,27 @@ describe('disagreeing with an entry of the other team', () => {
     expect(score('Dynamos 0, CAPS 1')).toBeOnTheScreen();
     expect(text(/Your team says this is wrong/)).toBeOnTheScreen();
     expect(text('1 entry to settle')).toBeOnTheScreen();
+  });
+
+  it('stands out with a sign and in full ink, not by its colour alone', async () => {
+    const { theirs } = await twoTeams(running(), [
+      AWAY_GOAL,
+      { kind: 'flag', side: 'away', missing: { type: 'goal', period: 1, clockMs: 0 } },
+    ]);
+    await press(THEIR_GOAL);
+    await press('This is wrong');
+    expect(theirs).toBeDefined();
+    const ink = StyleSheet.flatten(screen.getByText("Goal, 4 Sibanda, 5'").props.style).color;
+    for (const what of ['Your team says this is wrong', 'CAPS says something is missing']) {
+      const line = screen.getByText(what);
+      const { color, fontWeight } = StyleSheet.flatten(line.props.style);
+      expect([color, fontWeight]).toEqual([ink, '600']);
+      expect(
+        within(
+          screen.getAllByTestId('flag-line').find((l) => within(l).queryByText(what)) as never,
+        ).getByTestId('flag-icon', { includeHiddenElements: true }),
+      ).toBeTruthy();
+    }
   });
 
   it('two taps in the same moment send one flag', async () => {
@@ -113,7 +136,11 @@ describe('disagreeing with an entry of the other team', () => {
     await press(THEIR_GOAL);
     await press('This is wrong');
     await advance(700);
-    await press(THEIR_GOAL);
+    // The row says what a tap does now.
+    expect(find(THEIR_GOAL)).toBeNull();
+    expect(text('Disagree')).toBeNull();
+    expect(text('Take the flag back')).toBeOnTheScreen();
+    await press(FLAGGED_GOAL);
     expect(find('This is wrong')).toBeNull();
     await press('Take the flag back');
     expect(flags(server)).toMatchObject([{ outcome: 'withdrawn' }]);
@@ -162,6 +189,49 @@ describe('disagreeing with an entry of the other team', () => {
     await goal('CAPS: Goal', /^4 Sibanda/);
     expect(find(/^Disagree/)).toBeNull();
     expect(find('Something is missing')).toBeNull();
+  });
+});
+
+describe('on a signed match', () => {
+  const WARNING =
+    /^Dynamos, CAPS signed this result off\. Disagreeing clears that, and it has to be signed again/;
+
+  /** Finished, both done, and signed by these. */
+  async function signed(...sides: ('home' | 'away')[]) {
+    const { server, theirs } = await twoTeams(ended(2, 90));
+    const { deviceId } = (await boot()).scoring;
+    theirs([{ kind: 'finish' }, { kind: 'done', side: 'away' }]);
+    server.phoneOf('Rudo', ['home'], deviceId)([{ kind: 'done', side: 'home' }]);
+    for (const side of sides) server.signFor(side, side, side);
+    await news();
+    await news();
+    return server;
+  }
+
+  it('says that a flag removes the signatures, before it does', async () => {
+    const server = await signed('home', 'away');
+    await press(THEIR_GOAL);
+    expect(text(WARNING)).toBeOnTheScreen();
+    expect(server.state.signOffs).toHaveLength(2);
+    await press('This is wrong');
+    expect(server.state.signOffs).toEqual([]);
+  });
+
+  it('also when something is missing', async () => {
+    const server = await signed('home', 'away');
+    await press('Something is missing');
+    await press('Red Card');
+    expect(text(WARNING)).toBeOnTheScreen();
+    await press('Tell CAPS');
+    expect(server.state.signOffs).toEqual([]);
+  });
+
+  it('but not of one signature, which stays', async () => {
+    const server = await signed('away');
+    await press(THEIR_GOAL);
+    expect(text(/signed this result off/)).toBeNull();
+    await press('This is wrong');
+    expect(server.state.signOffs).toHaveLength(1);
   });
 });
 
@@ -216,6 +286,10 @@ describe('the team that is told', () => {
     await news();
     expect(text(/CAPS says this is wrong: It was Moyo/)).toBeOnTheScreen();
     await press(/^Edit: Goal, 9 Banda.*CAPS says this is wrong: It was Moyo/);
+    // Also in the panel, above what can be changed.
+    const lines = screen.getAllByText(/./).map((e) => [e.props.children].flat().join(''));
+    const panel = lines.slice(lines.indexOf('Correct this action'));
+    expect(panel[1]).toBe('CAPS says this is wrong: It was Moyo');
     await press(/^Player/);
     await press(/^7 Moyo/);
     await press('Save changes');

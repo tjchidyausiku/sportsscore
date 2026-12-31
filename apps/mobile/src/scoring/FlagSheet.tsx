@@ -44,6 +44,15 @@ export function NoteField(props: {
   );
 }
 
+/** That a flag removes the signatures, while it would. One alone stays: see `reopen` of the API. */
+export function ClearsSignatures({ view, words }: { view: MatchView; words: Words }) {
+  const { t } = useI18n();
+  const { record, signOffs } = view.match;
+  if (record.verification !== 'confirmed' && record.verification !== 'league') return null;
+  const who = signOffs.map(({ role }) => words.role(role)).join(', ');
+  return <Banner tone="warning" text={t('mobile.flag.clears', { who })} />;
+}
+
 /**
  * Says that an entry of the other team is wrong, or takes that back. The entry itself stays as it
  * is: only its own team corrects it.
@@ -96,6 +105,7 @@ export function FlagSheet(props: {
     <Sheet title={t('mobile.flag.title')} onClose={onClose}>
       <Text>{what}</Text>
       <Text muted>{t('mobile.flag.text', { team })}</Text>
+      <ClearsSignatures view={view} words={words} />
       {error}
       <NoteField team={team} value={note} onChange={setNote} />
       <Button label={t('mobile.flag.wrong')} onPress={() => flag(event)} />

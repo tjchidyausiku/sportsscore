@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { Banner, Button, Text } from '@/ui';
+import { FlagLine } from './FlagLine';
 import { flagsNow, openFlags, tellFlag } from './flags';
 import { useFlagging } from './FlagSheet';
 import { MissingSheet } from './MissingSheet';
@@ -62,7 +63,7 @@ export function MissingEntries(props: { view: MatchView; words: Words; isMoving:
         (flag) =>
           flag.missing && (
             <View key={flag.opId} style={{ gap: 8 }}>
-              <Text>{tellFlag(t, words, flag, own)}</Text>
+              <FlagLine text={tellFlag(t, words, flag, own)} />
               <Text kind="strong">
                 {t('mobile.live.actionFor', {
                   team: words.team(otherSide(flag.bySide)),

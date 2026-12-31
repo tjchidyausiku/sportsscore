@@ -10,7 +10,7 @@ import { canSign, isOfficial, needsFinish, scoringTimes, standingOf } from '@/sc
 import type { ResultCardData } from '@/scoring/ResultCard';
 import { isTyped, takesActions } from '@/scoring/rules';
 import { shareResult } from '@/scoring/share';
-import { canReview } from '@/scoring/signing';
+import { canReview, owesSignature } from '@/scoring/signing';
 import { SyncBadge } from '@/scoring/SyncBadge';
 import { useMatch, type MatchView } from '@/scoring/useMatch';
 import { useOnce } from '@/scoring/useOnce';
@@ -28,20 +28,23 @@ function Report({ fixtureId }: { fixtureId: string }) {
   const { match, closure, pack } = view;
   const standing = standingOf(view);
   const page = `/scoring/${pack.orgId}/${fixtureId}` as const;
+  // While the match waits for this person's signature, that is what to do next.
+  const isNext = owesSignature(view);
+  const sign = (canReview(view) || canSign(standing, view)) && (
+    <Button
+      label={t(match.twoTeam ? 'mobile.review.title' : 'mobile.signOff.button')}
+      onPress={() => router.navigate(`${page}/sign-off`)}
+    />
+  );
   return (
     <Screen>
       <SyncBadge view={view} words={words} />
       <MatchNotices view={view} closed={false} others={false} />
-      <MatchReport view={view} words={words} standing={standing} />
+      <MatchReport view={view} words={words} standing={standing} next={isNext && sign} />
       {needsFinish(standing, view) && (
         <FinishMatch view={view} words={words} main again={closure === 'finished'} extra={null} />
       )}
-      {(canReview(view) || canSign(standing, view)) && (
-        <Button
-          label={t(match.twoTeam ? 'mobile.review.title' : 'mobile.signOff.button')}
-          onPress={() => router.navigate(`${page}/sign-off`)}
-        />
-      )}
+      {!isNext && sign}
       {match.status === 'COMPLETED' && (
         <ShareButton view={view} words={words} official={isOfficial(standing, view)} />
       )}

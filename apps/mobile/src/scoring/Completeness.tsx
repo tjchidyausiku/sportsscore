@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { Banner, Button, ListRow } from '@/ui';
 import { SIDES, type Side } from './rules';
@@ -40,19 +41,22 @@ export function Completeness({ view, words }: { view: MatchView; words: Words })
         ];
         return <ListRow key={side} title={told.filter(Boolean).join(' · ')} />;
       })}
-      {error && <Banner tone="error" text={error} />}
-      {open.map((side) => (
-        <Button
-          key={side}
-          kind="secondary"
-          label={
-            here.length === 1
-              ? t('mobile.review.doneButton')
-              : t('mobile.review.doneFor', { team: words.team(side) })
-          }
-          onPress={() => void say(side)}
-        />
-      ))}
+      {/* A row ends with a line. */}
+      <View style={{ gap: 12, paddingTop: open.length > 0 || error ? 12 : 0 }}>
+        {error && <Banner tone="error" text={error} />}
+        {open.map((side) => (
+          <Button
+            key={side}
+            kind="secondary"
+            label={
+              here.length === 1
+                ? t('mobile.review.doneButton')
+                : t('mobile.review.doneFor', { team: words.team(side) })
+            }
+            onPress={() => void say(side)}
+          />
+        ))}
+      </View>
     </Section>
   );
 }

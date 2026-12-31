@@ -1,3 +1,4 @@
+import type { Translator } from '@ss/i18n';
 import { useState } from 'react';
 import { useI18n, writeMoment } from '@/i18n';
 import { Banner, ConfirmSheet, type BannerProps } from '@/ui';
@@ -26,8 +27,9 @@ const HELD: Record<Exclude<SyncView['held'], null>, string> = {
   ABANDONED: 'mobile.sync.held.abandoned',
 };
 
-/** What a notice can ask, once its button is pressed. `side` null: about the whole match. */
-export type Question = { kind: 'take'; side: Side } | { kind: 'delete'; side: Side | null };
+/** What a notice can ask, once its button is pressed. `what` null: all of the match. */
+export type Question =
+  { kind: 'take'; side: Side } | { kind: 'delete'; what: Side | 'signOffs' | null };
 
 export type Notice = BannerProps & { key: string; asks?: Question[] };
 
@@ -48,7 +50,7 @@ export function useNotices(view: MatchView): Notice[] {
     const count = seat.strandedOf(side);
     const entries = count > 0 && t(entriesKey(count), { count });
     const holder = holderOf(pack, seat.deviceId, side);
-    const remove: Question[] = count > 0 ? [{ kind: 'delete', side }] : [];
+    const remove: Question[] = count > 0 ? [{ kind: 'delete', what: side }] : [];
     const isMissed =
       seat.chosen && match.status !== 'COMPLETED' && (seat.sides ?? []).includes(side);
     if (holder !== null && (count > 0 || isMissed)) {
@@ -68,6 +70,19 @@ export function useNotices(view: MatchView): Notice[] {
       asks: remove,
     };
   }
+  function aboutSignOffs(): Notice | null {
+    const count = seat.strandedOf('signOffs');
+    if (count === 0) return null;
+    return {
+      key: 'signOffs',
+      tone: 'warning',
+      text: [
+        t(count === 1 ? 'mobile.signOff.lost.one' : 'mobile.signOff.lost.many', { count }),
+        t('mobile.signOff.notYou'),
+      ].join(' '),
+      asks: [{ kind: 'delete', what: 'signOffs' }],
+    };
+  }
   const denied: Notice =
     mine.length === 0
       ? { key: 'old', tone: 'error', text: t('mobile.match.forbidden') }
@@ -79,7 +94,7 @@ export function useNotices(view: MatchView): Notice[] {
             t(entriesKey(mine.length), { count: mine.length }),
             t('mobile.part.askAdmin'),
           ].join(' '),
-          asks: [{ kind: 'delete', side: null }],
+          asks: [{ kind: 'delete', what: null }],
         };
 
   const notices: (Notice | false | null)[] = [
@@ -89,7 +104,7 @@ export function useNotices(view: MatchView): Notice[] {
       text: t('mobile.storageFailed'),
       action: again,
     },
-    ...(seat.denied ? [denied] : SIDES.map(aboutSide)),
+    ...(seat.denied ? [denied] : [...SIDES.map(aboutSide), aboutSignOffs()]),
     seat.clockLost && {
       key: 'clockLost',
       tone: 'warning',
@@ -148,14 +163,31 @@ export function NoticeBanners(props: { notices: Notice[]; onAsk: (what: Question
   ));
 }
 
-const countOf = ({ seat, mine }: MatchView, side: Side | null): number =>
-  side === null ? mine.length : seat.strandedOf(side);
+type Deleted = Extract<Question, { kind: 'delete' }>['what'];
+
+const countOf = ({ seat, mine }: MatchView, what: Deleted): number =>
+  what === null ? mine.length : seat.strandedOf(what);
+
+/** The question before it is deleted: its title, and what is lost. */
+function askDelete(t: Translator, { pack }: MatchView, what: Deleted, count: number) {
+  if (what === 'signOffs') {
+    const title =
+      count === 1 ? 'mobile.signOff.deleteTitle.one' : 'mobile.signOff.deleteTitle.many';
+    return { title: t(title, { count }), text: t('mobile.signOff.deleteText') };
+  }
+  const title = count === 1 ? 'mobile.part.deleteTitle.one' : 'mobile.part.deleteTitle.many';
+  const text =
+    what === null
+      ? t('mobile.part.deleteAllText')
+      : t('mobile.part.deleteText', { team: pack.fixture[what].name });
+  return { title: t(title, { count }), text };
+}
 
 /** Whether there still is something to ask. */
 export const isOpen = (question: Question, view: MatchView): boolean =>
   question.kind === 'take'
     ? holderOf(view.pack, view.seat.deviceId, question.side) !== null
-    : countOf(view, question.side) > 0;
+    : countOf(view, question.what) > 0;
 
 /** Asks before this phone takes a side back, or deletes what does not count. */
 export function NoticeQuestion(props: {
@@ -170,21 +202,18 @@ export function NoticeQuestion(props: {
     const sides = SIDES.filter((s) => s === question.side || view.seat.sides?.includes(s));
     return <TakeSheet view={view} sides={sides} onDone={onClose} onClose={onClose} />;
   }
-  const { side } = question;
-  const count = countOf(view, side);
-  const about = { count, team: side === null ? '' : view.pack.fixture[side].name };
+  const { what } = question;
   return (
     <ConfirmSheet
       visible
-      title={t(count === 1 ? 'mobile.part.deleteTitle.one' : 'mobile.part.deleteTitle.many', about)}
-      text={side === null ? t('mobile.part.deleteAllText') : t('mobile.part.deleteText', about)}
+      {...askDelete(t, view, what, countOf(view, what))}
       error={failed ? t('mobile.storageFailed') : null}
       choices={[
         {
           label: t('mobile.part.deleteYes'),
           kind: 'danger',
           onPress: () =>
-            void view.discard(side).then((gone) => (gone ? onClose() : setFailed(true))),
+            void view.discard(what).then((gone) => (gone ? onClose() : setFailed(true))),
         },
       ]}
       cancelLabel={t('common.cancel')}

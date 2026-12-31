@@ -1,7 +1,7 @@
 import type { Translator } from '@ss/i18n';
 import type { LocalEvent, LocalMatch } from '@ss/scoring';
 import type { SignOff } from '@ss/sdk';
-import { openFlags } from './flags';
+import { isAbout, openFlags } from './flags';
 import type { OpenMatchState } from './openMatch';
 import { SIDES, type Side } from './rules';
 import type { ScoringSync } from './sync';
@@ -32,6 +32,17 @@ export const isToSign = ({ match }: MatchView): boolean =>
   match.twoTeam && match.record.verification === 'provisional';
 
 /**
+ * Whether the user has a signature to give that is still missing, now or once the rest is
+ * settled. Nobody signs for both teams.
+ */
+export function owesSignature(view: MatchView): boolean {
+  const { match, pack, seat, userId } = view;
+  if (match.status !== 'COMPLETED' || !isToSign(view) || seat.denied) return false;
+  const hasSigned = match.signOffs.some((s) => s.method === 'account' && s.userId === userId);
+  return !hasSigned && pack.teamSides.some((side) => !signatureOf(match, side));
+}
+
+/**
  * The first thing in the way of signing for this team, in words; null when there is none. The
  * server checks the same: see signing.service.ts of the API.
  */
@@ -55,18 +66,22 @@ export function whyNotSign(t: Translator, words: Words, view: MatchView, side: S
 
 /**
  * The entries by the minute. Those of one team with the same action in the same minute stand
- * together: the team may have entered one that was added for it already.
+ * together. `isDouble`: one of these was added by an admin, because the other team missed it,
+ * and the team's own entry of the same thing may be the one next to it.
  */
-export function entriesOf({ timeline }: Pick<LocalMatch, 'timeline'>) {
+export function entriesOf({ timeline, flags }: Pick<LocalMatch, 'timeline' | 'flags'>) {
+  const upheld = flags.filter((flag) => flag.missing !== null && flag.outcome === 'upheld');
+  const isAdded = (event: LocalEvent) => upheld.some((flag) => isAbout(flag, event));
   const groups = new Map<string, LocalEvent[]>();
   for (const event of timeline) {
     const { side, type, period, minute, added } = event;
     const key = [side, type, period, minute, added].join(' ');
     groups.set(key, [...(groups.get(key) ?? []), event]);
   }
-  return [...groups.values()].flatMap((group) =>
-    group.map((event) => ({ event, isDouble: group.length > 1 })),
-  );
+  return [...groups.values()].flatMap((group) => {
+    const isDouble = group.some(isAdded) && !group.every(isAdded);
+    return group.map((event) => ({ event, isDouble }));
+  });
 }
 
 /**

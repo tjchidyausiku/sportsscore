@@ -19,6 +19,7 @@ export function Section(props: { title: string; none?: string; children: ReactNo
 export function Fact(props: {
   title: string;
   subtitle?: string;
+  note?: ReactNode;
   label?: string;
   trailing?: ReactNode;
 }) {

@@ -1,6 +1,6 @@
 import type { LocalMatch, Problem } from '@ss/scoring';
 import { liveScore, type PlayerLine, type SportDefinition } from '@ss/sport-engine';
-import { engineEvents, isTyped, type Side } from './rules';
+import { engineEvents, isTyped, SIDES, type Side } from './rules';
 import type { MatchView } from './useMatch';
 
 /** What the report says about a match, without a screen. */
@@ -101,7 +101,7 @@ export function standingOf({ match, own, mine, sync, seat }: MatchView): Standin
   if (match.status === 'ABANDONED') return { kind: 'abandoned' };
   if (match.status !== 'COMPLETED') return { kind: 'notFinished' };
   // The result is official before it is signed.
-  const signing = mine.filter((op) => op.kind === 'signOff').length;
+  const signing = mine.filter((op) => op.kind === 'signOff').length - seat.strandedOf('signOffs');
   const count = seat.denied ? 0 : sync.waiting - signing;
   if (count > 0) return { kind: 'waiting', count };
   // What is wrong on the server comes before what others have not sent.
@@ -129,15 +129,26 @@ export const isOfficial = (standing: Standing, { match, own }: MatchView): boole
     !(own.twoTeam && agreementOf(own) === 'provisional'));
 
 /**
+ * Whether the user may type the names of who signs: only who may record both teams, unless the
+ * server said otherwise.
+ */
+export const maySign = ({ pack, seat }: MatchView): boolean =>
+  pack.mySides.length === SIDES.length && seat.strandedOf('signOffs') === 0;
+
+/**
  * Whether the score on screen can be signed with typed names: only as the official one, or what
  * will be. Two teams sign with their accounts: see `ReviewPage`.
  */
-export const canSign = (standing: Standing, { match, own, closure }: MatchView): boolean =>
-  !match.twoTeam &&
-  match.status === 'COMPLETED' &&
-  closure !== 'role' &&
-  !['refused', 'changed', 'outdated'].includes(standing.kind) &&
-  isScore(own.official, match);
+export function canSign(standing: Standing, view: MatchView): boolean {
+  const { match, own } = view;
+  return (
+    !match.twoTeam &&
+    match.status === 'COMPLETED' &&
+    maySign(view) &&
+    !['refused', 'changed', 'outdated'].includes(standing.kind) &&
+    isScore(own.official, match)
+  );
+}
 
 /** Whether a new finish is what makes the result right, and the user may give one: whoever runs the clock. */
 export const needsFinish = (standing: Standing, { closure, seat, match }: MatchView): boolean =>

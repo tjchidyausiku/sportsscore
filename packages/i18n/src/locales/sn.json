@@ -8,5 +8,8 @@
   "notifications.quarterEnd": "Kota {number} yapera",
   "notifications.periodEnd": "Chikamu {number} chapera",
   "notifications.extraTimeEnd": "Nguva yekuwedzera {number} yapera",
-  "notifications.fullTime": "Mutambo wapera"
+  "notifications.fullTime": "Mutambo wapera",
+  "mobile.review.noFlags": "Hapana chekugadzirisa.",
+  "mobile.timeline.takeBack": "Bvisa kuramba kwako: {action}, {team}",
+  "mobile.flag.takeBack": "Bvisa kuramba kwako"
 }

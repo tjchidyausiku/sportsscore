@@ -1,7 +1,7 @@
 import type { NewOp } from '@ss/scoring';
 import type { ScoringOp } from '@ss/sdk';
 import { render } from '@testing-library/react-native';
-import { act, fireEvent, screen, within } from 'expo-router/testing-library';
+import { act, fireEvent, renderRouter, screen, within } from 'expo-router/testing-library';
 import { PixelRatio, Platform } from 'react-native';
 import { boot } from '@/boot';
 import { I18nProvider } from '@/i18n';
@@ -709,6 +709,113 @@ describe('signing off', () => {
     finished().pack.mySides = [];
     await start('/sign-off', FOOTBALL, null);
     expect(screen.queryByLabelText('Name')).toBeNull();
+  });
+});
+
+describe('a sign-off by somebody who may not give one', () => {
+  const REFUSED = /^1 sign-off on this phone doesn't count/;
+  const HOME_ONLY = { mySides: ['home' as const], teamSides: ['home' as const] };
+  const ONLY = /Only an admin or somebody with the scorer role can take sign-offs/;
+  const count = () => network.sent(SYNC).length;
+
+  /** A name typed without a signal, by a scorer who then has only one team left. */
+  async function lost(sides: object = HOME_ONLY): Promise<Server> {
+    const server = finished(false);
+    await start('/sign-off');
+    network.down = true;
+    await sign('Referee', 'Tariro');
+    await screen.unmount();
+    Object.assign(server.pack, sides);
+    network.down = false;
+    return server;
+  }
+
+  it('is not offered to a scorer of one team', async () => {
+    Object.assign(finished(false).pack, HOME_ONLY);
+    await start('/report', FOOTBALL, ['home']);
+    expect(text('This is the official result.')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Sign off' })).toBeNull();
+    await screen.unmount();
+    await open('/sign-off');
+    expect(text(ONLY)).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Name')).toBeNull();
+  });
+
+  it('is kept, does not look signed, and is not sent over and over', async () => {
+    const server = await lost();
+    await open('/report');
+    await advance(1000);
+    expect(text(REFUSED)).toBeOnTheScreen();
+    expect(text(ONLY)).toBeOnTheScreen();
+    expect(text('Nobody has signed off yet.')).toBeOnTheScreen();
+    expect(screen.queryByText(/Tariro/)).toBeNull();
+    expect(text('Up to date')).toBeOnTheScreen();
+    expect(text('This is the official result.')).toBeOnTheScreen();
+    const before = count();
+    expect(before).toBeGreaterThan(0);
+    await advance(2 * MINUTE);
+    expect(count()).toBe(before);
+    expect(kinds(await pending())).toEqual(['signOff']);
+    expect(server.state.signOffs).toEqual([]);
+  });
+
+  it('can be deleted, and nothing else is', async () => {
+    await lost();
+    await (await boot()).store.addAll('u2', FOOTBALL.id, [GOAL]);
+    await open('/report');
+    await advance(1000);
+    await press('Delete them');
+    expect(text('Delete 1 sign-off?')).toBeOnTheScreen();
+    await press('Yes, delete');
+    expect(kinds(await pending())).toEqual(['event']);
+    expect(screen.queryByText(REFUSED)).toBeNull();
+  });
+
+  it('is sent once the right to it is back', async () => {
+    const server = await lost();
+    await open('/report');
+    await advance(1000);
+    Object.assign(server.pack, { mySides: ['home', 'away'], teamSides: [] });
+    await act(async () => appState.change('background'));
+    await act(async () => appState.change('active'));
+    await advance(1000);
+    expect(server.state.signOffs).toMatchObject([{ name: 'Tariro' }]);
+    expect(screen.queryByText(REFUSED)).toBeNull();
+    expect(text(/^Tariro/)).toBeOnTheScreen();
+  });
+
+  it('says the same to somebody who is linked to both teams, once the server has', async () => {
+    await lost({ mySides: ['home', 'away'], teamSides: ['home', 'away'] });
+    await open('/sign-off');
+    await advance(1000);
+    expect(text(REFUSED)).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Name')).toBeNull();
+    const before = count();
+    await advance(2 * MINUTE);
+    expect(count()).toBe(before);
+  });
+
+  it('is not sent over and over from outside the match either', async () => {
+    await lost();
+    await renderRouter('./app', { initialUrl: '/settings' });
+    await advance(5000);
+    const before = count();
+    expect(before).toBeGreaterThan(0);
+    await advance(5 * MINUTE);
+    expect(count()).toBe(before);
+  });
+
+  it('is named with its reason when logging out', async () => {
+    await lost();
+    await renderRouter('./app', { initialUrl: '/settings' });
+    await advance(1000);
+    await press('Log out');
+    await press('Send now');
+    await advance(1000);
+    expect(alerts().join()).toMatch(/^Not everything could be sent, because you may not take/);
+    expect(alerts().join()).not.toMatch(/postponed/);
+    await press('Delete them');
+    expect(await pending()).toEqual([]);
   });
 });
 

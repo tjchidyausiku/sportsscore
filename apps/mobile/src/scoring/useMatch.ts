@@ -48,8 +48,11 @@ export interface SeatView {
   alone: boolean;
   /** Something that the user did to the clock does not count, and they were not told yet. */
   clockLost: boolean;
-  /** The user's unsent entries for a side that do not count, because of who records it. */
-  strandedOf(side: Side): number;
+  /**
+   * The user's unsent entries for a side that do not count, because of who records it, or the
+   * typed sign-offs that they may not give.
+   */
+  strandedOf(what: Side | 'signOffs'): number;
   /** Whether another phone records the team of this action now, so that it cannot be changed. */
   isTheirs(event: Pick<LocalEvent, 'opId' | 'eventId'>): boolean;
   /** The server lets the user do nothing in this match any more. */

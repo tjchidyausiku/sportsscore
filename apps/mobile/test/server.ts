@@ -199,6 +199,7 @@ type Entry = ScoringPack['state']['lineups']['home'][number];
 export type TeamSheet = { starters: Person[]; bench: Person[] };
 type Person = [number, string, string?];
 
+type EventOp = Extract<NewOp, { kind: 'event' }>;
 /** Somebody who records, with their sides as in a pack. */
 type Who = { name: string; mySides: SideKey[]; teamSides: SideKey[] };
 /** Admins and neutral scorers may record both teams without a link to them. */
@@ -327,14 +328,26 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       start.fixture = { ...start.fixture, status };
     },
     /** What an admin makes of a flag on the website. */
-    decide(id: string, outcome: 'upheld' | 'dismissed'): void {
+    decide(id: string, outcome: 'upheld' | 'dismissed', added?: EventOp): void {
       const flag = state.flags.find((f) => f.id === id);
-      if (!flag) throw new Error(id);
+      if (flag?.outcome !== 'open') throw new Error(id);
+      // To uphold that something is missing, the admin adds it, and nothing else asks for that.
+      if ((outcome === 'upheld' && flag.missing !== null) !== (added !== undefined)) {
+        throw new Error('scoring.flagNeedsEvent');
+      }
       Object.assign(flag, { outcome, decidedBy: 'Chipo' });
       const event = state.events.find((e) => e.id === flag.about);
       if (event && outcome === 'upheld') {
         event.voided = true;
         record.changed();
+        record.renew();
+      }
+      if (added) {
+        server.apply({ ...added, opId: 'web', at: Date.now() });
+        server.applied.pop();
+        const entry = state.events.at(-1);
+        if (entry) entry.clientId = null;
+        flag.about = entry?.id ?? null;
         record.renew();
       }
       state.revision += 1;
@@ -576,7 +589,9 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
         refused.set(opId, refusal);
         return { opId, ...refusal };
       }
-      if (op.kind === 'signOff' && !state.twoTeam && !mayAll(who)) return { opId, outcome: 'held' };
+      if (op.kind === 'signOff' && !state.twoTeam && !mayAll(who)) {
+        return { opId, outcome: 'held', error: 'orgs.forbidden' };
+      }
       const error = server.refuse(op) ?? broken(op, deviceId, who);
       if (error !== null) {
         rejected.set(opId, error);
