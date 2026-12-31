@@ -2,8 +2,8 @@ import 'server-only';
 import {
   ADMIN_ROLES,
   INVITER_ROLES,
-  LINEUP_ROLES,
   RESULT_ROLES,
+  SCORING_ROLES,
   type OrgWithRoles,
   type Role,
 } from '@ss/sdk';
@@ -51,7 +51,15 @@ export function canSeePeople(roles: readonly Role[]): boolean {
   return roles.some((r) => (INVITER_ROLES as readonly string[]).includes(r));
 }
 
-/** Whether the scorer, the events and the sign-offs of a match are shown. The API enforces it too. */
-export function canSeeScoring(roles: readonly Role[]): boolean {
-  return roles.some((r) => (LINEUP_ROLES as readonly string[]).includes(r));
+/**
+ * Whether the scorer, the events and the sign-offs of a match between these teams are shown:
+ * a team role has them for the matches of linked teams only. The API enforces it too.
+ */
+export function canSeeScoring(
+  { roles, teamIds }: Pick<OrgWithRoles, 'roles' | 'teamIds'>,
+  sides: readonly string[],
+): boolean {
+  if (canEnterResults(roles)) return true;
+  const records = roles.some((r) => (SCORING_ROLES as readonly string[]).includes(r));
+  return records && sides.some((id) => teamIds.includes(id));
 }

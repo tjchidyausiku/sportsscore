@@ -76,6 +76,7 @@ model Organisation {
   lineupEntries       LineupEntry[]
   matchEvents         MatchEvent[]
   matchStates         MatchState[]
+  matchSeats          MatchSeat[]
   scoringOps          ScoringOp[]
   matchSignOffs       MatchSignOff[]
   playerMatchStats    PlayerMatchStat[]
@@ -107,6 +108,7 @@ model User {
   auditLogs     AuditLog[]
 
   teamAssignments TeamAssignment[]
+  matchSeats      MatchSeat[]
 }
 
 model Membership {
@@ -437,6 +439,7 @@ model Fixture {
   matchEvents      MatchEvent[]
   playerMatchStats PlayerMatchStat[]
   matchState       MatchState?
+  matchSeats       MatchSeat[]
   scoringOps       ScoringOp[]
   matchSignOffs    MatchSignOff[]
 
@@ -528,14 +531,51 @@ model MatchState {
   homeScore      Int          @default(0)
   awayScore      Int          @default(0)
   revision       Int          @default(0)
-  /// Who is scoring the match now.
+  /// The phone that runs the clock now, and its user.
   deviceId       String?
   scorerUserId   String?
+  /// A seat was once `team` or `covering`. It stays true.
+  twoTeam        Boolean      @default(false)
   createdAt      DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
 
   @@unique([organisationId, id])
   @@unique([organisationId, fixtureId])
+}
+
+enum MatchSide {
+  home
+  away
+}
+
+/// team: linked to the team. neutral: an admin or league scorer. covering: stands in for it.
+enum SeatKind {
+  team
+  neutral
+  covering
+}
+
+/// The phone that records one side of a match. Once taken, a side keeps a seat.
+model MatchSeat {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  fixtureId      String
+  fixture        Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
+  side           MatchSide
+  deviceId       String
+  userId         String?
+  user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  kind           SeatKind
+  /// When the team said that it has entered everything.
+  doneAt         DateTime?    @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([fixtureId, side])
+  @@index([organisationId])
+  @@index([userId])
 }
 
 /// An operation from a scoring phone that was answered, so that it happens once.

@@ -12,7 +12,7 @@ Follow these rules for every new model and route.
   `Membership`, `TeamAssignment`, `Invitation`, `AuditLog`, and the competition models `Venue`,
   `Team`, `Player`, `Competition`, `Season`, `Division`, `DivisionEntry`,
   `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `MatchState`,
-  `ScoringOp`, `MatchSignOff`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
+  `MatchSeat`, `ScoringOp`, `MatchSignOff`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
   `SiteSettings`, `NewsPost`, and `Follow`. `Organisation` itself is not one, nor is
   `Device` (a fan's phone, which belongs to no organisation).
 - Every model with an `organisationId` field **must** be listed in
@@ -77,6 +77,22 @@ team. `apps/api/src/orgs/team-access.ts` decides it.
 - Removing a role deletes all of that person's unused invitations to the organisation, and
   unlinking a team takes it out of them, so that an old invitation cannot undo either.
 - Members and their email addresses are shown to `INVITER_ROLES` only.
+
+### Recording a match
+
+Each side of a match has one seat (`MatchSeat`): the phone that records it. One phone runs
+the clock (`MatchState.deviceId`). `apps/api/src/scoring/seats.ts` decides both.
+
+- The scoring routes are for `SCORING_ROLES`. A team role opens only the matches of linked
+  teams (403 `orgs.forbidden` for others), and gets the full squad only of a side that it
+  records or covers.
+- Rights and seats are read again for every operation, inside its transaction and under the
+  fixture's lock. An operation for the other team is answered `forbidden`, one for what
+  another phone has `taken`. Neither is stored, so the phone can send it again.
+- A team role may cover for the other team only while that side is free, and must ask for it
+  (`take`). The team itself gets a covered side back without asking.
+- Phones' ids and scorers' names are for those who may open the match in the scoring routes:
+  never in a public answer, a socket message, a log or the audit data.
 
 ## Phones and their follows
 

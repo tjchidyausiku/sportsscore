@@ -233,20 +233,20 @@ describe('settle', () => {
     const op = await store.add('u1', 'match', goal());
     const held = (name: string) => ({ deviceId: 'phone', name });
     const at = (seconds: number) => iso(SERVER_NOW + seconds * 1_000);
-    const holder = async () => (await store.pack('match'))?.state.holder?.name;
+    const holder = async () => (await store.pack('match'))?.state.clockPhone?.name;
 
     time.at += 1_000;
     await store.settle(
       'match',
       [],
-      stateOf({ revision: 5, serverNow: at(9), holder: held('A') }),
+      stateOf({ revision: 5, serverNow: at(9), clockPhone: held('A') }),
       time.quick(),
     );
     expect(await holder()).toBe('A');
     await store.settle(
       'match',
       [],
-      stateOf({ revision: 5, serverNow: at(8), holder: held('B') }),
+      stateOf({ revision: 5, serverNow: at(8), clockPhone: held('B') }),
       time.quick(),
     );
     expect(await holder()).toBe('A');
@@ -254,7 +254,7 @@ describe('settle', () => {
     await store.settle(
       'match',
       applied(op),
-      stateOf({ revision: 4, serverNow: at(99), holder: held('C') }),
+      stateOf({ revision: 4, serverNow: at(99), clockPhone: held('C') }),
       time.quick(),
     );
     expect(await holder()).toBe('A');
@@ -262,7 +262,7 @@ describe('settle', () => {
     await store.settle(
       'match',
       [],
-      stateOf({ revision: 6, serverNow: at(1), holder: held('D') }),
+      stateOf({ revision: 6, serverNow: at(1), clockPhone: held('D') }),
       time.quick(),
     );
     expect(await holder()).toBe('D');

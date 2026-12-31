@@ -10,6 +10,17 @@ export type TeamAccess = { all: true } | { all: false; teamIds: ReadonlySet<stri
 export const hasTeamRole = (roles: readonly Role[]): boolean =>
   roles.some((r) => (TEAM_ROLES as readonly Role[]).includes(r));
 
+/** The teams someone is linked to. A link gives nothing without a team role. */
+export async function linkedTeamsOf(
+  db: TenantTx,
+  userId: string,
+  roles: readonly Role[],
+): Promise<ReadonlySet<string>> {
+  if (!hasTeamRole(roles)) return new Set();
+  const links = await db.teamAssignment.findMany({ where: { userId }, select: { teamId: true } });
+  return new Set(links.map((l) => l.teamId));
+}
+
 /**
  * Admins and neutral scorers act for every team, whatever else they are. A team manager or
  * team scorer acts for the linked teams, anyone else for none. Give it the transaction that
@@ -21,9 +32,7 @@ export async function teamAccessOf(
   roles: readonly Role[],
 ): Promise<TeamAccess> {
   if (roles.some((r) => (RESULT_ROLES as readonly Role[]).includes(r))) return { all: true };
-  if (!hasTeamRole(roles)) return { all: false, teamIds: new Set() };
-  const links = await db.teamAssignment.findMany({ where: { userId }, select: { teamId: true } });
-  return { all: false, teamIds: new Set(links.map((l) => l.teamId)) };
+  return { all: false, teamIds: await linkedTeamsOf(db, userId, roles) };
 }
 
 export function mayActFor(access: TeamAccess, teamId: string): boolean {

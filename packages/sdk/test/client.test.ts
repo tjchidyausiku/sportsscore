@@ -728,6 +728,18 @@ describe('resource groups', () => {
       ],
       ['scoring.pack', () => api.scoring.pack('o1', 'f1'), 'GET', `${base}/scoring/fixtures/f1`],
       [
+        'scoring.state',
+        () => api.scoring.state('o1', 'f1', 0),
+        'GET',
+        `${base}/scoring/fixtures/f1/state?revision=0`,
+      ],
+      [
+        'scoring.state of any revision',
+        () => api.scoring.state('o1', 'f1'),
+        'GET',
+        `${base}/scoring/fixtures/f1/state`,
+      ],
+      [
         'scoring.sync',
         () => api.scoring.sync('o1', 'f1', { deviceId: 'd1', sentAt: 2, ops: [FINISH] }),
         'POST',
@@ -792,11 +804,6 @@ describe('ApiError details', () => {
     });
   });
 
-  it('says who holds a match that was taken over', async () => {
-    const err = await errorFor(409, { message: 'scoring.takenOver', holderName: 'Rudo' });
-    expect(err).toMatchObject({ status: 409, details: { holderName: 'Rudo' } });
-  });
-
   it('has no details when the body carries nothing extra', async () => {
     const err = await errorFor(404, { message: 'seasons.notFound', statusCode: 404 });
     expect(err).toMatchObject({ status: 404, message: 'seasons.notFound' });
@@ -815,16 +822,16 @@ describe('ApiError details', () => {
     const { fetch, calls } = mockFetch(() => res(200, {}));
     const api = createApiClient({ baseUrl: 'http://api.test', getAccessToken: () => 'A1', fetch });
     const input = { home: { score: 1 }, away: { score: 0 } };
-    await api.fixtures.setResult('o', 'f', input, { revision: 0, holder: null });
-    await api.fixtures.resultFromEvents('o', 'f', { revision: 3, holder: 'a b&c' });
-    await api.fixtures.clearResult('o', 'f', { revision: 3, holder: 'p' });
-    await api.fixtures.update('o', 'f', { status: 'ABANDONED' }, { revision: 3, holder: 'p' });
+    await api.fixtures.setResult('o', 'f', input, { revision: 0 });
+    await api.fixtures.resultFromEvents('o', 'f', { revision: 3 });
+    await api.fixtures.clearResult('o', 'f', { revision: 3 });
+    await api.fixtures.update('o', 'f', { status: 'ABANDONED' }, { revision: 3 });
     await api.fixtures.clearResult('o', 'f');
     expect(calls.map((c) => c.url.replace('http://api.test/v1/orgs/o/fixtures/f', ''))).toEqual([
-      '/result?ifRevision=0&ifHolder=',
-      '/result/from-events?ifRevision=3&ifHolder=a%20b%26c',
-      '/result?ifRevision=3&ifHolder=p',
-      '?ifRevision=3&ifHolder=p',
+      '/result?ifRevision=0',
+      '/result/from-events?ifRevision=3',
+      '/result?ifRevision=3',
+      '?ifRevision=3',
       '/result',
     ]);
   });

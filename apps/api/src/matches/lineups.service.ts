@@ -70,21 +70,26 @@ export class LineupsService {
     };
   }
 
-  /** Replaces one team's lineup. Runs under the fixture's row lock. */
+  /** Replaces one team's lineup. 403 for a team the caller may not act for. */
   async replace(
     ctx: ClubCtx,
     fixtureId: string,
     teamId: string,
     dto: SetLineupDto,
   ): Promise<LineupView> {
-    const lineup = await ctx.db.$transaction((tx) =>
-      this.replaceLineupIn(tx, ctx, fixtureId, teamId, dto.entries),
-    );
+    const lineup = await ctx.db.$transaction(async (tx) => {
+      await lockFixture(tx, fixtureId);
+      await requireTeamAccess(tx, ctx, teamId);
+      return this.replaceLineupIn(tx, ctx, fixtureId, teamId, dto.entries);
+    });
     this.live.changed(ctx.orgId, fixtureId);
     return lineup;
   }
 
-  /** `replace` inside the caller's transaction. 403 for a team the caller may not act for. */
+  /**
+   * `replace` inside the caller's transaction, which must have locked the fixture and then
+   * checked that the caller may act for the team. A scoring phone may also cover for it.
+   */
   async replaceLineupIn(
     tx: TenantTx,
     ctx: ClubCtx,
@@ -92,8 +97,6 @@ export class LineupsService {
     teamId: string,
     entries: SetLineupDto['entries'],
   ): Promise<LineupView> {
-    await lockFixture(tx, fixtureId);
-    await requireTeamAccess(tx, ctx, teamId);
     const fixture = await tx.fixture.findUnique({
       where: { id: fixtureId },
       select: { divisionId: true, homeTeamId: true, awayTeamId: true },

@@ -1,6 +1,6 @@
 import type { Role } from '@ss/sdk';
 import { describe, expect, it } from 'vitest';
-import { canEditSquad, canSeePeople } from '../lib/workspace';
+import { canEditSquad, canSeePeople, canSeeScoring } from '../lib/workspace';
 
 const org = (roles: Role[], teamIds: string[] = []) => ({ roles, teamIds });
 
@@ -29,5 +29,18 @@ describe('canSeePeople', () => {
   it('is for those who invite', () => {
     expect(canSeePeople(['CLUB_ADMIN'])).toBe(true);
     expect(canSeePeople(['TEAM_MANAGER', 'TEAM_SCORER', 'SCORER', 'FAN'])).toBe(false);
+  });
+});
+
+describe('canSeeScoring', () => {
+  it('shows a team role the matches of linked teams only, and others all or none', () => {
+    for (const role of ['OWNER', 'SCORER'] as const) {
+      expect(canSeeScoring(org([role]), ['t1', 't2'])).toBe(true);
+    }
+    for (const role of ['TEAM_MANAGER', 'TEAM_SCORER'] as const) {
+      expect(canSeeScoring(org([role], ['t2']), ['t1', 't2'])).toBe(true);
+      expect(canSeeScoring(org([role], ['t3']), ['t1', 't2'])).toBe(false);
+    }
+    expect(canSeeScoring(org(['FAN'], ['t1']), ['t1', 't2'])).toBe(false);
   });
 });

@@ -429,13 +429,13 @@ export interface UpdateFixtureInput {
 }
 
 /**
- * How a match stood in the scoring pack when somebody decided to change it: `state.revision`
- * and `state.holder?.deviceId`. When it is no longer so, the change is refused with
- * `fixtures.changed` (409). Left out, a change goes through whatever happened before it.
+ * How a match stood in the scoring pack when somebody decided to change it: `state.revision`.
+ * When it is no longer so, also because another phone took a side or the clock, the change is
+ * refused with `fixtures.changed` (409). Left out, a change goes through whatever happened
+ * before it.
  */
 export interface ExpectedMatch {
   revision: number;
-  holder: string | null;
 }
 
 export interface ListFixturesQuery {

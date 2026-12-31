@@ -6,9 +6,9 @@ import { equationProblem, type EquationProblem } from './equations';
 
 /** What the person should know before a match is changed, and what the form sends back then. */
 export interface MatchQuestion {
-  /** Who scores the match on a phone, '' when the name is not known; null for nobody. */
-  scorer: string | null;
-  /** The answer "yes", for this scorer only. */
+  /** Who scores the match on a phone, '' for a name that is not known; empty for nobody. */
+  scorers: string[];
+  /** The answer "yes", for these scorers only. */
   confirm: string;
   /** The result is not the one that the person saw. */
   changed: boolean;

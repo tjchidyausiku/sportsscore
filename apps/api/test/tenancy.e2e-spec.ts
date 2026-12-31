@@ -546,6 +546,11 @@ describe('Tenancy (OrgAccessGuard)', () => {
         get(() => `/scoring/fixtures/${fixtureA}`),
       ],
       [
+        'GET /v1/orgs/:orgId/scoring/fixtures/:fixtureId/state',
+        200,
+        get(() => `/scoring/fixtures/${fixtureA}/state`),
+      ],
+      [
         'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/sync',
         200,
         send(

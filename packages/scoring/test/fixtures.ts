@@ -31,7 +31,9 @@ export function stateOf(fields: Partial<ScoringState> = {}): ScoringState {
     awayScore: 0,
     resultSource: null,
     officialScore: null,
-    holder: null,
+    seats: [],
+    clockPhone: null,
+    twoTeam: false,
     lineups: {
       home: [
         { playerId: 'h1', starter: true, shirtNumber: 1, position: null },
@@ -72,6 +74,7 @@ export function packOf(
     },
     timezone: 'Africa/Harare',
     squads: { home: [], away: [] },
+    mySides: ['home', 'away'],
     state: stateOf(state),
   };
 }

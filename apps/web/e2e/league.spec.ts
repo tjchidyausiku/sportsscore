@@ -832,7 +832,7 @@ async function expectScores(page: Page, { home, away }: FixtureView, h: number, 
   await expect(scoreOf(page, away.name)).toHaveValue(String(a));
 }
 
-/** `[status, home score, away score, sign-offs, holder]` as the server has them. */
+/** `[status, home score, away score, sign-offs, who runs the clock]` as the server has them. */
 const storedOf = (api: ApiClient, orgId: string, id: string) => async () => {
   const { fixture, state } = await api.scoring.pack(orgId, id);
   return [
@@ -840,7 +840,7 @@ const storedOf = (api: ApiClient, orgId: string, id: string) => async () => {
     fixture.homeResult?.score,
     fixture.awayResult?.score,
     state.signOffs.length,
-    state.holder?.name,
+    state.clockPhone?.name,
   ];
 };
 const SIGNED = { kind: 'signOff' as const, role: 'REFEREE' as const, name: 'Ref Dube' };
@@ -881,7 +881,7 @@ test('typing a result while a phone is scoring asks for confirmation first', asy
     await expect(warning).toContainText('Rudo Scorer');
 
     // Somebody else has taken over in the meantime: that was not agreed to.
-    await scoreOnPhone(second, org, id, 'phone-2', [clock(1, 5)]);
+    await scoreOnPhone(second, org, id, 'phone-2', [clock(1, 5)], ['clock']);
     await confirm.click();
     await expect(warning).toContainText('Farai Scorer is scoring');
     expect(await stored()).toEqual(['LIVE', undefined, undefined, 0, 'Farai Scorer']);
@@ -1074,7 +1074,7 @@ test('abandoning a match that a phone is scoring asks first, also from an old pa
     await expect(warning).toHaveCount(0);
     await on.getByRole('button', { name: 'Abandon match' }).click();
     await expect(warning).toContainText('Rudo Scorer');
-    await scoreOnPhone(second, org, id, 'phone-2', [clock(1, 5)]);
+    await scoreOnPhone(second, org, id, 'phone-2', [clock(1, 5)], ['clock']);
     await confirm.click();
     await expect(warning).toContainText('Farai Scorer is scoring');
     expect(await stored()).toEqual(['LIVE', undefined, undefined, 0, 'Farai Scorer']);
@@ -1116,7 +1116,7 @@ test('clearing a result always asks, and never removes one that was not shown', 
     await on.getByRole('link', { name: 'Cancel' }).click();
     await expect(warning).toHaveCount(0);
 
-    // Another admin corrects the result, and the phone takes the match again.
+    // Another admin corrects the result, and the phone takes the clock again.
     await clear.click();
     await expect(warning).toBeVisible();
     await owner.api.fixtures.setResult(org.id, id, { home: { score: 2 }, away: { score: 0 } });
@@ -1129,16 +1129,23 @@ test('clearing a result always asks, and never removes one that was not shown', 
       lastName: 'Moyo',
       gender: 'MALE',
     });
-    await scoreOnPhone(scorer, org, id, 'phone-1', [
-      {
-        kind: 'event',
-        type: 'goal',
-        teamId: home.id,
-        playerId: player.id,
-        period: 1,
-        clockMs: 0,
-      },
-    ]);
+    await scoreOnPhone(
+      scorer,
+      org,
+      id,
+      'phone-1',
+      [
+        {
+          kind: 'event',
+          type: 'goal',
+          teamId: home.id,
+          playerId: player.id,
+          period: 1,
+          clockMs: 0,
+        },
+      ],
+      ['clock'],
+    );
     await confirm.click();
     await expect(warning).toContainText('Rudo Scorer is scoring this match on a phone.');
     expect(await stored()).toEqual(['COMPLETED', 2, 0, 0, 'Rudo Scorer']);

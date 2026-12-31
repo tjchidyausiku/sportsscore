@@ -58,7 +58,7 @@ class FakeServer {
       if (input.ops.some((op) => this.malformed.has(op.opId))) {
         throw new ApiError(400, 'scoring.invalid', { path: 'ops.0' });
       }
-      if (this.heldBy !== null && !input.takeOver) {
+      if (this.heldBy !== null && !input.take) {
         throw new ApiError(409, 'scoring.takenOver', { holderName: this.heldBy });
       }
       this.heldBy = null;
@@ -123,7 +123,7 @@ async function setUp() {
   return { store, time, db, server, sync, score, add };
 }
 const sentIds = (server: FakeServer) => server.requests.map((r) => r.ops.map((o) => o.opId));
-const takeOvers = (server: FakeServer) => server.requests.map((r) => r.takeOver === true);
+const takeOvers = (server: FakeServer) => server.requests.map((r) => r.take !== undefined);
 
 describe('syncMatch', () => {
   it('sends what waits, with the phone and its time, and settles it', async () => {

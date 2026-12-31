@@ -73,8 +73,8 @@ export class MatchStateService {
   }
 
   /**
-   * Stops the clock, keeping the time it ran, and releases the phone that holds
-   * the match. Call it after `touchState`, which makes sure there is a row.
+   * Stops the clock, keeping the time it ran, and releases the phone that runs
+   * it. The sides keep theirs. Call it after `touchState`, which makes sure there is a row.
    * `stoppedAt` is for a stop that is reported late; one in the future counts as now.
    */
   async stopClock(tx: TenantTx, fixtureId: string, stoppedAt = new Date()): Promise<void> {

@@ -12,6 +12,7 @@ import { acceptsResult, statusActions } from '@/lib/fixture-controls';
 import { orLogin, orMissing } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
 import { matchEvents } from '@/lib/match-events';
+import { recordersOf } from '@/lib/match-guard';
 import { scorerText } from '@/lib/scorer-text';
 import { seenResult } from '@/lib/seen-result';
 import { teamLabels } from '@/lib/team-names';
@@ -48,9 +49,10 @@ export default async function FixturePage({
     ]),
   );
   // Who scores and who signed off are people's names, which not every member may see.
-  const scoring = canSeeScoring(org.roles)
+  const scoring = canSeeScoring(org, [fixture.home.id, fixture.away.id])
     ? await orMissing(locale, () => api.scoring.pack(org.id, fixture.id))
     : null;
+  const recorders = scoring ? recordersOf('save', scoring.state) : [];
   const labels = teamLabels(entries, t);
   const home = labels.get(fixture.home.id) ?? fixture.home.name;
   const away = labels.get(fixture.away.id) ?? fixture.away.name;
@@ -111,8 +113,13 @@ export default async function FixturePage({
         >
           {t('fixtures.viewStandings')}
         </Link>
-        {scoring?.state.status === 'LIVE' && scoring.state.holder && (
-          <p className="text-sm font-medium">{scorerText(scoring.state.holder.name, t)}</p>
+        {recorders.length > 0 && (
+          <p className="text-sm font-medium">
+            {scorerText(
+              recorders.map((r) => r.name),
+              t,
+            )}
+          </p>
         )}
       </div>
 

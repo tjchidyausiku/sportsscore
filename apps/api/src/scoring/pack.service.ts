@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { localDateTimeToUtc, localParts } from '@ss/core';
-import type { FixtureStatus, ResultSource, SignOffRole } from '@ss/db';
+import type { FixtureStatus, ResultSource, SeatKind, SignOffRole } from '@ss/db';
 import type { ClubCtx, TenantTx } from '../club/common';
 import { compareText, invalid, orgTimezone } from '../competitions/common';
 import { addDays, isSupportedDate } from '../competitions/fixture-time';
@@ -9,10 +9,11 @@ import {
   readFixtureViews,
   type FixtureView,
 } from '../competitions/fixtures.service';
-import { divisionOfFixture } from '../matches/common';
 import { toEventView, type EventView } from '../matches/events.service';
 import { MatchStateService, type Score } from '../matches/match-state.service';
+import { teamAccessOf } from '../orgs/team-access';
 import type { ScoringFixturesQuery } from './dto';
+import { openMatch, scorerName, SIDES, sidesOf, type SideKey } from './seats';
 
 export type ScoringTeam = FixtureView['home'] & { logoUrl: string | null };
 
@@ -39,8 +40,19 @@ export interface PackLineupEntry {
   position: string | null;
 }
 
+/** The phone that records one side. A side keeps its seat when the match is over. */
+export interface Seat {
+  side: SideKey;
+  deviceId: string;
+  /** Of its user. It may be empty. */
+  name: string;
+  /** team: linked to it. neutral: admin or league scorer. covering: stands in for it. */
+  kind: SeatKind;
+  doneAt: Date | null;
+}
+
 export interface ScoringState {
-  /** Rises with every change of the match, but not when only its holder changes. */
+  /** Rises with every change of the match, also when another phone takes a side or the clock. */
   revision: number;
   status: FixtureStatus;
   period: number;
@@ -58,7 +70,11 @@ export interface ScoringState {
    * change the score above, but the result only when the match is finished again.
    */
   officialScore: Score | null;
-  holder: { deviceId: string; name: string } | null;
+  seats: Seat[];
+  /** The phone that runs the clock. */
+  clockPhone: { deviceId: string; name: string } | null;
+  /** Someone has recorded a side for its team, or covered for it. It stays true. */
+  twoTeam: boolean;
   lineups: { home: PackLineupEntry[]; away: PackLineupEntry[] };
   /** Voided ones included, in seq order. */
   events: EventView[];
@@ -68,7 +84,13 @@ export interface ScoringState {
 export interface ScoringPack {
   fixture: ScoringFixture;
   timezone: string;
+  /**
+   * The full squad only of a side that the user may record or covers. Of the other one, the
+   * players whom the match already names.
+   */
   squads: { home: PackPlayer[]; away: PackPlayer[] };
+  /** The sides that the user may record without covering. */
+  mySides: SideKey[];
   state: ScoringState;
 }
 
@@ -80,13 +102,6 @@ const MAX_DAYS = 31;
 /** One moment of the match: several queries must not mix the states before and after a write. */
 const SNAPSHOT = { isolationLevel: 'RepeatableRead' } as const;
 
-/** The name of the user who scores the match, for other scorers to see. */
-export async function scorerName(db: TenantTx, userId: string | null): Promise<string> {
-  if (userId === null) return '';
-  const user = await db.user.findUnique({ where: { id: userId }, select: { displayName: true } });
-  return user?.displayName ?? '';
-}
-
 /** The score of a stored result; null when there is none. */
 export function scoreOfResult(home: unknown, away: unknown): Score | null {
   const [h, a] = [home, away] as ({ score: number } | null)[];
@@ -97,7 +112,10 @@ export function scoreOfResult(home: unknown, away: unknown): Score | null {
 export class PackService {
   constructor(private readonly states: MatchStateService) {}
 
-  /** The fixtures that kick off from the day `from` to the day `to`, both included. */
+  /**
+   * The fixtures that kick off from the day `from` to the day `to`, both included, and that
+   * the caller may record a side of.
+   */
   async fixtures(ctx: ClubCtx, query: ScoringFixturesQuery): Promise<ScoringFixture[]> {
     const timeZone = await orgTimezone(ctx);
     if ([query.from, query.to].some((d) => d !== undefined && !isSupportedDate(d))) {
@@ -106,7 +124,10 @@ export class PackService {
     const from = query.from ?? localParts(new Date(), timeZone).date;
     const to = query.to ?? addDays(from, DEFAULT_DAYS);
     if (to < from || to > addDays(from, MAX_DAYS)) throw invalid(INVALID_RANGE);
+    const access = await teamAccessOf(ctx.db, ctx.userId, ctx.roles);
+    const own = access.all ? null : { in: [...access.teamIds] };
     const views = await readFixtureViews(ctx.db, {
+      ...(own ? { OR: [{ homeTeamId: own }, { awayTeamId: own }] } : {}),
       kickoffAt: {
         gte: localDateTimeToUtc(from, '00:00', timeZone),
         lt: localDateTimeToUtc(addDays(to, 1), '00:00', timeZone),
@@ -117,19 +138,29 @@ export class PackService {
 
   /** All that a phone needs to score the match without a connection. */
   async pack(ctx: ClubCtx, fixtureId: string): Promise<ScoringPack> {
-    await divisionOfFixture(ctx.db, fixtureId);
     const timezone = await orgTimezone(ctx);
     return ctx.db.$transaction(async (tx) => {
+      const { rights } = await openMatch(tx, ctx.userId, fixtureId);
+      const covered = await tx.matchSeat.findMany({
+        where: { fixtureId, userId: ctx.userId, kind: 'covering' },
+        select: { side: true },
+      });
+      const mySides = sidesOf(rights);
+      const full = new Set([...mySides, ...covered.map((seat) => seat.side)]);
       const [fixture] = await this.withNames(tx, [await readFixtureView(tx, fixtureId)]);
       const state = await this.readState(tx, fixtureId);
       const { seasonId, home, away } = fixture as ScoringFixture;
+      const { lineups, events } = state;
+      const squad = (side: SideKey, teamId: string) =>
+        this.players(tx, seasonId, teamId, lineups[side], events, full.has(side));
       return {
         fixture: fixture as ScoringFixture,
         timezone,
         squads: {
-          home: await this.players(tx, seasonId, home.id, state.lineups.home, state.events),
-          away: await this.players(tx, seasonId, away.id, state.lineups.away, state.events),
+          home: await squad('home', home.id),
+          away: await squad('away', away.id),
         },
+        mySides,
         state,
       };
     }, SNAPSHOT);
@@ -137,6 +168,21 @@ export class PackService {
 
   state(ctx: ClubCtx, fixtureId: string): Promise<ScoringState> {
     return ctx.db.$transaction((tx) => this.readState(tx, fixtureId), SNAPSHOT);
+  }
+
+  /** The state for a phone that has `revision`; null when that is still the match's. */
+  stateSince(ctx: ClubCtx, fixtureId: string, revision?: number): Promise<ScoringState | null> {
+    return ctx.db.$transaction(async (tx) => {
+      await openMatch(tx, ctx.userId, fixtureId);
+      if (revision !== undefined) {
+        const now = await tx.matchState.findUnique({
+          where: { fixtureId },
+          select: { revision: true },
+        });
+        if ((now?.revision ?? 0) === revision) return null;
+      }
+      return this.readState(tx, fixtureId);
+    }, SNAPSHOT);
   }
 
   private async withNames(db: TenantTx, views: FixtureView[]): Promise<ScoringFixture[]> {
@@ -179,7 +225,8 @@ export class PackService {
 
   /**
    * The team's squad, by shirt number, and then everyone else the match already
-   * names for the team: a lineup may hold players who are not in the squad.
+   * names for the team: a lineup may hold players who are not in the squad. `full` is false
+   * for whoever may not see the squad: then only those whom the match names.
    */
   private async players(
     tx: TenantTx,
@@ -187,11 +234,8 @@ export class PackService {
     teamId: string,
     lineup: readonly PackLineupEntry[],
     events: readonly EventView[],
+    full: boolean,
   ): Promise<PackPlayer[]> {
-    const members = await tx.squadMember.findMany({
-      where: { seasonId, teamId },
-      select: { playerId: true, shirtNumber: true, position: true },
-    });
     const inMatch = new Set([
       ...lineup.map((e) => e.playerId),
       ...events
@@ -199,6 +243,10 @@ export class PackService {
         .flatMap((e) => [e.playerId, e.secondaryPlayerId])
         .filter((id): id is string => id !== null),
     ]);
+    const members = await tx.squadMember.findMany({
+      where: { seasonId, teamId, ...(full ? {} : { playerId: { in: [...inMatch] } }) },
+      select: { playerId: true, shirtNumber: true, position: true },
+    });
     const known = new Map<string, Omit<PackPlayer, 'name'>>();
     for (const e of lineup) {
       known.set(e.playerId, {
@@ -245,7 +293,15 @@ export class PackService {
       select: { role: true, name: true, signedAt: true },
       orderBy: { role: 'asc' },
     });
-    const holder =
+    const seats: Seat[] = [];
+    const held = await tx.matchSeat.findMany({ where: { fixtureId } });
+    for (const side of SIDES) {
+      const seat = held.find((s) => s.side === side);
+      if (!seat) continue;
+      const { deviceId, kind, doneAt } = seat;
+      seats.push({ side, deviceId, name: await scorerName(tx, seat.userId), kind, doneAt });
+    }
+    const clockPhone =
       state?.deviceId == null
         ? null
         : { deviceId: state.deviceId, name: await scorerName(tx, state.scorerUserId) };
@@ -272,7 +328,9 @@ export class PackService {
       awayScore: score.away,
       resultSource: fixture.resultSource,
       officialScore: scoreOfResult(fixture.homeResult, fixture.awayResult),
-      holder,
+      seats,
+      clockPhone,
+      twoTeam: state?.twoTeam ?? false,
       lineups: { home: lineupOf(fixture.home.id), away: lineupOf(fixture.away.id) },
       events: events.map(toEventView),
       signOffs,

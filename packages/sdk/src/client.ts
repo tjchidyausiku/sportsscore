@@ -71,6 +71,7 @@ import type {
   ScoringFixture,
   ScoringFixturesQuery,
   ScoringPack,
+  ScoringState,
   SyncInput,
   SyncResult,
 } from './scoring';
@@ -164,7 +165,7 @@ export function createApiClient(options: ApiClientOptions) {
   }
 
   const conditions = (expected?: ExpectedMatch) =>
-    qs(expected && { ifRevision: expected.revision, ifHolder: expected.holder ?? '' });
+    qs(expected && { ifRevision: expected.revision });
 
   const org = (orgId: string) => `/orgs/${seg(orgId)}`;
 
@@ -411,10 +412,15 @@ export function createApiClient(options: ApiClientOptions) {
         request<ScoringFixture[]>(`${org(orgId)}/scoring/fixtures${qs(query)}`),
       pack: (orgId: string, fixtureId: string) =>
         request<ScoringPack>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}`),
+      /** `state` is null while the match is still at `revision`. */
+      state: (orgId: string, fixtureId: string, revision?: number) =>
+        request<{ state: ScoringState | null }>(
+          `${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/state${qs({ revision })}`,
+        ),
       /**
        * Applies each operation exactly once, so after any failure the same batch can be
-       * sent again. `scoring.takenOver` (409, `details.holderName`) while another phone
-       * scores the match.
+       * sent again. An operation for what another phone has is answered `taken`; the others
+       * of the batch go on.
        */
       sync: (orgId: string, fixtureId: string, input: SyncInput) =>
         request<SyncResult>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/sync`, {

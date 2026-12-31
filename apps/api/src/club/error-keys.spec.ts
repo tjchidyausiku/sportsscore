@@ -100,7 +100,7 @@ describe('club, sports and competitions error keys', () => {
       'scoring.invalidRange',
       'scoring.notFinished',
       'scoring.resultEntered',
-      'scoring.takenOver',
+      'scoring.teamForbidden',
     ]) {
       expect(keys).toContain(k);
     }

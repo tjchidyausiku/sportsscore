@@ -1,5 +1,7 @@
 import type { EventView, FixtureStatus, FixtureView, LineupEntryInput } from './types';
 
+export type SideKey = 'home' | 'away';
+
 export const SIGN_OFF_ROLES = ['HOME_CAPTAIN', 'AWAY_CAPTAIN', 'REFEREE'] as const;
 export type SignOffRole = (typeof SIGN_OFF_ROLES)[number];
 
@@ -31,8 +33,13 @@ export interface PackPlayer {
 export interface ScoringPack {
   fixture: ScoringFixture;
   timezone: string;
-  /** The squads, and anyone else the match already names for the team. */
+  /**
+   * The squads, and anyone else the match already names for the team. Of a side that the user
+   * may not record and does not cover, only those whom the match names.
+   */
   squads: { home: PackPlayer[]; away: PackPlayer[] };
+  /** The sides that the user may record without covering. */
+  mySides: SideKey[];
   state: ScoringState;
 }
 
@@ -72,10 +79,17 @@ export type ScoringOp = { opId: string; at: number } & (
   | { kind: 'signOff'; role: SignOffRole; name: string; homeScore: number; awayScore: number }
 );
 
+/** What one phone at a time has of a match. */
+export type MatchPart = SideKey | 'clock';
+
 export interface SyncInput {
   deviceId: string;
-  /** Take the match from the phone that holds it. */
-  takeOver?: boolean;
+  /**
+   * Taken from another phone, or covered for a team that is not the person's. It works once,
+   * before the operations, and also without any. What the person may not have is left out:
+   * see `state` in the answer. Free sides of one's own and a free clock need no taking.
+   */
+  take?: MatchPart[];
   /** The phone's time when it sent this, in epoch milliseconds. */
   sentAt: number;
   /** At most 100. */
@@ -90,9 +104,18 @@ export interface SyncOpResult {
    * reinstated. Once a clock change, a finish or a sign-off is held, send no later one of
    * these before it; once an event or a void is held, nothing but lineups. Keep an operation
    * with any other outcome too.
+   *
+   * `taken`: another phone has the `part` that the operation needs, and `holderName` is its
+   * user. `forbidden`: the user may not act for the team of `part`, and does not cover for it
+   * (any more). Nothing was stored for these either. Everything about an operation that was
+   * not applied for such a reason (`eventOpId`) must be sent with it or after it, never before.
    */
-  outcome: 'applied' | 'duplicate' | 'rejected' | 'held';
-  /** Why it was rejected: an i18n key. */
+  outcome: 'applied' | 'duplicate' | 'rejected' | 'held' | 'taken' | 'forbidden';
+  /** Of `taken` and `forbidden`; the latter is always about a side. */
+  part?: MatchPart;
+  /** Of `taken`. It may be empty. */
+  holderName?: string;
+  /** Why it was rejected or forbidden: an i18n key. */
   error?: string;
 }
 
@@ -102,8 +125,19 @@ export interface SyncResult {
   state: ScoringState;
 }
 
+/** The phone that records one side. A side keeps its seat when the match is over. */
+export interface Seat {
+  side: SideKey;
+  deviceId: string;
+  /** Of its user. It may be empty. */
+  name: string;
+  /** team: linked to it. neutral: admin or league scorer. covering: stands in for it. */
+  kind: 'team' | 'neutral' | 'covering';
+  doneAt: string | null;
+}
+
 export interface ScoringState {
-  /** Rises with every change of the match, but not when only its holder changes. */
+  /** Rises with every change of the match, also when another phone takes a side or the clock. */
   revision: number;
   status: FixtureStatus;
   /** 0 until the match starts. */
@@ -123,8 +157,12 @@ export interface ScoringState {
    * change the score above, but the result only when the match is finished again.
    */
   officialScore: { home: number; away: number } | null;
-  /** The phone that scores the match. */
-  holder: { deviceId: string; name: string } | null;
+  /** Of the sides that somebody records, home first. */
+  seats: Seat[];
+  /** The phone that runs the clock, until the match is finished. */
+  clockPhone: { deviceId: string; name: string } | null;
+  /** Someone has recorded a side for its team, or covered for it. It stays true. */
+  twoTeam: boolean;
   lineups: { home: LineupEntryInput[]; away: LineupEntryInput[] };
   /** Voided ones included, in seq order. */
   events: EventView[];

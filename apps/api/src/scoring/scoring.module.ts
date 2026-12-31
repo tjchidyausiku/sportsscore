@@ -5,11 +5,12 @@ import { OrgsModule } from '../orgs/orgs.module';
 import { SportsModule } from '../sports/sports.module';
 import { PackService } from './pack.service';
 import { ScoringController } from './scoring.controller';
+import { SeatsService } from './seats';
 import { SyncService } from './sync.service';
 
 @Module({
   imports: [AuthModule, OrgsModule, SportsModule, MatchesModule],
   controllers: [ScoringController],
-  providers: [PackService, SyncService],
+  providers: [PackService, SeatsService, SyncService],
 })
 export class ScoringModule {}

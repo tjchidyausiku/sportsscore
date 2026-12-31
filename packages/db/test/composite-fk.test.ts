@@ -20,6 +20,7 @@ const NEW_MODELS = [
   'StandingsSnapshot',
   'StandingAdjustment',
   'MatchState',
+  'MatchSeat',
   'ScoringOp',
   'MatchSignOff',
   'TeamAssignment',
@@ -221,10 +222,11 @@ describe('same-tenant composite foreign keys', () => {
     expect(code(err)).toBe('P2003');
   });
 
-  it('rejects a match state, scoring op or sign-off on another org fixture (P2003)', async () => {
+  it('rejects a match state, seat, scoring op or sign-off on another org fixture (P2003)', async () => {
     const ref = { organisationId: o1.orgId, fixtureId: o2.fixtureId };
     for (const create of [
       prisma.matchState.create({ data: ref }),
+      prisma.matchSeat.create({ data: { ...ref, side: 'home', deviceId: 'p', kind: 'team' } }),
       prisma.scoringOp.create({ data: { ...ref, opId: 'op-1', kind: 'event' } }),
       prisma.matchSignOff.create({
         data: { ...ref, role: 'REFEREE', name: 'R', signedAt: new Date() },
@@ -232,6 +234,19 @@ describe('same-tenant composite foreign keys', () => {
     ]) {
       expect(code(await rejection(create))).toBe('P2003');
     }
+  });
+
+  it('gives each side of a match one seat (P2002)', async () => {
+    const seat = {
+      organisationId: o1.orgId,
+      fixtureId: o1.fixtureId,
+      deviceId: 'phone',
+      kind: 'neutral',
+    } as const;
+    await prisma.matchSeat.create({ data: { ...seat, side: 'home' } });
+    await prisma.matchSeat.create({ data: { ...seat, side: 'away' } });
+    const again = prisma.matchSeat.create({ data: { ...seat, side: 'away', deviceId: 'other' } });
+    expect(code(await rejection(again))).toBe('P2002');
   });
 
   it('rejects a Fixture whose home and away team are the same (check constraint)', async () => {
@@ -316,6 +331,9 @@ describe('deleting an organisation', () => {
     });
     const scored = { organisationId: orgId, fixtureId: g.fixtureId };
     await prisma.matchState.create({ data: scored });
+    await prisma.matchSeat.create({
+      data: { ...scored, side: 'home', deviceId: 'phone', kind: 'team' },
+    });
     await prisma.scoringOp.create({ data: { ...scored, opId: 'op-1', kind: 'event' } });
     await prisma.matchSignOff.create({
       data: { ...scored, role: 'HOME_CAPTAIN', name: 'C', signedAt: new Date() },
@@ -369,9 +387,10 @@ describe('deleting an organisation', () => {
       prisma.standingsSnapshot.count({ where }),
       prisma.standingAdjustment.count({ where }),
       prisma.matchState.count({ where }),
+      prisma.matchSeat.count({ where }),
       prisma.scoringOp.count({ where }),
       prisma.matchSignOff.count({ where }),
     ]);
-    expect(counts).toEqual(Array(17).fill(0));
+    expect(counts).toEqual(Array(18).fill(0));
   });
 });

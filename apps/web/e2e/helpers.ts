@@ -6,6 +6,7 @@ import {
   type ApiClient,
   type Org,
   type Role,
+  type MatchPart,
   type ScoringOp,
   type SyncResult,
 } from '@ss/sdk';
@@ -124,18 +125,19 @@ export async function memberViaApi(
 
 type OpOf<T> = T extends unknown ? Omit<T, 'opId' | 'at'> & { opId?: string } : never;
 
-/** What the app sends for these actions, from the phone `deviceId`, taking the match over. */
+/** What the app sends for these actions, from the phone `deviceId`. `take`: from another phone. */
 export async function scoreOnPhone(
   { api }: TestUser,
   org: Org,
   fixtureId: string,
   deviceId: string,
   ops: OpOf<ScoringOp>[],
+  take: MatchPart[] = [],
 ): Promise<SyncResult> {
   const now = Date.now();
   const sent = await api.scoring.sync(org.id, fixtureId, {
     deviceId,
-    takeOver: true,
+    take,
     sentAt: now,
     ops: ops.map((op) => ({ opId: randomUUID(), ...op, at: now })),
   });

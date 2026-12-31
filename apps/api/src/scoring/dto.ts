@@ -1,7 +1,7 @@
 import { SignOffRole } from '@ss/db';
-import { IsOptional, IsString, Matches } from 'class-validator';
+import { IsInt, IsOptional, IsString, Matches, Min } from 'class-validator';
 import { z } from 'zod';
-import { NO_CONTROL_CHARS } from '../club/common';
+import { NO_CONTROL_CHARS, QueryInt } from '../club/common';
 import { MAX_CLOCK_MS, MAX_LINEUP, MAX_SIDE_VALUE } from '../matches/dto';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -22,6 +22,15 @@ export class ScoringFixturesQuery {
   @IsString()
   @Matches(DATE, DATE_FORMAT)
   to?: string;
+}
+
+/** `revision`: the one that the phone has. */
+export class ScoringStateQuery {
+  @IsOptional()
+  @QueryInt()
+  @IsInt()
+  @Min(0)
+  revision?: number;
 }
 
 const phoneTime = z.number().int().min(0).max(MAX_PHONE_TIME);
@@ -108,7 +117,10 @@ const operation = z
 export const syncSchema = z
   .object({
     deviceId: z.string().min(1).max(64).regex(NO_CONTROL_CHARS),
-    takeOver: z.boolean().optional(),
+    take: z
+      .array(z.enum(['home', 'away', 'clock']))
+      .max(3)
+      .optional(),
     sentAt: phoneTime,
     ops: z.array(operation).max(MAX_OPS),
   })

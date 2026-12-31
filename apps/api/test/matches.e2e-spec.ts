@@ -851,7 +851,7 @@ describe('Lineups, match events, results and the standings queue', () => {
       }
     });
 
-    it('a team scorer edits no lineup, squad or event, and has no scoring routes yet', async () => {
+    it('a team scorer edits no lineup, squad or event on the web, and opens linked matches to score', async () => {
       const m = await mkMatch();
       const u = await member(['TEAM_SCORER'], [m.homeId]);
       await putLineup(m.fixtureId, m.homeId, [], u).expect(403);
@@ -864,7 +864,7 @@ describe('Lineups, match events, results and the standings queue', () => {
       await http()
         .get(`${base()}/scoring/fixtures/${m.fixtureId}`)
         .set(...as(u))
-        .expect(403);
+        .expect(200);
     });
 
     it('a team scorer reads no date of birth', async () => {

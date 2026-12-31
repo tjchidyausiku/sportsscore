@@ -78,6 +78,9 @@ const PRIVATE_FIELDS = [
   'clientId',
   'deviceId',
   'scorerUserId',
+  'seats',
+  'clockPhone',
+  'twoTeam',
   'passwordHash',
   'email',
   'reason',
@@ -314,6 +317,15 @@ describe('Privacy sweep of the public API', () => {
       data: {
         deviceId: SENTINELS['a scoring phone'],
         scorerUserId: SENTINELS['a scorer’s id'],
+      },
+    });
+    await db.matchSeat.create({
+      data: {
+        ...scored,
+        side: 'home',
+        deviceId: SENTINELS['a scoring phone'],
+        userId: owner.user.id,
+        kind: 'team',
       },
     });
     await db.matchSignOff.create({

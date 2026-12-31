@@ -87,6 +87,7 @@ export function pack(of: ScoringFixture): ScoringPack {
       home: [{ playerId: 'p1', name: 'Tino Banda', shirtNumber: 9, position: null }],
       away: [],
     },
+    mySides: ['home', 'away'],
     state: {
       revision: 0,
       status: of.status,
@@ -100,7 +101,9 @@ export function pack(of: ScoringFixture): ScoringPack {
       awayScore: 0,
       resultSource: null,
       officialScore: null,
-      holder: null,
+      seats: [],
+      clockPhone: null,
+      twoTeam: false,
       lineups: { home: [], away: [] },
       events: [],
       signOffs: [],
@@ -203,7 +206,7 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     },
     /** An admin calls the match off on the website, or reinstates it. */
     setStatus(status: 'POSTPONED' | 'CANCELLED' | 'ABANDONED' | 'SCHEDULED'): void {
-      Object.assign(state, { status, running: false, holder: null });
+      Object.assign(state, { status, running: false, seats: [], clockPhone: null });
       state.revision += 1;
       start.fixture = { ...start.fixture, status };
     },

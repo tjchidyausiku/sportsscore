@@ -6,7 +6,10 @@ import { seenResult } from '../lib/seen-result';
 interface Match {
   status?: string;
   revision?: number;
-  holder?: { deviceId: string; name: string } | null;
+  /** Who runs the clock. */
+  clock?: { deviceId: string; name: string } | null;
+  /** Who records the sides, home first. */
+  seats?: { deviceId: string; name: string }[];
   home?: SideResult | null;
   away?: SideResult | null;
   source?: 'EVENTS' | 'MANUAL' | null;
@@ -25,14 +28,15 @@ const won = { home: { score: 2, tries: 1 }, away: { score: 1, tries: 0 } };
 function run(change: MatchChange, values: Record<string, string>, ...matches: Match[]) {
   const pack = vi.fn();
   for (const match of matches) {
-    const { status = 'LIVE', revision = 1, holder = null, home = null, away = null } = match;
-    const { source = null, signOffs = [], players = false } = match;
+    const { status = 'LIVE', revision = 1, clock = null, home = null, away = null } = match;
+    const { seats = [], source = null, signOffs = [], players = false } = match;
     pack.mockResolvedValueOnce({
       fixture: { homeResult: home, awayResult: away },
       state: {
         status,
         revision,
-        holder,
+        clockPhone: clock,
+        seats,
         resultSource: source,
         signOffs,
         lineups: { home: players ? [{ playerId: 'h1' }] : [], away: [] },
@@ -49,27 +53,46 @@ describe('changeMatch', () => {
   it('makes a change that undoes nothing unseen, based on the match as it was read', async () => {
     const { go, make } = run('save', { seen: NONE }, { revision: 7 });
     expect(await go()).toBeNull();
-    expect(make.mock.calls).toEqual([[{ revision: 7, holder: null }]]);
+    expect(make.mock.calls).toEqual([[{ revision: 7 }]]);
   });
 
   it('asks about the scorer, takes the answer for that scorer only, and hides the phone', async () => {
-    const asked = await run('save', { seen: NONE }, { holder: rudo }).go();
-    expect(asked).toMatchObject({ scorer: 'Rudo', changed: false, seen: NONE });
+    const asked = await run('save', { seen: NONE }, { clock: rudo }).go();
+    expect(asked).toMatchObject({ scorers: ['Rudo'], changed: false, seen: NONE });
     expect(JSON.stringify(asked)).not.toContain('phone-1');
     const answer = { seen: NONE, confirm: asked!.confirm };
-    const agreed = run('save', answer, { holder: rudo, revision: 3 });
+    const agreed = run('save', answer, { clock: rudo, revision: 3 });
     expect(await agreed.go()).toBeNull();
-    expect(agreed.make).toHaveBeenCalledWith({ revision: 3, holder: 'phone-1' });
-    const other = run('save', answer, { holder: farai });
-    expect(await other.go()).toMatchObject({ scorer: 'Farai' });
+    expect(agreed.make).toHaveBeenCalledWith({ revision: 3 });
+    const other = run('save', answer, { clock: farai });
+    expect(await other.go()).toMatchObject({ scorers: ['Farai'] });
     expect(other.make).not.toHaveBeenCalled();
+  });
+
+  it('names each phone once, and asks again when another phone comes in or one goes', async () => {
+    const both = { seats: [rudo, farai], clock: rudo };
+    const asked = await run('save', { seen: NONE }, both).go();
+    expect(asked).toMatchObject({ scorers: ['Rudo', 'Farai'] });
+    const answer = { seen: NONE, confirm: asked!.confirm };
+    expect(await run('save', answer, both).go()).toBeNull();
+    // The same two people, only the clock went from one to the other.
+    expect(await run('save', answer, { ...both, clock: farai }).go()).toBeNull();
+    for (const seats of [[rudo], [rudo, { ...farai, deviceId: 'phone-3' }]]) {
+      expect(await run('save', answer, { ...both, seats }).go()).not.toBeNull();
+    }
+  });
+
+  it('a finished match keeps its seats, and nobody is said to score it', async () => {
+    const done = { status: 'COMPLETED', seats: [rudo, farai] };
+    expect(await run('save', { seen: NONE }, done).go()).toBeNull();
+    expect(await run('clear', { seen: NONE }, done).go()).toMatchObject({ scorers: [] });
   });
 
   it.each(['save', 'clear'] as const)('%s: a missing "seen" was never seen', async (change) => {
     const { confirm } = (await run(change, {}, { status: 'COMPLETED', ...won }).go())!;
     for (const match of [{ status: 'COMPLETED', ...won }, { status: 'SCHEDULED' }]) {
       const { go, make } = run(change, { confirm }, match);
-      expect(await go()).toMatchObject({ changed: true, scorer: null });
+      expect(await go()).toMatchObject({ changed: true, scorers: [] });
       expect(make).not.toHaveBeenCalled();
     }
   });
@@ -101,7 +124,7 @@ describe('changeMatch', () => {
     ] as const)('%s: asks, and names what goes', async (_, match, loses) => {
       const asked = run('save', { seen }, match as Match);
       const question = await asked.go();
-      expect(question).toMatchObject({ scorer: null, changed: false, loses });
+      expect(question).toMatchObject({ scorers: [], changed: false, loses });
       expect(asked.make).not.toHaveBeenCalled();
       expect(JSON.stringify(question)).not.toContain('Ref Dube');
       const agreed = run('save', { seen, confirm: question!.confirm }, match as Match);
@@ -139,24 +162,24 @@ describe('changeMatch', () => {
     const seen = seenResult({ homeResult: won.home, awayResult: won.away });
     const done = { status: 'COMPLETED', ...won };
     const asked = await run('clear', { seen }, done).go();
-    expect(asked).toMatchObject({ scorer: null, changed: false });
+    expect(asked).toMatchObject({ scorers: [], changed: false });
     expect(await run('clear', { seen, confirm: asked!.confirm }, done).go()).toBeNull();
     expect(
-      await run('clear', { seen, confirm: asked!.confirm }, { ...done, holder: rudo }).go(),
-    ).toMatchObject({ scorer: 'Rudo' });
+      await run('clear', { seen, confirm: asked!.confirm }, { ...done, clock: rudo }).go(),
+    ).toMatchObject({ scorers: ['Rudo'] });
     // Saving over a finished match only depends on the result.
-    expect(await run('save', { seen }, { ...done, holder: rudo }).go()).toBeNull();
+    expect(await run('save', { seen }, { ...done, clock: rudo }).go()).toBeNull();
   });
 
   it('abandoning asks only while a phone scores', async () => {
     expect(await run('abandon', {}, { status: 'SCHEDULED' }).go()).toBeNull();
-    expect(await run('abandon', {}, { holder: rudo }).go()).toMatchObject({ scorer: 'Rudo' });
+    expect(await run('abandon', {}, { clock: rudo }).go()).toMatchObject({ scorers: ['Rudo'] });
   });
 
   it('reads and asks again when the match changed between the check and the change', async () => {
-    const { go, make } = run('abandon', {}, { status: 'SCHEDULED' }, { holder: rudo });
+    const { go, make } = run('abandon', {}, { status: 'SCHEDULED' }, { clock: rudo });
     make.mockRejectedValueOnce(raced());
-    expect(await go()).toMatchObject({ scorer: 'Rudo' });
+    expect(await go()).toMatchObject({ scorers: ['Rudo'] });
     expect(make).toHaveBeenCalledTimes(1);
   });
 

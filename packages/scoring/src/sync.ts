@@ -121,7 +121,7 @@ async function request(
   try {
     result = await api.scoring.sync(pack.orgId, fixtureId, {
       deviceId,
-      ...(takeOver ? { takeOver } : {}),
+      ...(takeOver ? { take: ['home', 'away', 'clock'] } : {}),
       sentAt,
       ops,
     });
