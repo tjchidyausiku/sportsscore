@@ -3,7 +3,7 @@ import type { FixtureStatus, ScoringOp } from '@ss/sdk';
 type Kind = ScoringOp['kind'];
 
 /** What an abandoned match does not take: its clock and its end. Actions still count. */
-const ENDING: readonly Kind[] = ['clock', 'finish', 'signOff'];
+const ENDING: readonly Kind[] = ['clock', 'finish', 'signOff', 'done'];
 /** What a postponed or cancelled match does not take: everything but lineups. */
 const SCORING: readonly Kind[] = [...ENDING, 'event', 'void', 'flag', 'withdrawFlag'];
 

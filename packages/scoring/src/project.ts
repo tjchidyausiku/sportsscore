@@ -4,8 +4,8 @@ import {
   type FixtureStatus,
   type LineupEntryInput,
   type ScoringOp,
-  type ScoringState,
   type SideKey,
+  type SignOff,
 } from '@ss/sdk';
 import {
   liveScore,
@@ -32,6 +32,7 @@ import {
   type Flag,
 } from './flags';
 import { isHeld } from './held';
+import { changed, isMade, NOTHING_NEW, recordOf, renewed, type Agreement } from './record';
 import { claimKind, recordsHere, SIDES, sidesOfOp, withoutEffect } from './sides';
 import type { ClockState, LocalEvent, LocalMatch, Problem, StoredPack, ThisPhone } from './types';
 
@@ -66,17 +67,12 @@ interface MatchEvent {
 }
 
 /** The match while operations are applied to it. Each one gives a new match or, refused, the same. */
-interface Match {
-  status: FixtureStatus;
-  resultSource: ScoringState['resultSource'];
-  official: ScoringState['officialScore'];
+interface Match extends Agreement {
   clock: ClockState;
   lineups: Record<SideKey, LineupEntryInput[]>;
   events: MatchEvent[];
-  signOffs: ScoringState['signOffs'];
   flags: Flag[];
-  /** Someone records a side for its team, or covers for it. */
-  twoTeam: boolean;
+  done: ReadonlySet<SideKey>;
   /** The sides that this phone has. */
   here: ReadonlySet<SideKey>;
   /** Corrections that have no effect because someone else had removed the event, by `opId`. */
@@ -205,7 +201,7 @@ function setLineup(ctx: Context, m: Match, op: Op<'lineup'>): Match {
         (a.shirtNumber ?? Number.MAX_VALUE) - (b.shirtNumber ?? Number.MAX_VALUE) ||
         (a.playerId < b.playerId ? -1 : 1),
     );
-  return { ...m, lineups: { ...m.lineups, [side]: entries }, signOffs: [] };
+  return changed({ ...m, lineups: { ...m.lineups, [side]: entries } });
 }
 
 function setClock({ def }: Context, m: Match, op: Op<'clock'>): Match {
@@ -253,13 +249,12 @@ function logEvent(ctx: Context, m: Match, op: Op<'event'>): Match {
     voided: false,
     sent: false,
   };
-  return {
+  return changed({
     ...m,
     status: m.status === 'SCHEDULED' ? 'LIVE' : m.status,
     events: [...m.events, event],
-    signOffs: [],
     flags: op.answers === undefined ? m.flags : settleAnswered(m.flags, op.answers, side),
-  };
+  });
 }
 
 const findEvent = (m: Match, { eventId, eventOpId }: EventRef): MatchEvent | undefined =>
@@ -272,12 +267,8 @@ function voidEvent(m: Match, op: Op<'void'>): Match {
   if (!isPlayable(m.status) || !target) return m;
   const change = target.voided ? { gone: true } : { voided: true };
   const events = m.events.map((e) => (e === target ? { ...e, ...change } : e));
-  return {
-    ...m,
-    events,
-    signOffs: target.voided ? m.signOffs : [],
-    flags: settleAbout(m.flags, target),
-  };
+  const next = { ...m, events, flags: settleAbout(m.flags, target) };
+  return target.voided ? next : changed(next);
 }
 
 const otherSide = (side: SideKey): SideKey => (side === 'home' ? 'away' : 'home');
@@ -297,7 +288,10 @@ function raiseFlag(ctx: Context, m: Match, op: Op<'flag'>): Match {
   const entry = about ? findEvent(m, about) : null;
   if (entry === undefined || entry?.side === side) return m;
   const flags = raise(m.flags, op, entry);
-  return flags ? { ...m, flags } : m;
+  if (!flags) return m;
+  // A confirmed result with an open disagreement would be a contradiction.
+  const isNew = flags.some((f) => f.opId === op.opId && f.outcome === 'open');
+  return { ...m, flags, ...(isNew && m.agreed ? { agreed: null, signOffs: [] } : {}) };
 }
 
 function withdrawFlag(m: Match, op: Op<'withdrawFlag'>): Match {
@@ -305,8 +299,15 @@ function withdrawFlag(m: Match, op: Op<'withdrawFlag'>): Match {
   return flags ? { ...m, flags } : m;
 }
 
+function sayDone(ctx: Context, m: Match, { side }: Op<'done'>): Match {
+  if (!SIDES.includes(side) || m.done.has(side)) return m;
+  return m.twoTeam || ctx.isOfTeam(side) ? { ...m, done: new Set(m.done).add(side) } : m;
+}
+
 function finish({ def }: Context, m: Match, op: Op<'finish'>): Match {
   if (finishProblem(def, m) !== null) return m;
+  // It has this result already, and perhaps the signatures of the teams.
+  if (m.twoTeam && isMade(m) && !m.stale && !m.isChanged) return m;
   const { summary } = resultOf(def, m);
   const elapsedMs = elapsedAt(m.clock, op.at);
   return {
@@ -316,6 +317,9 @@ function finish({ def }: Context, m: Match, op: Op<'finish'>): Match {
     official: summary ? { home: summary.home.score, away: summary.away.score } : null,
     clock: { ...m.clock, running: false, elapsedMs, anchorAt: op.at },
     signOffs: [],
+    agreed: null,
+    hash: null,
+    ...NOTHING_NEW,
   };
 }
 
@@ -327,16 +331,21 @@ export function isSignOffName(name: string): boolean {
 
 function signOff({ serverAheadMs }: Context, m: Match, op: Op<'signOff'>): Match {
   const name = String(op.name ?? '').trim();
-  if (m.status !== 'COMPLETED' || !SIGN_OFF_ROLES.includes(op.role)) return m;
+  // The teams sign with their accounts, once the server has everything.
+  if (m.twoTeam || m.status !== 'COMPLETED' || !SIGN_OFF_ROLES.includes(op.role)) return m;
   if (!isSignOffName(name)) return m;
   if (m.official?.home !== op.homeScore || m.official.away !== op.awayScore) return m;
-  const signed = {
+  const signed: SignOff = {
     role: op.role,
+    method: 'typed',
     name,
+    userId: null,
+    reason: null,
     signedAt: new Date(op.at + serverAheadMs).toISOString(),
   };
+  const order = ({ role }: SignOff) => (SIGN_OFF_ROLES as readonly string[]).indexOf(role);
   const signOffs = [...m.signOffs.filter((s) => s.role !== op.role), signed].sort(
-    (a, b) => SIGN_OFF_ROLES.indexOf(a.role) - SIGN_OFF_ROLES.indexOf(b.role),
+    (a, b) => order(a) - order(b),
   );
   return { ...m, signOffs };
 }
@@ -356,6 +365,8 @@ function apply(ctx: Context, m: Match, op: ScoringOp): Match {
       return raiseFlag(ctx, m, op);
     case 'withdrawFlag':
       return withdrawFlag(m, op);
+    case 'done':
+      return sayDone(ctx, m, op);
     case 'finish':
       return finish(ctx, m, op);
     case 'signOff':
@@ -423,7 +434,7 @@ export function project(
     state.status,
     counting.filter((op) => op.kind !== 'signOff'),
   );
-  const start: Match = {
+  let start: Match = {
     // What an admin's "Reinstate" makes of it.
     status: goesOn ? 'SCHEDULED' : state.status,
     resultSource: state.resultSource,
@@ -451,7 +462,16 @@ export function project(
       sent: true,
     })),
     signOffs: state.signOffs,
+    agreed:
+      state.verification === 'confirmed' || state.verification === 'league'
+        ? state.verification
+        : null,
+    hash: state.recordHash,
+    isChanged: false,
+    stale: state.resultStale,
+    resultProblem: state.resultProblem,
     flags: [],
+    done: new Set(state.seats.flatMap((s) => (s.doneAt === null ? [] : [s.side]))),
     twoTeam: state.twoTeam,
     here: new Set(state.seats.flatMap((s) => (s.deviceId === phone?.deviceId ? [s.side] : []))),
     removed: new Set(refused.flatMap((p) => (p.error === EVENT_REMOVED ? [p.op.opId] : []))),
@@ -467,22 +487,35 @@ export function project(
       counting.some((op) => own.has(op.opId) && sidesOf(op).includes(side)),
   );
   start.here = new Set([...start.here, ...covered]);
-  start.twoTeam ||= covered.length > 0;
-  const m = counting.reduce((match, op) => {
+  if (covered.length > 0 && !start.twoTeam) start = changed({ ...start, twoTeam: true });
+  const isElsewhere = (side: SideKey) =>
+    state.seats.some((s) => s.side === side && phone && s.deviceId !== phone.deviceId);
+  const all = counting.reduce((match, op) => {
     const next = apply(ctx, match, op);
     // A lineup takes no seat.
     if (next === match || op.kind === 'lineup') return next;
     // What the phone has from then on. Whether another user of it is of the team is not known.
     const sides = sidesOf(op);
-    return {
+    // A phone that gets a side from another one has not said that it is done.
+    const moved = sides.filter((side) => !match.here.has(side) && isElsewhere(side));
+    const isDone = (side: SideKey) => !moved.includes(side) || op.kind === 'done';
+    const taken = {
       ...next,
       here: new Set([...next.here, ...sides]),
-      twoTeam: next.twoTeam || (own.has(op.opId) && sides.some(ctx.isOfTeam)),
+      done: new Set([...next.done].filter(isDone)),
     };
+    const joins = !next.twoTeam && own.has(op.opId) && sides.some(ctx.isOfTeam);
+    // The names typed on one phone agreed to another way of recording.
+    return joins ? changed({ ...taken, twoTeam: true }) : taken;
   }, start);
+  const m = renewed(all, () => {
+    const { summary, error = null } = resultOf(def, all);
+    return summary && error === null
+      ? { home: summary.home.score, away: summary.away.score }
+      : { error: error ?? 'results.invalid' };
+  });
 
   const inputs = m.events.map(toInput);
-  const finished = m.status === 'COMPLETED' && m.resultSource === 'EVENTS';
   const isMine = (side: SideKey) => !phone || recordsHere(pack, phone, side);
   const flagsFor = ({ here, twoTeam }: Match): SideKey | null => {
     const has = (side: SideKey) => here.has(side) || isMine(side);
@@ -500,9 +533,12 @@ export function project(
       .filter((e) => !e.voided)
       .map((e) => toLocalEvent(def, e, isMine(e.side)))
       .sort((a, b) => a.period - b.period || a.clockMs - b.clockMs || a.seq - b.seq),
-    summary: finished ? (resultOf(def, m).summary ?? null) : null,
+    summary: isMade(m) ? (resultOf(def, m).summary ?? null) : null,
     problem: finishProblem(def, m),
     signOffs: m.signOffs,
+    twoTeam: m.twoTeam,
+    done: SIDES.filter((side) => m.done.has(side)),
+    record: recordOf(m),
     flags: m.flags.map(({ also: _, ...flag }) => flag),
     flagsFor: phone ? flagsFor(m) : null,
     seats: state.seats,

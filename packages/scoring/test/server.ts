@@ -25,7 +25,8 @@ type Refusal = Pick<SyncOpResult, 'part' | 'holderName' | 'error'> & {
 type Rights = { all?: boolean; linked?: SideKey[] };
 
 const SIDES = ['home', 'away'] as const;
-const ENDING = ['clock', 'finish', 'signOff'];
+const ENDING = ['clock', 'finish', 'signOff', 'done'];
+const CHANGING = ['lineup', 'event', 'void', 'flag', 'finish'];
 const SCORING = [...ENDING, 'event', 'void', 'flag', 'withdrawFlag'];
 export const EVENT_NOT_FOUND = 'results.eventNotFound';
 export const EVENT_REMOVED = 'scoring.eventRemoved';
@@ -81,6 +82,9 @@ export class FakeServer {
   readonly flags: (MatchFlag & { also: string[] })[] = [];
   /** Actions that an admin removed, by the id of the phone. */
   readonly overruled = new Set<string>();
+  readonly done = new Set<SideKey>();
+  /** An admin has confirmed the result. */
+  league = false;
   private twoTeam = false;
   /** Every time that a phone got a side which another phone had. */
   readonly moves: { side: SideKey; from: Seat['kind']; to: Seat['kind']; deviceId: string }[] = [];
@@ -148,16 +152,23 @@ export class FakeServer {
         const seat = this.seats.get(side);
         if (!seat) return [];
         const { deviceId, userId, kind } = seat;
-        return [{ side, deviceId, name: userId, kind, doneAt: null }];
+        const doneAt = this.done.has(side) ? iso(SERVER_NOW) : null;
+        return [{ side, deviceId, name: userId, kind, doneAt }];
       }),
       clockPhone: this.clockPhone && {
         deviceId: this.clockPhone.deviceId,
         name: this.clockPhone.userId,
       },
       twoTeam: this.twoTeam,
+      verification: this.verification(),
       flags: this.flags.map(({ also: _, ...f }) => ({ ...f })),
       ...(this.typed ? TYPED : {}),
     });
+  }
+
+  private verification(): ScoringState['verification'] {
+    if (this.status !== 'COMPLETED' || !this.official || this.typed || !this.twoTeam) return null;
+    return this.league ? 'league' : 'provisional';
   }
 
   private mayRecord(userId: string, side: SideKey): boolean {
@@ -181,6 +192,7 @@ export class FakeServer {
     this.seats.set(part, { deviceId, userId, kind });
     this.twoTeam ||= kind !== 'neutral';
     if (seat && seat.deviceId !== deviceId) {
+      this.done.delete(part);
       this.moves.push({ side: part, from: seat.kind, to: kind, deviceId });
     }
     return seat?.deviceId !== deviceId || seat.userId !== userId || seat.kind !== kind;
@@ -222,6 +234,11 @@ export class FakeServer {
       if (changed.includes(true)) this.revision += 1;
     }
     const results = this.answerAll(request);
+    // The result of two teams follows the entries.
+    if (this.verification() !== null) {
+      const { homeScore: home, awayScore: away } = this.state();
+      this.official = { home, away };
+    }
     const answer = { results, state: this.state() };
     await this.afterApply?.();
     return answer;
@@ -256,6 +273,10 @@ export class FakeServer {
         refused.set(opId, refusal);
         return { opId, ...refusal };
       }
+      const mayType = this.rights.get(userId)?.all ?? !this.rights.has(userId);
+      if (op.kind === 'signOff' && !this.twoTeam && !mayType) {
+        return { opId, outcome: 'held' };
+      }
       const error = this.rejects.get(opId) ?? this.rule(op) ?? this.broken(op, deviceId, userId);
       this.answers.set(opId, error);
       if (error !== null) return { opId, outcome: 'rejected', error };
@@ -268,9 +289,10 @@ export class FakeServer {
         this.revision += 1;
       }
       if (op.kind === 'clock') this.claim('clock', deviceId, userId);
-      if (isFlag || op.kind === 'event' || op.kind === 'void') {
+      if (isFlag || op.kind === 'event' || op.kind === 'void' || op.kind === 'done') {
         for (const side of sides) this.claim(side, deviceId, userId);
       }
+      if (op.kind === 'done') this.done.add(op.side);
       return { opId, outcome: 'applied' };
     });
   }
@@ -284,7 +306,7 @@ export class FakeServer {
     this.flags.find((f) => f.opId === opId || f.also.includes(opId));
 
   private sidesOf(op: ScoringOp, before: ScoringOp[]): SideKey[] {
-    if (op.kind === 'flag') return [op.side];
+    if (op.kind === 'flag' || op.kind === 'done') return [op.side];
     if (op.kind === 'withdrawFlag') {
       const raised = before.find((o) => o.opId === op.flagOpId);
       const side =
@@ -337,7 +359,15 @@ export class FakeServer {
 
   /** The rule that the operation breaks, whenever it is sent. */
   private broken(op: ScoringOp, deviceId: string, userId: string): string | null {
+    const { all = false } = this.rights.get(userId) ?? { all: true };
+    if (this.verification() === 'league' && !all && CHANGING.includes(op.kind)) {
+      return 'scoring.finished';
+    }
     if (op.kind === 'withdrawFlag') return this.flagOf(op.flagOpId) ? null : FLAG_NOT_FOUND;
+    if (op.kind === 'signOff' && this.twoTeam) return 'scoring.signOnline';
+    if (op.kind === 'done' && !this.twoTeam && this.kindOf(op.side, userId) === 'neutral') {
+      return 'scoring.flagNotTwoTeam';
+    }
     if (op.kind === 'flag') {
       if (!this.twoTeam && this.kindOf(op.side, userId) === 'neutral') {
         return 'scoring.flagNotTwoTeam';

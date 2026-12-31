@@ -49,7 +49,7 @@ function sideOfRef(match: Match, ref: EventRef, ops: readonly ScoringOp[]): Side
  */
 export function sidesOfOp(match: Match, op: ScoringOp, ops: readonly ScoringOp[]): SideKey[] {
   // The entry that it is about is the other team's, and stays as it is.
-  if (op.kind === 'flag') return [op.side];
+  if (op.kind === 'flag' || op.kind === 'done') return [op.side];
   if (op.kind === 'withdrawFlag') {
     const { flagOpId } = op;
     const known = match.state.flags.find((f) => f.opId === flagOpId);
@@ -100,26 +100,39 @@ export function withDependents(
   return found;
 }
 
+/** Whose entries are not complete without this. Nobody here may know what it is about. */
+const sidesLeft = (op: ScoringOp, sides: readonly SideKey[]): readonly SideKey[] =>
+  sides.length > 0 || needsClock(op) || op.kind === 'signOff' ? sides : SIDES;
+
 /**
  * The next request: the oldest of `own` that may go now. The server knows what an operation is
  * about only from the same request or once it has it. So one about an event or a flag that still
  * waits on this phone (`waiting`, whoever logged it) goes only behind that one. And a void goes
  * along with its correction: between two requests another phone could take the side, and the
  * event would be gone with nothing in its place.
+ *
+ * `done` says that all of its side has arrived: it goes only when nothing of that side that was
+ * logged before it stays here. `sidesOf`: see `sidesOfOp`.
  */
 export function nextBatch(
   own: readonly ScoringOp[],
   waiting: ReadonlySet<string>,
   aside: ReadonlySet<string>,
   limit: number,
+  sidesOf: (op: ScoringOp) => readonly SideKey[],
 ): ScoringOp[] {
   const batch: ScoringOp[] = [];
+  const left = new Set<SideKey>();
   const going = new Set<string>();
   for (const op of own) {
     if (batch.length === limit) break;
     const about = aboutOp(op);
     const early = about !== undefined && waiting.has(about) && !going.has(about);
-    if (early || aside.has(op.opId)) continue;
+    const isEarly = early || (op.kind === 'done' && left.has(op.side));
+    if (isEarly || aside.has(op.opId)) {
+      for (const side of sidesLeft(op, sidesOf(op))) left.add(side);
+      continue;
+    }
     batch.push(op);
     going.add(op.opId);
   }
@@ -172,6 +185,9 @@ function takesFromOther(
   return !seat || seat.deviceId === deviceId || kind === 'lineup' || seat.kind === 'covering';
 }
 
+/** What changes the match, or says that it should be. */
+const CHANGING: readonly ScoringOp['kind'][] = ['lineup', 'event', 'void', 'flag', 'finish'];
+
 /** The operations that the server would not take from this phone as things are, by id. */
 export function withoutEffect(
   match: OwnMatch,
@@ -182,7 +198,10 @@ export function withoutEffect(
   const { clockPhone } = match.state;
   const otherClock = clockPhone !== null && clockPhone.deviceId !== phone.deviceId;
   const own = new Set(phone.own.map((op) => op.opId));
+  // Once an admin has confirmed the result, only admins and neutral scorers change the match.
+  const isSettled = match.state.verification === 'league' && match.mySides.length < SIDES.length;
   return withDependents(pending, (op) => {
+    if (isSettled && own.has(op.opId) && CHANGING.includes(op.kind)) return true;
     if (needsClock(op)) return otherClock;
     const mayGo = own.has(op.opId) ? takes : takesFromOther;
     return sidesOfOp(match, op, known).some((side) => !mayGo(match, phone, side, op.kind));

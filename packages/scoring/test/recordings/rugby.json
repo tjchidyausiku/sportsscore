@@ -46,6 +46,10 @@
       "awayScore": 0,
       "resultSource": null,
       "officialScore": null,
+      "resultStale": false,
+      "resultProblem": null,
+      "recordHash": null,
+      "verification": null,
       "seats": [],
       "clockPhone": null,
       "twoTeam": false,
@@ -107,6 +111,10 @@
         "awayScore": 0,
         "resultSource": null,
         "officialScore": null,
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [
           {
             "side": "home",
@@ -231,6 +239,10 @@
         "awayScore": 7,
         "resultSource": null,
         "officialScore": null,
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [
           {
             "side": "home",
@@ -415,6 +427,10 @@
         "awayScore": 7,
         "resultSource": "EVENTS",
         "officialScore": { "home": 10, "away": 7 },
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": "onePhone",
         "seats": [
           {
             "side": "home",
@@ -559,7 +575,14 @@
           }
         ],
         "signOffs": [
-          { "role": "REFEREE", "name": "Referee", "signedAt": "2027-04-03T14:34:00.000Z" }
+          {
+            "role": "REFEREE",
+            "method": "typed",
+            "name": "Referee",
+            "userId": null,
+            "reason": null,
+            "signedAt": "2027-04-03T14:34:00.000Z"
+          }
         ],
         "flags": []
       }

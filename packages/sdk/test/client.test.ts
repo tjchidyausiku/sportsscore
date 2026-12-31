@@ -753,6 +753,27 @@ describe('resource groups', () => {
         `${base}/scoring/fixtures/f1/flags/g%2F1/decision`,
         { outcome: 'dismissed' },
       ],
+      [
+        'scoring.sign',
+        () => api.scoring.sign('o1', 'f/1', { side: 'home', recordHash: 'abc' }),
+        'POST',
+        `${base}/scoring/fixtures/f%2F1/sign`,
+        { side: 'home', recordHash: 'abc' },
+      ],
+      [
+        'scoring.confirm',
+        () => api.scoring.confirm('o1', 'f/1', { reason: 'Seen', recordHash: 'abc' }),
+        'POST',
+        `${base}/scoring/fixtures/f%2F1/confirm`,
+        { reason: 'Seen', recordHash: 'abc' },
+      ],
+      [
+        'scoring.waiting',
+        () => api.scoring.waiting('o1'),
+        'GET',
+        `${base}/scoring/waiting`,
+        undefined,
+      ],
     ];
     for (const [name, call, method, url, body] of table) {
       calls.length = 0;

@@ -1,13 +1,14 @@
 import {
   ApiError,
   type ApiClient,
+  type FixtureStatus,
   type MatchPart,
   type ScoringOp,
   type SideKey,
   type SyncOpResult,
   type SyncResult,
 } from '@ss/sdk';
-import { behind } from './held';
+import { behind, isHeld } from './held';
 import {
   isRefused,
   needsClock,
@@ -148,7 +149,7 @@ async function send(input: SyncMatchInput, run: Run, end: () => void): Promise<S
       // The server has these, although its answer never came.
       for (const { clientId } of pack.state.events) if (clientId !== null) waiting.delete(clientId);
       for (const { opId } of pack.state.flags) waiting.delete(opId);
-      const ops = nextBatch(own, waiting, aside, single > 0 ? 1 : MAX_BATCH);
+      const ops = nextBatch(own, waiting, aside, single > 0 ? 1 : MAX_BATCH, sidesOf);
       if (ops.length === 0 && !asks) return outcomeOf(run, own);
 
       const covered = toCover(run, pack, chosen, ops.flatMap(sidesOf));
@@ -259,7 +260,7 @@ async function request(
   await store.settle(fixtureId, result.results, result.state, answeredAt);
   for (const op of ops) {
     const answer = result.results.find((r) => r.opId === op.opId);
-    setAside(run, op, answer, sidesOfOp(pack, op, ops)[0]);
+    setAside(run, op, answer, sidesOfOp(pack, op, ops)[0], result.state.status);
   }
   return 'settled';
 }
@@ -270,6 +271,7 @@ function setAside(
   op: ScoringOp,
   answer: SyncOpResult | undefined,
   side: SideKey | undefined,
+  status: FixtureStatus,
 ): void {
   switch (answer?.outcome) {
     case 'applied':
@@ -278,6 +280,8 @@ function setAside(
       return;
     case 'held':
       run.aside.set(op.opId, 'held');
+      // For want of a right, and not of a match: nothing else has to wait for that.
+      if (op.kind === 'signOff' && !isHeld(status, [op])) return;
       for (const later of behind(op.kind)) run.behind.add(later);
       return;
     case 'taken':

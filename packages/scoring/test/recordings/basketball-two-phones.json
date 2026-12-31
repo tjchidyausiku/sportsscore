@@ -379,6 +379,10 @@
             "awayScore": 0,
             "resultSource": null,
             "officialScore": null,
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": null,
+            "verification": null,
             "seats": [],
             "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
             "twoTeam": false,
@@ -411,6 +415,10 @@
             "awayScore": 0,
             "resultSource": null,
             "officialScore": null,
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": null,
+            "verification": null,
             "seats": [],
             "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
             "twoTeam": false,
@@ -455,6 +463,10 @@
             "awayScore": 0,
             "resultSource": null,
             "officialScore": null,
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": null,
+            "verification": null,
             "seats": [
               {
                 "side": "home",
@@ -563,6 +575,10 @@
             "awayScore": 0,
             "resultSource": null,
             "officialScore": null,
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": null,
+            "verification": null,
             "seats": [
               {
                 "side": "home",
@@ -694,6 +710,10 @@
             "awayScore": 0,
             "resultSource": "EVENTS",
             "officialScore": { "home": 6, "away": 0 },
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": "record-hash",
+            "verification": "provisional",
             "seats": [
               {
                 "side": "home",
@@ -810,7 +830,7 @@
             { "opId": "00000000-0000-4000-8000-000000000014", "outcome": "applied" }
           ],
           "state": {
-            "revision": 21,
+            "revision": 22,
             "status": "COMPLETED",
             "period": 4,
             "running": false,
@@ -821,7 +841,11 @@
             "homeScore": 6,
             "awayScore": 2,
             "resultSource": "EVENTS",
-            "officialScore": { "home": 6, "away": 0 },
+            "officialScore": { "home": 6, "away": 2 },
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": "record-hash",
+            "verification": "provisional",
             "seats": [
               {
                 "side": "home",
@@ -977,7 +1001,7 @@
             { "opId": "00000000-0000-4000-8000-000000000016", "outcome": "applied" }
           ],
           "state": {
-            "revision": 24,
+            "revision": 26,
             "status": "COMPLETED",
             "period": 4,
             "running": false,
@@ -988,7 +1012,11 @@
             "homeScore": 6,
             "awayScore": 4,
             "resultSource": "EVENTS",
-            "officialScore": { "home": 6, "away": 0 },
+            "officialScore": { "home": 6, "away": 4 },
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": "record-hash",
+            "verification": "provisional",
             "seats": [
               {
                 "side": "home",
@@ -1175,7 +1203,7 @@
             { "opId": "00000000-0000-4000-8000-000000000026", "outcome": "applied" }
           ],
           "state": {
-            "revision": 26,
+            "revision": 29,
             "status": "COMPLETED",
             "period": 4,
             "running": false,
@@ -1186,7 +1214,11 @@
             "homeScore": 6,
             "awayScore": 4,
             "resultSource": "EVENTS",
-            "officialScore": { "home": 6, "away": 0 },
+            "officialScore": { "home": 6, "away": 4 },
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": "record-hash",
+            "verification": "provisional",
             "seats": [
               {
                 "side": "home",
@@ -1394,18 +1426,22 @@
             { "opId": "00000000-0000-4000-8000-000000000027", "outcome": "applied" }
           ],
           "state": {
-            "revision": 32,
+            "revision": 34,
             "status": "COMPLETED",
             "period": 4,
             "running": false,
             "periodEnded": true,
             "elapsedMs": 600000,
             "serverNow": "2027-04-03T14:16:00.000Z",
-            "anchorAt": "2027-04-03T14:15:00.000Z",
+            "anchorAt": "2027-04-03T13:56:00.000Z",
             "homeScore": 6,
             "awayScore": 4,
             "resultSource": "EVENTS",
             "officialScore": { "home": 6, "away": 4 },
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": "record-hash",
+            "verification": "provisional",
             "seats": [
               {
                 "side": "home",
@@ -1653,18 +1689,22 @@
             { "opId": "00000000-0000-4000-8000-000000000035", "outcome": "applied" }
           ],
           "state": {
-            "revision": 34,
+            "revision": 37,
             "status": "COMPLETED",
             "period": 4,
             "running": false,
             "periodEnded": true,
             "elapsedMs": 600000,
             "serverNow": "2027-04-03T14:19:00.000Z",
-            "anchorAt": "2027-04-03T14:15:00.000Z",
+            "anchorAt": "2027-04-03T13:56:00.000Z",
             "homeScore": 6,
             "awayScore": 4,
             "resultSource": "EVENTS",
             "officialScore": { "home": 6, "away": 4 },
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": "record-hash",
+            "verification": "provisional",
             "seats": [
               {
                 "side": "home",
@@ -1925,18 +1965,22 @@
           "sentAt": 1806772920000,
           "results": [{ "opId": "00000000-0000-4000-8000-000000000036", "outcome": "applied" }],
           "state": {
-            "revision": 35,
+            "revision": 37,
             "status": "COMPLETED",
             "period": 4,
             "running": false,
             "periodEnded": true,
             "elapsedMs": 600000,
             "serverNow": "2027-04-03T14:22:00.000Z",
-            "anchorAt": "2027-04-03T14:21:00.000Z",
+            "anchorAt": "2027-04-03T13:56:00.000Z",
             "homeScore": 6,
             "awayScore": 4,
             "resultSource": "EVENTS",
             "officialScore": { "home": 6, "away": 4 },
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": "record-hash",
+            "verification": "provisional",
             "seats": [
               {
                 "side": "home",
@@ -2237,6 +2281,10 @@
             "awayScore": 0,
             "resultSource": null,
             "officialScore": null,
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": null,
+            "verification": null,
             "seats": [],
             "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
             "twoTeam": false,
@@ -2269,6 +2317,10 @@
             "awayScore": 0,
             "resultSource": null,
             "officialScore": null,
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": null,
+            "verification": null,
             "seats": [],
             "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
             "twoTeam": false,
@@ -2308,6 +2360,10 @@
             "awayScore": 2,
             "resultSource": null,
             "officialScore": null,
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": null,
+            "verification": null,
             "seats": [
               {
                 "side": "away",
@@ -2388,6 +2444,10 @@
             "awayScore": 4,
             "resultSource": null,
             "officialScore": null,
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": null,
+            "verification": null,
             "seats": [
               {
                 "side": "away",
@@ -2505,6 +2565,10 @@
             "awayScore": 4,
             "resultSource": null,
             "officialScore": null,
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": null,
+            "verification": null,
             "seats": [
               {
                 "side": "home",
@@ -2684,6 +2748,10 @@
             "awayScore": 4,
             "resultSource": null,
             "officialScore": null,
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": null,
+            "verification": null,
             "seats": [
               {
                 "side": "home",
@@ -2882,6 +2950,10 @@
             "awayScore": 4,
             "resultSource": null,
             "officialScore": null,
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": null,
+            "verification": null,
             "seats": [
               {
                 "side": "home",
@@ -3100,6 +3172,10 @@
             "awayScore": 4,
             "resultSource": "EVENTS",
             "officialScore": { "home": 6, "away": 4 },
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": "record-hash",
+            "verification": "provisional",
             "seats": [
               {
                 "side": "home",
@@ -3307,18 +3383,22 @@
             { "opId": "00000000-0000-4000-8000-000000000027", "outcome": "applied" }
           ],
           "state": {
-            "revision": 32,
+            "revision": 31,
             "status": "COMPLETED",
             "period": 4,
             "running": false,
             "periodEnded": true,
             "elapsedMs": 600000,
             "serverNow": "2027-04-03T14:16:00.000Z",
-            "anchorAt": "2027-04-03T14:15:00.000Z",
+            "anchorAt": "2027-04-03T13:56:00.000Z",
             "homeScore": 6,
             "awayScore": 4,
             "resultSource": "EVENTS",
             "officialScore": { "home": 6, "away": 4 },
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": "record-hash",
+            "verification": "provisional",
             "seats": [
               {
                 "side": "home",
@@ -3573,11 +3653,15 @@
             "periodEnded": true,
             "elapsedMs": 600000,
             "serverNow": "2027-04-03T14:19:00.000Z",
-            "anchorAt": "2027-04-03T14:15:00.000Z",
+            "anchorAt": "2027-04-03T13:56:00.000Z",
             "homeScore": 6,
             "awayScore": 4,
             "resultSource": "EVENTS",
             "officialScore": { "home": 6, "away": 4 },
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": "record-hash",
+            "verification": "provisional",
             "seats": [
               {
                 "side": "home",
@@ -3838,18 +3922,22 @@
           "sentAt": 1806772920000,
           "results": [{ "opId": "00000000-0000-4000-8000-000000000036", "outcome": "applied" }],
           "state": {
-            "revision": 35,
+            "revision": 34,
             "status": "COMPLETED",
             "period": 4,
             "running": false,
             "periodEnded": true,
             "elapsedMs": 600000,
             "serverNow": "2027-04-03T14:22:00.000Z",
-            "anchorAt": "2027-04-03T14:21:00.000Z",
+            "anchorAt": "2027-04-03T13:56:00.000Z",
             "homeScore": 6,
             "awayScore": 4,
             "resultSource": "EVENTS",
             "officialScore": { "home": 6, "away": 4 },
+            "resultStale": false,
+            "resultProblem": null,
+            "recordHash": "record-hash",
+            "verification": "provisional",
             "seats": [
               {
                 "side": "home",
@@ -4170,6 +4258,10 @@
         "awayScore": 0,
         "resultSource": null,
         "officialScore": null,
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [],
         "clockPhone": null,
         "twoTeam": false,
@@ -4220,6 +4312,10 @@
         "awayScore": 0,
         "resultSource": null,
         "officialScore": null,
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [],
         "clockPhone": null,
         "twoTeam": false,

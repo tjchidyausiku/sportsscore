@@ -68,14 +68,17 @@ import type {
 } from './types';
 
 import type {
+  ConfirmInput,
   FlagDecisionInput,
   MatchFlag,
   ScoringFixture,
   ScoringFixturesQuery,
   ScoringPack,
   ScoringState,
+  SignInput,
   SyncInput,
   SyncResult,
+  WaitingMatches,
 } from './scoring';
 
 export { ApiError, type FetchInit, type FetchLike, type FetchResponseLike } from './http';
@@ -435,6 +438,25 @@ export function createApiClient(options: ApiClientOptions) {
           `${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/flags/${seg(flagId)}/decision`,
           { method: 'POST', body: input },
         ),
+      /**
+       * Signs for a team that the user is linked to, and gives the state from then on. 409:
+       * `scoring.recordChanged` when the match is no longer the one with this hash,
+       * `scoring.flagsOpen`, `scoring.notDone`, or `scoring.sameSigner` for whoever signed for
+       * the other team. Do not repeat it unasked: `state` tells whether the signature is there.
+       */
+      sign: (orgId: string, fixtureId: string, input: SignInput) =>
+        request<ScoringState>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/sign`, {
+          method: 'POST',
+          body: input,
+        }),
+      /** For admins: confirms the result in place of the teams. The same errors, without `notDone`. */
+      confirm: (orgId: string, fixtureId: string, input: ConfirmInput) =>
+        request<ScoringState>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/confirm`, {
+          method: 'POST',
+          body: input,
+        }),
+      /** For admins: the matches whose result nobody has confirmed. */
+      waiting: (orgId: string) => request<WaitingMatches>(`${org(orgId)}/scoring/waiting`),
     },
     standings: {
       get: (orgId: string, divisionId: string) =>

@@ -47,6 +47,10 @@
       "awayScore": 0,
       "resultSource": null,
       "officialScore": null,
+      "resultStale": false,
+      "resultProblem": null,
+      "recordHash": null,
+      "verification": null,
       "seats": [],
       "clockPhone": null,
       "twoTeam": false,
@@ -132,6 +136,10 @@
         "awayScore": 1,
         "resultSource": null,
         "officialScore": null,
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [
           {
             "side": "home",
@@ -299,6 +307,10 @@
         "awayScore": 1,
         "resultSource": null,
         "officialScore": null,
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [
           {
             "side": "home",
@@ -514,6 +526,10 @@
         "awayScore": 1,
         "resultSource": null,
         "officialScore": null,
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [
           {
             "side": "home",
@@ -706,6 +722,10 @@
         "awayScore": 1,
         "resultSource": "EVENTS",
         "officialScore": { "home": 3, "away": 1 },
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [
           {
             "side": "home",

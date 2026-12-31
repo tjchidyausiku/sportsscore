@@ -45,6 +45,10 @@
       "awayScore": 0,
       "resultSource": null,
       "officialScore": null,
+      "resultStale": false,
+      "resultProblem": null,
+      "recordHash": null,
+      "verification": null,
       "seats": [],
       "clockPhone": null,
       "twoTeam": false,
@@ -117,6 +121,10 @@
         "awayScore": 0,
         "resultSource": null,
         "officialScore": null,
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [
           {
             "side": "home",
@@ -195,6 +203,10 @@
         "awayScore": 0,
         "resultSource": "MANUAL",
         "officialScore": { "home": 3, "away": 2 },
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [
           {
             "side": "home",
@@ -298,6 +310,10 @@
         "awayScore": 1,
         "resultSource": "MANUAL",
         "officialScore": { "home": 3, "away": 2 },
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [
           {
             "side": "home",
@@ -361,7 +377,14 @@
           }
         ],
         "signOffs": [
-          { "role": "REFEREE", "name": "Referee", "signedAt": "2027-04-03T13:51:00.000Z" }
+          {
+            "role": "REFEREE",
+            "method": "typed",
+            "name": "Referee",
+            "userId": null,
+            "reason": null,
+            "signedAt": "2027-04-03T13:51:00.000Z"
+          }
         ],
         "flags": []
       }
@@ -422,6 +445,10 @@
         "awayScore": 1,
         "resultSource": "MANUAL",
         "officialScore": { "home": 3, "away": 2 },
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [
           {
             "side": "home",
@@ -485,7 +512,14 @@
           }
         ],
         "signOffs": [
-          { "role": "HOME_CAPTAIN", "name": "Captain", "signedAt": "2027-04-03T14:04:00.000Z" }
+          {
+            "role": "HOME_CAPTAIN",
+            "method": "typed",
+            "name": "Captain",
+            "userId": null,
+            "reason": null,
+            "signedAt": "2027-04-03T14:04:00.000Z"
+          }
         ],
         "flags": []
       }

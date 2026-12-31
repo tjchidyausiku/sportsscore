@@ -200,6 +200,18 @@ export interface LocalFlag extends Pick<
   sent: boolean;
 }
 
+/** What both teams sign, and how far that is. */
+export interface LocalRecord {
+  /** The server's. Null while something that waits here changes the match, or nothing is to sign. */
+  hash: ScoringState['recordHash'];
+  /** `confirmed` and `league` only as the server said, and only while nothing here changes that. */
+  verification: ScoringState['verification'];
+  /** The result is not yet the one that the entries make. */
+  stale: boolean;
+  /** Why the entries make no valid result: an i18n key. */
+  problem: string | null;
+}
+
 /** The match as the scorer should see it. */
 export interface LocalMatch {
   status: FixtureStatus;
@@ -208,7 +220,8 @@ export interface LocalMatch {
   score: { home: number; away: number };
   /**
    * The score of the official result, once everything passed to `project` has arrived; null
-   * while there is none. It differs from `score` when actions came after the finish.
+   * while there is none. It differs from `score` when actions came after the finish of a match
+   * that one phone recorded, or when the entries make no valid result.
    */
   official: ScoringState['officialScore'];
   lineups: { home: LineupEntryInput[]; away: LineupEntryInput[] };
@@ -221,6 +234,11 @@ export interface LocalMatch {
   problem: string | null;
   /** `signedAt` is in the server's time. */
   signOffs: ScoringState['signOffs'];
+  /** Someone records a side for its team, or covers for it. */
+  twoTeam: boolean;
+  /** The sides that have entered everything, as far as they said so. */
+  done: SideKey[];
+  record: LocalRecord;
   /** Settled ones included, in the order in which they arrived. */
   flags: LocalFlag[];
   /**

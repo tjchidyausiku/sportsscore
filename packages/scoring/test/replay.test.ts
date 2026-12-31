@@ -36,9 +36,11 @@ describe.each(['football', 'rugby', 'netball', 'basketball'])('two phones: %s', 
   });
   /** The match without what depends on whose phone shows it. */
   const shared = (side: SideKey, m: LocalMatch) => {
-    const { timeline, clock, flags, ...rest } = m;
+    const { timeline, clock, flags, record, ...rest } = m;
     return {
       ...rest,
+      // Only the server works out the hash.
+      record: { ...record, hash: null },
       flagsFor: null,
       clock: { ...clock, anchorAt: clock.anchorAt - phoneAheadMs[side] },
       timeline: timeline.map(({ mine: _, sent: __, eventId: ___, ...e }) => e),

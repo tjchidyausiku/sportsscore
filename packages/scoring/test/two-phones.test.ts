@@ -38,6 +38,7 @@ const isFlagOp = (kind: string) => kind === 'flag' || kind === 'withdrawFlag';
 const comparable = (m: LocalMatch) => ({
   score: m.score,
   timeline: m.timeline.map((e) => `${e.opId} ${e.side} ${e.period}/${e.clockMs}`).sort(),
+  done: m.done,
   flags: m.flags.map((f) => `${f.opId} ${f.about?.opId} ${f.bySide} ${f.outcome}`).sort(),
 });
 
@@ -178,6 +179,10 @@ async function scorerOn(
     if (random.chance(0.2)) {
       const op = await store.add(userId, 'match', disagree(random.of(sides), mayUndo, flags));
       if (op.kind === 'event') logged.push(op);
+      return;
+    }
+    if (random.chance(0.05)) {
+      await store.add(userId, 'match', { kind: 'done', side: random.of(sides) });
       return;
     }
     // As in the app: a change of a finished match brings a new finish, and its clock is over.
@@ -377,7 +382,10 @@ describe.each(['neutral', 'teams', 'mixed'] as const)(
         // clock is refused that came after the end of the match.
         const other = problems.filter(
           (p) =>
-            p.error !== EVENT_REMOVED && p.error !== 'scoring.finished' && !isFlagOp(p.op.kind),
+            p.error !== EVENT_REMOVED &&
+            p.error !== 'scoring.finished' &&
+            p.op.kind !== 'done' &&
+            !isFlagOp(p.op.kind),
         );
         for (const { op } of other) expect(removed).toContain((op as EventRef).eventOpId);
       }

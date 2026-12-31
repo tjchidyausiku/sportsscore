@@ -95,7 +95,16 @@ describe('flags that wait', () => {
   });
 
   it('leave a finished match and its sign-offs as they are', () => {
-    const signOffs = [{ role: 'REFEREE' as const, name: 'R', signedAt: 'then' }];
+    const signOffs = [
+      {
+        role: 'REFEREE' as const,
+        method: 'typed' as const,
+        name: 'R',
+        userId: null,
+        reason: null,
+        signedAt: 'then',
+      },
+    ];
     const m = show(stored({ status: 'COMPLETED', signOffs }), [
       op(flag({ eventId: 'event-1' })),
       op(missing()),

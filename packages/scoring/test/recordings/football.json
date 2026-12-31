@@ -48,6 +48,10 @@
       "awayScore": 0,
       "resultSource": null,
       "officialScore": null,
+      "resultStale": false,
+      "resultProblem": null,
+      "recordHash": null,
+      "verification": null,
       "seats": [],
       "clockPhone": null,
       "twoTeam": false,
@@ -112,6 +116,10 @@
         "awayScore": 0,
         "resultSource": null,
         "officialScore": null,
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [],
         "clockPhone": { "deviceId": "phone", "name": "Scorer" },
         "twoTeam": false,
@@ -184,6 +192,10 @@
         "awayScore": 0,
         "resultSource": null,
         "officialScore": null,
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [
           {
             "side": "home",
@@ -320,6 +332,10 @@
         "awayScore": 0,
         "resultSource": null,
         "officialScore": null,
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [
           {
             "side": "home",
@@ -448,6 +464,10 @@
         "awayScore": 0,
         "resultSource": null,
         "officialScore": null,
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": null,
         "seats": [
           {
             "side": "home",
@@ -624,6 +644,10 @@
         "awayScore": 1,
         "resultSource": "EVENTS",
         "officialScore": { "home": 2, "away": 1 },
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": "onePhone",
         "seats": [
           {
             "side": "home",
@@ -770,8 +794,22 @@
           }
         ],
         "signOffs": [
-          { "role": "HOME_CAPTAIN", "name": "Captain", "signedAt": "2027-04-03T14:53:30.000Z" },
-          { "role": "REFEREE", "name": "Referee", "signedAt": "2027-04-03T14:53:00.000Z" }
+          {
+            "role": "HOME_CAPTAIN",
+            "method": "typed",
+            "name": "Captain",
+            "userId": null,
+            "reason": null,
+            "signedAt": "2027-04-03T14:53:30.000Z"
+          },
+          {
+            "role": "REFEREE",
+            "method": "typed",
+            "name": "Referee",
+            "userId": null,
+            "reason": null,
+            "signedAt": "2027-04-03T14:53:00.000Z"
+          }
         ],
         "flags": []
       }
@@ -838,6 +876,10 @@
         "awayScore": 1,
         "resultSource": "EVENTS",
         "officialScore": { "home": 2, "away": 1 },
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": "onePhone",
         "seats": [
           {
             "side": "home",
@@ -1000,7 +1042,14 @@
           }
         ],
         "signOffs": [
-          { "role": "AWAY_CAPTAIN", "name": "Captain", "signedAt": "2027-04-03T15:03:30.000Z" }
+          {
+            "role": "AWAY_CAPTAIN",
+            "method": "typed",
+            "name": "Captain",
+            "userId": null,
+            "reason": null,
+            "signedAt": "2027-04-03T15:03:30.000Z"
+          }
         ],
         "flags": []
       }
@@ -1036,6 +1085,10 @@
         "awayScore": 1,
         "resultSource": "EVENTS",
         "officialScore": { "home": 2, "away": 1 },
+        "resultStale": false,
+        "resultProblem": null,
+        "recordHash": null,
+        "verification": "onePhone",
         "seats": [
           {
             "side": "home",
@@ -1198,7 +1251,14 @@
           }
         ],
         "signOffs": [
-          { "role": "REFEREE", "name": "Referee", "signedAt": "2027-04-03T15:06:30.000Z" }
+          {
+            "role": "REFEREE",
+            "method": "typed",
+            "name": "Referee",
+            "userId": null,
+            "reason": null,
+            "signedAt": "2027-04-03T15:06:30.000Z"
+          }
         ],
         "flags": []
       }

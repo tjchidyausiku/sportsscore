@@ -99,8 +99,11 @@ const SELECT_MATCH = `SELECT m.*, u.own, c.min_ahead, c.max_ahead
 /** What a pack says about its user, and not about the match. */
 type Own = Pick<ScoringPack, 'squads' | 'mySides' | 'teamSides'>;
 const UNKNOWN: Own = { squads: { home: [], away: [] }, mySides: [...SIDES], teamSides: [] };
-/** What a state from before two phones could record a match does not have. */
-const ONE_PHONE = { seats: [], clockPhone: null, twoTeam: false, flags: [] };
+/** What a state that an earlier version kept may not have. */
+const OLDER = {
+  ...{ seats: [], clockPhone: null, twoTeam: false, flags: [] },
+  ...{ resultStale: false, resultProblem: null, recordHash: null, verification: null },
+};
 
 interface ProblemRow {
   op_id: string;
@@ -151,7 +154,7 @@ const toStoredPack = (row: MatchRow): StoredPack => ({
   ...UNKNOWN,
   ...(JSON.parse(row.info) as Omit<ScoringPack, 'state' | keyof Own>),
   ...(row.own === null ? {} : (JSON.parse(row.own) as Own)),
-  state: { ...ONE_PHONE, ...(JSON.parse(row.state) as ScoringState) },
+  state: { ...OLDER, ...(JSON.parse(row.state) as ScoringState) },
   orgId: row.org_id,
   serverAheadMs: Math.round((row.min_ahead + row.max_ahead) / 2),
 });
