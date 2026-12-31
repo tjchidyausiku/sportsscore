@@ -12,8 +12,9 @@ Follow these rules for every new model and route.
   `Membership`, `TeamAssignment`, `Invitation`, `AuditLog`, and the competition models `Venue`,
   `Team`, `Player`, `Competition`, `Season`, `Division`, `DivisionEntry`,
   `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `MatchState`,
-  `MatchSeat`, `MatchFlag`, `ScoringOp`, `MatchSignOff`, `MatchJoinCode`, `MatchGrant`, `Official`, `MatchOfficial`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
-  `SiteSettings`, `NewsPost`, and `Follow`. `Organisation` itself is not one, nor is
+  `MatchSeat`, `MatchFlag`, `ScoringOp`, `MatchSignOff`, `MatchJoinCode`, `MatchGrant`,
+  `Official`, `MatchOfficial`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`,
+  and the public-site models `SiteSettings`, `NewsPost`, and `Follow`. `Organisation` itself is not one, nor is
   `Device` (a fan's phone, which belongs to no organisation).
 - Every model with an `organisationId` field **must** be listed in
   `TENANT_MODELS` (`packages/db/src/index.ts`). The only way out is the
@@ -154,9 +155,16 @@ one match. Using it stores a `MatchGrant`. `apps/api/src/scoring/join.service.ts
   made for it (`createdById`) are deleted. Their own grants go for each team that they are unlinked
   from. All of them in the organisation go with any role in `SCORING_ROLES`, also when the person
   stays a member by another role, and with the last role: taking a recording role away takes
-  recording away. Links that still stand are not touched, and losing any other role ends nothing. Other people who joined with such
-  a code stay in, so that a manager's exit does not stop a match that is being recorded: an admin
-  can end their access on the page of the match.
+  recording away. Links that still stand are not touched, and losing any other role ends nothing.
+  With each of their grants goes the open code of that match and team, whoever made it: they know
+  it, and could come back in with it. Other people who joined with such a code stay in, so that
+  a manager's exit does not stop a match that is being recorded: an admin can end their access on
+  the page of the match, or make a new code there.
+  What remains: somebody who only knows a colleague's code, and has not used it, can use it until
+  it is cancelled or replaced. Nothing stored says who knows a code, so the People page says so
+  before such a removal.
+- **Deleting an account** has no route today. One that does must first delete the codes that the
+  account made: `createdById` would only become null (`SetNull`) and leave them working.
 - **Nobody acts for both teams.** One grant per person and match (unique in the database), and none
   for somebody who may record for the other team (409 `scoring.otherTeam`, only once the code
   proved right). Whoever may record for the team anyway gets no grant.

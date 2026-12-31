@@ -65,6 +65,8 @@ export async function linkableTeams(
  *   joined with one stays in, so that a match that is being recorded goes on.
  * - What codes gave them: for the `unlinked` teams, or in every match here (`'all'`) once they lose
  *   a role that records, or their last one. Taking such a role away takes recording away.
+ * - With each such access the open code of that match and team, whoever made it: they know it, and
+ *   would come back in with it.
  */
 async function endCodes(tx: TenantTx, userId: string, unlinked: string[] | 'all'): Promise<void> {
   const access = await codeAccessOf(tx, userId);
@@ -73,6 +75,12 @@ async function endCodes(tx: TenantTx, userId: string, unlinked: string[] | 'all'
     await tx.matchJoinCode.deleteMany({ where: { createdById: userId, teamId } });
   }
   const teamId = unlinked === 'all' ? undefined : { in: unlinked };
+  const grants = await tx.matchGrant.findMany({
+    where: { userId, teamId },
+    select: { fixtureId: true, teamId: true },
+  });
+  if (grants.length === 0) return;
+  await tx.matchJoinCode.deleteMany({ where: { OR: grants } });
   await tx.matchGrant.deleteMany({ where: { userId, teamId } });
 }
 

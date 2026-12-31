@@ -218,7 +218,10 @@ export class JoinService {
     return matches.sort((a, b) => a.fixture.kickoffAt.getTime() - b.fixture.kickoffAt.getTime());
   }
 
-  /** `work` under the organisation's and the fixture's lock, for somebody who may let others in for the team. */
+  /**
+   * `work` under the organisation's and the fixture's lock, for somebody who may let others in
+   * for the team.
+   */
   private ofTeam<T>(
     { db, orgId, userId }: ClubCtx,
     fixtureId: string,

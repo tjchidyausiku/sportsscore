@@ -46,6 +46,8 @@ export interface FormState {
   saved?: boolean;
   /** Set instead of changing a match, when that would undo something: see `changeMatch`. */
   question?: MatchQuestion;
+  /** Set instead of doing something that has to be asked first. */
+  asks?: boolean;
   /** The inputs the API refused, so each can show its own message. */
   invalidFields?: string[];
 }

@@ -633,6 +633,55 @@ describe('Match codes for stand-in scorers', () => {
       },
     );
 
+    /**
+     * Somebody and a colleague have joined with one code, and somebody else's codes are open
+     * elsewhere. After `remove` the first can't come back with the code they kept.
+     */
+    async function keepsNoCode(remove: (u: RegisteredUser, m: Match) => Promise<unknown>) {
+      const [m, elsewhere] = [await mkMatch(), await mkMatch()];
+      const [u, colleague] = [await outsider(), await outsider()];
+      const code = await codeOf(m, 'home');
+      const untouched = [await codeOf(m, 'away'), await codeOf(elsewhere, 'home')];
+      for (const one of [u, colleague]) await join(one, { code }).expect(200);
+      await remove(u, m);
+      await join(u, { code }).expect(404).expect(BAD_CODE);
+      expect(await works(code)).toBe(false);
+      expect(await db.matchGrant.count({ where: { userId: u.user.id } })).toBe(0);
+      expect(outcomes(await sync(m, colleague, [lineup(m, 'home')]))).toEqual(['applied']);
+      for (const other of untouched) expect(await works(other)).toBe(true);
+    }
+
+    it('the code of an access that ends with a link ends too, whoever made it', () =>
+      keepsNoCode(async (u, m) => {
+        await give(u, 'TEAM_SCORER');
+        await setTeams(u, m.homeId);
+        await setTeams(u);
+      }));
+
+    it('and that of an access that ends with the last role', () =>
+      keepsNoCode(async (u) => {
+        await give(u, 'FAN');
+        await removeRole(u, 'FAN');
+      }));
+
+    it('and that of an access that ends with a role that records', () =>
+      keepsNoCode(async (u) => {
+        await give(u, 'SCORER', 'FAN');
+        await removeRole(u, 'SCORER');
+      }));
+
+    it("whoever joins with a colleague's code while the role goes cannot do so again", async () => {
+      const m = await mkMatch();
+      const u = await member('FAN');
+      const code = await codeOf(m, 'home');
+      const removal = start(() => removeRole(u, 'FAN'));
+      betweenCheckAndWrite(removal.begin);
+      await join(u, { code }).expect(200);
+      await removal.ended();
+      expect(await grantsOf(m)).toEqual([]);
+      await join(u, { code }).expect(404).expect(BAD_CODE);
+    });
+
     it('a link that still stands is not touched by it', async () => {
       const m = await mkMatch();
       const u = await member('TEAM_SCORER', 'SCORER');

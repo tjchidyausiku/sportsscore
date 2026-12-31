@@ -17,10 +17,12 @@ interface Props {
    */
   teams: TeamChoice[];
   saved: boolean;
+  /** What to know before saving. */
+  hint?: string;
 }
 
 /** Sets a list of teams: those of a division, or those a member is linked to. */
-export function EntriesForm({ locale, action, label, empty, teams, saved }: Props) {
+export function EntriesForm({ locale, action, label, empty, teams, saved, hint }: Props) {
   const t = createTranslator(locale);
   const [state, formAction, pending] = useActionState(action, {});
 
@@ -42,6 +44,7 @@ export function EntriesForm({ locale, action, label, empty, teams, saved }: Prop
         // After a failed save: the ticks as posted, not the stored entries.
         <TeamTicks locale={locale} teams={teams} ticked={state.teamIds} />
       )}
+      {hint && <p className="max-w-2xl text-sm text-slate-600">{hint}</p>}
       <div>
         <button type="submit" className="btn" disabled={pending}>
           {t('divisions.saveTeams')}

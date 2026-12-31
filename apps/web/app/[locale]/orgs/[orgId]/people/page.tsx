@@ -9,9 +9,9 @@ import {
 } from '@ss/sdk';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { ActionButton } from '@/components/ActionButton';
 import { EntriesForm } from '@/components/EntriesForm';
 import { InviteForm } from '@/components/InviteForm';
+import { RemoveRole } from '@/components/RemoveRole';
 import { serverApi } from '@/lib/api';
 import { orLogin } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
@@ -109,11 +109,12 @@ export default async function PeoplePage({
                         {t(`roles.${role}`)}
                       </span>
                       {removable(member, role) && (
-                        <ActionButton
+                        <RemoveRole
                           locale={locale}
                           action={removeRole.bind(null, locale, org.id, member.userId, role)}
-                          label={t('people.removeRole')}
-                          name={t('people.removeRoleFor', { role: t(`roles.${role}`), name })}
+                          role={t(`roles.${role}`)}
+                          name={name}
+                          cancelHref={base}
                         />
                       )}
                     </div>
@@ -145,6 +146,7 @@ export default async function PeoplePage({
                       empty={t('teams.empty')}
                       teams={choices(member.teamIds)}
                       saved={false}
+                      hint={member.teamIds.length > 0 ? t('people.codesLeftTeams') : undefined}
                     />
                     <Link className="text-sm text-emerald-800 underline" href={base}>
                       {t('common.cancel')}

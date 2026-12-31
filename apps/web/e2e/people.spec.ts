@@ -68,6 +68,7 @@ test('invite a team scorer for one team, see the link on the People page, remove
   await row.getByRole('link', { name: 'Edit teams of sipho' }).click();
   const teams = page.getByRole('form', { name: 'Teams of sipho' });
   await expect(teams.getByRole('checkbox', { name: 'Away FC' })).not.toBeChecked();
+  await expect(teams).toContainText('may still know an open match code');
   await teams.getByRole('checkbox', { name: 'Home FC' }).uncheck();
   await teams.getByRole('button', { name: 'Save teams' }).click();
   await expect(page.getByRole('status')).toHaveText('Saved');
@@ -75,7 +76,18 @@ test('invite a team scorer for one team, see the link on the People page, remove
   expect(await teamsOf()).toEqual([]);
 
   // With the only role goes the membership.
-  await row.getByRole('button', { name: 'Remove role Team scorer from sipho' }).click();
+  const remove = row.getByRole('button', { name: 'Remove role Team scorer from sipho' });
+  await remove.click();
+  await expect(row.getByRole('alert')).toBeFocused();
+  await expect(row.getByRole('alert')).toContainText('Remove the role Team scorer from sipho?');
+  await expect(row.getByRole('alert')).toContainText(
+    'They may still know an open match code. You can replace it on the page of the match.',
+  );
+  await row.getByRole('link', { name: 'Cancel' }).click();
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  expect((await scorer.api.orgs.list()).length).toBe(1);
+  await remove.click();
+  await row.getByRole('button', { name: 'Yes, remove it' }).click();
   await expect(row).toHaveCount(0);
   expect(await scorer.api.orgs.list()).toEqual([]);
 });
@@ -124,6 +136,7 @@ test('the People page works without JavaScript, and a refused invitation keeps w
     await person(plain, manager.email)
       .getByRole('button', { name: 'Remove role Team manager from Mary Manager' })
       .click();
+    await person(plain, manager.email).getByRole('button', { name: 'Yes, remove it' }).click();
     await expect(person(plain, manager.email)).toHaveCount(0);
   } finally {
     await context.close();

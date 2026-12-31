@@ -1,6 +1,6 @@
 'use server';
 
-import { ROLES, type Role } from '@ss/sdk';
+import { ROLES, SCORING_ROLES, type Role } from '@ss/sdk';
 import { redirect } from 'next/navigation';
 import { serverApi } from '@/lib/api';
 import {
@@ -57,13 +57,18 @@ export async function saveMemberTeams(
   redirect(`/${lang}/orgs/${orgId}/people?saved=1`);
 }
 
+/** Asks first about a role that records: what the member knows of match codes outlives it. */
 export async function removeRole(
   locale: string,
   orgId: string,
   userId: string,
   role: Role,
+  _prev: FormState,
+  form: FormData,
 ): Promise<FormState> {
   const lang = langOf(locale);
+  const records = (SCORING_ROLES as readonly Role[]).includes(role);
+  if (records && form.get('confirm') !== 'yes') return { asks: true };
   const failed = await attempt(lang, {}, async () =>
     (await serverApi({ canSetCookies: true })).orgs.removeMemberRole(orgId, userId, role),
   );

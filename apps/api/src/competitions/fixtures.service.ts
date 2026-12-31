@@ -312,7 +312,8 @@ export class FixturesService {
    * lineups, which the database cascades. Refused once anything was recorded: a
    * result, or a match event, voided or not; and while a match is on, when a phone may
    * have only started its clock. Lock order: the organisation, because match codes go
-   * too (`lockMembers`), the division, then all its fixtures, because events and lineups are saved under the fixture's lock alone.
+   * too (`lockMembers`), the division, then all its fixtures, because events and lineups
+   * are saved under the fixture's lock alone.
    */
   async removeAll(ctx: ClubCtx, divisionId: string): Promise<{ deleted: number }> {
     const outcome = await ctx.db.$transaction(async (tx) => {
