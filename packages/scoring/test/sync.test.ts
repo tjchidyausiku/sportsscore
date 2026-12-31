@@ -29,6 +29,7 @@ async function setUp() {
 const NOW = { sentAt: SERVER_NOW, receivedAt: SERVER_NOW };
 const sentIds = (server: FakeServer) => server.requests.map((r) => r.ops.map((o) => o.opId));
 const takes = (server: FakeServer) => server.requests.map((r) => r.take);
+const covers = (server: FakeServer) => server.requests.map((r) => r.cover);
 
 describe('syncMatch', () => {
   it('sends what waits, with the phone and its time, and settles it', async () => {
@@ -604,60 +605,162 @@ describe('syncMatch', () => {
       return { ...all, cover };
     }
 
-    it('a free side chosen without a signal is asked for once the server refuses it', async () => {
+    const finish = { kind: 'finish' } as const;
+    const awayGoal = { teamId: 'away', playerId: 'a1' };
+    const lineup = (teamId: SideKey, ...ids: string[]): NewOp => ({
+      kind: 'lineup',
+      teamId,
+      entries: ids.map((playerId) => ({ playerId, starter: true })),
+    });
+
+    it('the end of the match does not overtake the goals of the covered side', async () => {
       const { store, server, sync, add, cover } = await limited();
       await store.setSides('u1', 'match', ['home', 'away']);
-      const first = await cover();
-      const home = await add();
-      const second = await cover();
+      const ops = [
+        await store.add('u1', 'match', clock()),
+        await add(),
+        await cover(),
+        await cover(),
+        await store.add('u1', 'match', finish),
+      ];
       expect(await sync()).toBe('synced');
-      expect(takes(server)).toEqual([undefined, ['away']]);
-      expect(server.applied).toEqual([home, first, second]);
+      expect(server.requests).toHaveLength(1);
+      expect(covers(server)).toEqual([['away']]);
+      expect(takes(server)).toEqual([undefined]);
+      expect(server.applied).toEqual(ops);
+      expect(server.state()).toMatchObject({
+        homeScore: 1,
+        awayScore: 2,
+        officialScore: { home: 1, away: 2 },
+      });
+    });
+
+    it('nor is it refused for a draw that there never was', async () => {
+      const { store, server, sync, add, cover } = await limited();
+      await store.setSides('u1', 'match', ['home', 'away']);
+      server.rule = ({ kind }) => {
+        const { homeScore, awayScore } = server.state();
+        return kind === 'finish' && homeScore === awayScore ? 'results.drawNotAllowed' : null;
+      };
+      await add();
       await cover();
+      await cover();
+      await store.add('u1', 'match', finish);
       expect(await sync()).toBe('synced');
-      expect(takes(server)).toHaveLength(3);
-      expect(takes(server)[2]).toBeUndefined();
+      expect(await store.problems('match')).toEqual([]);
+      expect(server.state().officialScore).toEqual({ home: 1, away: 2 });
+    });
+
+    it('nor is a lineup refused for a player who has left the other one', async () => {
+      const { store, server, sync } = await limited();
+      await store.setSides('u1', 'match', ['home', 'away']);
+      const players = new Map<string, string[]>([['away', ['x', 'y']]]);
+      server.rule = (op) => {
+        if (op.kind !== 'lineup') return null;
+        const ids = op.entries.map((e) => e.playerId);
+        const others = players.get(op.teamId === 'home' ? 'away' : 'home') ?? [];
+        if (ids.some((id) => others.includes(id))) return 'results.duplicatePlayer';
+        players.set(op.teamId, ids);
+        return null;
+      };
+      await store.add('u1', 'match', lineup('away', 'y'));
+      await store.add('u1', 'match', lineup('home', 'x'));
+      expect(await sync()).toBe('synced');
+      expect(await store.problems('match')).toEqual([]);
+      expect(server.applied).toHaveLength(2);
+      expect(server.requests).toHaveLength(1);
+    });
+
+    it('of more than 100 operations, the end still comes last', async () => {
+      const { store, server, sync, add, cover } = await limited();
+      await store.setSides('u1', 'match', ['home', 'away']);
+      for (let i = 0; i < 70; i++) {
+        await add();
+        await cover(awayGoal);
+        await cover(awayGoal);
+      }
+      const last = await store.add('u1', 'match', finish);
+      expect(await sync()).toBe('synced');
+      expect(sentIds(server).map((ids) => ids.length)).toEqual([100, 100, 11]);
+      expect(covers(server)).toEqual([['away'], ['away'], ['away']]);
+      expect(server.applied.at(-1)).toEqual(last);
+      expect(server.state().officialScore).toEqual({ home: 70, away: 140 });
+    });
+
+    it('is named with every request that has something for that side, and no other', async () => {
+      const { store, server, sync, add, cover } = await limited();
+      await store.setSides('u1', 'match', ['home', 'away']);
+      await add();
+      await sync();
+      const goalOf = await cover();
+      await sync();
+      await store.add('u1', 'match', { kind: 'void', eventOpId: goalOf.opId });
+      await sync();
+      await store.add('u1', 'match', { kind: 'lineup', teamId: 'away', entries: [] });
+      await sync();
+      expect(covers(server)).toEqual([undefined, ['away'], ['away'], ['away']]);
+      expect(server.applied).toHaveLength(4);
       expect(server.seats.get('away')).toMatchObject({ deviceId: 'phone', kind: 'covering' });
     });
 
-    it('also for a lineup, but not without anything for that side', async () => {
-      const { store, server, sync, add } = await limited();
+    it('a side that was refused is not named again in the run, but in the next', async () => {
+      const { store, server, sync, add, cover } = await limited();
       await store.setSides('u1', 'match', ['home', 'away']);
-      await add();
-      expect(await sync()).toBe('synced');
-      await store.add('u1', 'match', { kind: 'lineup', teamId: 'away', entries: [] });
-      expect(await sync()).toBe('synced');
-      expect(takes(server)).toEqual([undefined, undefined, ['away']]);
-    });
-
-    it('is asked for once in a run, and again in the next', async () => {
-      const { store, server, sync, cover } = await limited();
-      await store.setSides('u1', 'match', ['away']);
+      server.give('Other', 'away');
       const op = await cover();
-      // Somebody gets it after the answer that showed it free.
-      server.afterApply = () => {
+      let later: ScoringOp[] = [];
+      // Free again by the next request: what comes later must not arrive first.
+      server.afterApply = async () => {
         server.afterApply = null;
-        server.give('Other', 'away');
+        server.seats.delete('away');
+        later = [await add(), await cover()];
       };
       expect(await sync()).toEqual({ taken: [], forbidden: ['away'] });
-      expect(takes(server)).toEqual([undefined, ['away']]);
-      expect(server.seats.get('away')?.userId).toBe('Other');
-      server.seats.delete('away');
+      expect(covers(server)).toEqual([['away'], undefined]);
+      expect(server.applied).toEqual([later[0]]);
       expect(await sync()).toBe('synced');
-      expect(server.applied).toEqual([op]);
+      expect(server.applied).toEqual([later[0], op, later[1]]);
     });
 
-    it('a malformed operation does not use it up', async () => {
+    it('a lineup does not name a side that was just refused as taken', async () => {
       const { store, server, sync, cover } = await limited();
       await store.setSides('u1', 'match', ['away']);
-      await cover();
-      const bad = await cover();
-      const good = await cover();
-      server.afterApply = () => void server.malformed.add(bad.opId);
+      // An admin has linked the user since, which this phone has not heard.
+      server.rights.set('u1', { linked: ['home', 'away'] });
+      server.give('Other', 'away');
+      const op = await cover();
+      server.afterApply = async () => {
+        server.afterApply = null;
+        server.seats.delete('away');
+        await store.add('u1', 'match', lineup('away', 'a1'));
+      };
+      expect(await sync()).toEqual({ taken: ['away'], forbidden: [] });
+      expect(covers(server)).toEqual([['away'], undefined]);
+      expect(server.seats.has('away')).toBe(false);
+      expect(await store.pending('match')).toEqual([op]);
+    });
+
+    it('a malformed operation does not stand in its way', async () => {
+      const { store, server, sync, cover } = await limited();
+      await store.setSides('u1', 'match', ['away']);
+      const [first, bad, last] = [await cover(), await cover(), await cover()];
+      server.malformed.add(bad.opId);
       expect(await sync()).toBe('synced');
-      expect(server.applied).toHaveLength(2);
-      expect(server.applied).toContainEqual(good);
+      expect(server.applied).toEqual([first, last]);
       expect((await store.problems('match')).map((p) => p.opId)).toEqual([bad.opId]);
+    });
+
+    it('a side is free again once whoever covered it has no side here', async () => {
+      const { store, server, sync, cover } = await limited();
+      await store.setSides('u1', 'match', ['away']);
+      server.rights.set('Other', { linked: ['home'] });
+      server.give('Other', 'away');
+      const op = await cover();
+      expect(await sync()).toEqual({ taken: [], forbidden: ['away'] });
+      server.rights.set('Other', { linked: [] });
+      expect(await sync()).toBe('synced');
+      expect(server.applied).toEqual([op]);
+      expect(server.seats.get('away')).toMatchObject({ deviceId: 'phone', kind: 'covering' });
     });
 
     it("does not take the side from the same user's other phone", async () => {
@@ -708,7 +811,7 @@ describe('syncMatch', () => {
       expect(await store.pending('match')).toEqual([op]);
     });
 
-    it('a side that somebody has, or that was not chosen, is not asked for', async () => {
+    it('a side that somebody has stays there, and one that was not chosen is not named', async () => {
       const { store, server, sync, cover } = await limited();
       const op = await cover();
       expect(await sync()).toEqual({ taken: [], forbidden: ['away'] });
@@ -719,6 +822,7 @@ describe('syncMatch', () => {
       expect(server.seats.get('away')?.userId).toBe('Other');
       expect(await store.pending('match')).toEqual([op]);
       expect(takes(server)).toEqual([undefined, ['clock'], undefined]);
+      expect(covers(server)).toEqual([undefined, ['away'], ['away']]);
     });
   });
 

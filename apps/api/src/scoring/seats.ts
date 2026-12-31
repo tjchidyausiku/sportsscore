@@ -181,15 +181,24 @@ export class SeatsService {
     return { board, sides: need.seats ? need.sides : [], clock: need.clock };
   }
 
-  /** Takes those parts that the person may have, whoever has them now, and leaves the others. */
-  async take(tx: TenantTx, phone: Phone, parts: readonly Part[]): Promise<void> {
+  /**
+   * Takes those `parts` that the person may have, whoever has them now, and leaves the others.
+   * Of `cover`, it takes only sides that nobody has: a phone names these without asking anyone,
+   * so they never leave another phone, whatever the person's rights.
+   */
+  async take(
+    tx: TenantTx,
+    phone: Phone,
+    parts: readonly Part[],
+    cover: readonly SideKey[],
+  ): Promise<void> {
     const board = await this.read(tx, phone);
     if (!hasRights(board.rights)) return;
-    const sides = SIDES.filter(
-      (side) =>
-        parts.includes(side) &&
-        (mayRecord(board.rights, side) || !board.seats[side] || this.coveredBy(board, phone, side)),
-    );
+    const sides = SIDES.filter((side) => {
+      if (!board.seats[side]) return parts.includes(side) || cover.includes(side);
+      const may = mayRecord(board.rights, side) || this.coveredBy(board, phone, side);
+      return parts.includes(side) && may;
+    });
     await this.save(tx, phone, { board, sides, clock: parts.includes('clock') });
   }
 

@@ -119,7 +119,7 @@ export function nextBatch(
   return batch;
 }
 
-export const seatOf = ({ state }: Match, side: SideKey): Seat | undefined =>
+const seatOf = ({ state }: Match, side: SideKey): Seat | undefined =>
   state.seats.find((seat) => seat.side === side);
 
 /** What only the phone that runs the clock may send. */
@@ -128,7 +128,7 @@ export const needsClock = ({ kind }: Pick<ScoringOp, 'kind'>): boolean =>
 
 /**
  * Whether the server would take this kind of operation for the side from this phone's user. One
- * that is free and that they chose to cover is asked for when it is sent.
+ * that is free and that they chose to cover comes with the operation.
  */
 function takes(match: OwnMatch, phone: ThisPhone, side: SideKey, kind: ScoringOp['kind']): boolean {
   const seat = seatOf(match, side);

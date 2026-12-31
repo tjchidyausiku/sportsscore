@@ -884,6 +884,128 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       expect(seatsOf(body.state)).toEqual(['away phone-b covering']);
     });
 
+    describe('cover: a side that nobody has', () => {
+      const COVER = { cover: ['away'] };
+      const refused = `forbidden away ${FORBIDDEN}`;
+
+      it('is given before the operations, so that the result has its goals', async () => {
+        const m = await twoTeams();
+        const ops = [
+          lineup(m, 'away'),
+          lineup(m),
+          clock(),
+          goal(m),
+          awayGoal(m),
+          awayGoal(m),
+          op('finish'),
+        ];
+        const body = await ours(m, ops, COVER);
+        expect(outcomes(body)).toEqual(ops.map(() => 'applied'));
+        expect(seatsOf(body.state)).toEqual(['home phone-home team', 'away phone-home covering']);
+        expect(body.state).toMatchObject({
+          status: 'COMPLETED',
+          homeScore: 1,
+          awayScore: 2,
+          officialScore: { home: 1, away: 2 },
+        });
+
+        // Once more, as after a lost answer.
+        const before = await footprint(m);
+        const again = await ours(m, ops, COVER);
+        expect(outcomes(again)).toEqual(ops.map(() => 'duplicate'));
+        expect(again.state.revision).toBe(body.state.revision);
+        expect(await footprint(m)).toEqual(before);
+      });
+
+      it("comes with the kind of seat that the person's rights give", async () => {
+        const m = await twoTeams();
+        expect(seatsOf((await ours(m, [], { cover: ['home', 'away'] })).state)).toEqual([
+          'home phone-home team',
+          'away phone-home covering',
+        ]);
+        const other = await twoTeams();
+        expect(seatsOf((await sync(other, [], COVER)).state)).toEqual(['away phone-a neutral']);
+      });
+
+      it('raises the revision once, together with `take`', async () => {
+        const m = await twoTeams();
+        const { state } = await ours(m, [], { take: ['home', 'clock'], ...COVER });
+        expect(state.revision).toBe(1);
+        expect(seatsOf(state)).toEqual(['home phone-home team', 'away phone-home covering']);
+        expect(state.clockPhone?.deviceId).toBe('phone-home');
+      });
+
+      it('leaves the side with another phone, whoever has it and whoever asks', async () => {
+        const m = await twoTeams();
+        await linkManager(m.homeId);
+        await ours(m, [awayGoal(m)], COVER);
+        const stays = async (ask: () => Promise<SyncBody>, answers: string[]) => {
+          const before = await footprint(m);
+          expect(outcomes(await ask())).toEqual(answers);
+          expect(await footprint(m)).toEqual(before);
+        };
+        // Another person who would cover, and the same one on another phone.
+        await stays(() => sync(m, [awayGoal(m)], { ...B, ...COVER }, manager), [refused]);
+        await stays(() => ours(m, [awayGoal(m)], { ...B, ...COVER }), [refused]);
+        // Neutral scorers may record the side, and the team may have it back: by asking for it.
+        await stays(() => sync(m, [awayGoal(m)], COVER), ['taken away']);
+        await stays(() => sync(m, [], COVER), []);
+        await stays(() => theirs(m, [], COVER), []);
+
+        await theirs(m, [awayGoal(m)]);
+        await stays(() => ours(m, [awayGoal(m)], COVER), [refused]);
+        await stays(() => theirs(m, [awayGoal(m)], { ...B, ...COVER }), ['taken away']);
+        await stays(() => sync(m, [awayGoal(m)], COVER), ['taken away']);
+      });
+
+      it('may have a seat of someone who may record nothing here any more', async () => {
+        const m = await twoTeams();
+        await linkManager(m.homeId);
+        await ours(m, [awayGoal(m)], COVER);
+        await unlink(homeScorer, m.homeId);
+        const body = await sync(m, [awayGoal(m)], { ...B, ...COVER }, manager);
+        expect(outcomes(body)).toEqual(['applied']);
+        expect(seatsOf(body.state)).toEqual(['away phone-b covering']);
+      });
+
+      it('goes to one of two phones that name it at the same moment', async () => {
+        for (let round = 0; round < 5; round++) {
+          const m = await twoTeams();
+          await linkManager(m.homeId);
+          const bodies = await Promise.all([
+            ours(m, [awayGoal(m), awayGoal(m)], COVER),
+            sync(m, [awayGoal(m), awayGoal(m)], { ...B, ...COVER }, manager),
+          ]);
+          expect(bodies.map((b) => outcomes(b).join()).sort()).toEqual([
+            'applied,applied',
+            `${refused},${refused}`,
+          ]);
+          const { state } = await getPack(m);
+          const winner =
+            outcomes(bodies[0] as SyncBody)[0] === 'applied' ? 'phone-home' : 'phone-b';
+          expect(seatsOf(state)).toEqual([`away ${winner} covering`]);
+          expect(state.awayScore).toBe(2);
+        }
+      });
+
+      it.each(['POSTPONED', 'CANCELLED'] as const)('is not given while %s', async (status) => {
+        const m = await twoTeams();
+        await setStatus(m, status);
+        const before = await footprint(m);
+        expect(outcomes(await ours(m, [lineup(m, 'away')], COVER))).toEqual([refused]);
+        expect(await footprint(m)).toEqual(before);
+      });
+
+      it('is for those who may record in the match', async () => {
+        const m = await twoTeams();
+        await linkManager(
+          await post('/teams', { name: uname('Team'), sport: 'football', gender: 'MEN' }),
+        );
+        await send(m, [], COVER, manager).expect(403);
+        expect((await getPack(m)).state.seats).toEqual([]);
+      });
+    });
+
     it('the away phone takes the clock when the home phone is gone', async () => {
       const m = await twoTeams();
       await ours(m, [clock(), goal(m)]);
@@ -2316,6 +2438,9 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         { take: 'home' },
         { take: ['both'] },
         { take: ['home', 'away', 'clock', 'home'] },
+        { cover: 'home' },
+        { cover: ['clock'] },
+        { cover: ['home', 'away', 'home'] },
         { ops: undefined },
         { other: 1 },
       ]) {

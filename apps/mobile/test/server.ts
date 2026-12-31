@@ -368,10 +368,11 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       : null;
   }
   network.on('POST /orgs/*/scoring/fixtures/*/sync', ({ body }) => {
-    const { ops, take = [], deviceId } = body as SyncInput;
+    const { ops, take = [], cover = [], deviceId } = body as SyncInput;
     const mine = (part: MatchPart) => claim(part, deviceId, ME.displayName);
     if (!['POSTPONED', 'CANCELLED'].includes(state.status)) {
-      for (const part of take) {
+      const free = cover.filter((side) => !seatOf(side) && !take.includes(side));
+      for (const part of [...take, ...free]) {
         if (part !== 'clock' && !start.mySides.includes(part) && seatOf(part)) continue;
         mine(part);
         state.revision += 1;

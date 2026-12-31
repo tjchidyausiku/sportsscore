@@ -87,11 +87,18 @@ export type MatchPart = SideKey | 'clock';
 export interface SyncInput {
   deviceId: string;
   /**
-   * Taken from another phone, or covered for a team that is not the person's. It works once,
-   * before the operations, and also without any. What the person may not have is left out:
-   * see `state` in the answer. Free sides of one's own and a free clock need no taking.
+   * Taken from another phone, because the person said so. It works once, before the operations,
+   * and also without any. What the person may not have is left out: see `state` in the answer.
+   * Free sides of one's own and a free clock need no taking.
    */
   take?: MatchPart[];
+  /**
+   * Sides to record for a team that is not the person's, as far as nobody has them. It works
+   * together with `take`, and never moves a side from another phone, not even from another one
+   * of the same person. So it is safe to name a side with every request that has operations
+   * for it. For a side that was not given, they are answered `forbidden` or `taken`.
+   */
+  cover?: SideKey[];
   /** The phone's time when it sent this, in epoch milliseconds. */
   sentAt: number;
   /** At most 100. */

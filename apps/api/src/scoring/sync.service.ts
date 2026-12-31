@@ -219,7 +219,8 @@ export class SyncService {
       refused: new Map(),
       news: [],
     };
-    if (input.take?.length) await this.take(batch, input.take);
+    const { take = [], cover = [] } = input;
+    if (take.length + cover.length > 0) await this.take(batch, take, cover);
     const results: OpResult[] = [];
     try {
       for (const op of input.ops) results.push(await this.answer(batch, op));
@@ -234,11 +235,11 @@ export class SyncService {
   }
 
   /** Before anything else, and once: what the batch then needs is claimed one by one. */
-  private take(batch: Batch, parts: readonly Part[]): Promise<void> {
+  private take(batch: Batch, parts: readonly Part[], cover: readonly SideKey[]): Promise<void> {
     return batch.ctx.db.$transaction(async (tx) => {
       await lockFixture(tx, batch.fixtureId);
       const { status } = await this.fixtureOf(tx, batch.fixtureId);
-      if (!isOff(status)) await this.seats.take(tx, batch.phone, parts);
+      if (!isOff(status)) await this.seats.take(tx, batch.phone, parts, cover);
     });
   }
 

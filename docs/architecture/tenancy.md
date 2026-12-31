@@ -89,8 +89,13 @@ the clock (`MatchState.deviceId`). `apps/api/src/scoring/seats.ts` decides both.
 - Rights and seats are read again for every operation, inside its transaction and under the
   fixture's lock. An operation for the other team is answered `forbidden`, one for what
   another phone has `taken`. Neither is stored, so the phone can send it again.
-- A team role may cover for the other team only while that side is free, and must ask for it
-  (`take`). The team itself gets a covered side back without asking.
+- A team role may cover for the other team only while that side is free, and must name it. The
+  phone does so with `cover` in every request that has operations for such a side. It is given
+  before the operations, so the end of the match cannot overtake the covered side's goals. The
+  team itself gets a covered side back without asking.
+- `take` moves a side or the clock from another phone, for a person who has said so. `cover`
+  gives only what nobody has: no seat, or a covering seat whose holder may record nothing here
+  any more. It leaves every other phone alone, also another one of the same person.
 - Phones' ids and scorers' names are for those who may open the match in the scoring routes:
   never in a public answer, a socket message, a log or the audit data.
 

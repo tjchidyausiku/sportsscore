@@ -12,7 +12,6 @@ import {
   isRefused,
   needsClock,
   nextBatch,
-  seatOf,
   SIDES,
   sidesOfOp,
   withDependents,
@@ -31,9 +30,9 @@ export interface SyncMatchInput {
   fixtureId: string;
   userId: string;
   /**
-   * Parts to take from another phone, or sides to cover for another team. Only for a run that
-   * the scorer asked for this in: it goes with one request, also when nothing waits. What the
-   * server did not give is in the state that it answers with.
+   * Parts to take from another phone. Only for a run that the scorer asked for this in: it goes
+   * with one request, also when nothing waits. What the server did not give is in the state that
+   * it answers with. A free side needs none of this: see `toCover`.
    */
   take?: readonly MatchPart[];
   /** The phone's time, from the same clock as the store's. */
@@ -45,8 +44,6 @@ interface Run {
   promise: Promise<SyncOutcome>;
   /** The next request takes these. */
   take: Set<MatchPart>;
-  /** Sides that this run has asked to cover: once each. */
-  covered: Set<SideKey>;
   /**
    * What the server did not take in this run. Things may change between two requests, and what
    * was logged later must not arrive first. So all of it is left alone until the next run,
@@ -93,7 +90,6 @@ export function syncMatch(input: SyncMatchInput): Promise<SyncOutcome> {
   const run: Run = {
     userId,
     take: new Set(take),
-    covered: new Set(),
     aside: new Map(),
     behind: new Set(),
     refusals: new Map(),
@@ -126,9 +122,7 @@ async function send(input: SyncMatchInput, run: Run, end: () => void): Promise<S
       run.take.clear();
       const known = [...all, ...problems.map((p) => p.op)];
       const sidesOf = (op: ScoringOp) => sidesOfOp(pack, op, known);
-      const waitingFor = own.flatMap(sidesOf);
-      const cover = toCover(run, pack, chosen).filter((side) => waitingFor.includes(side));
-      bringBack(run, [...take, ...cover]);
+      bringBack(run, take);
       const aside = withDependents(
         own,
         (op) =>
@@ -142,6 +136,7 @@ async function send(input: SyncMatchInput, run: Run, end: () => void): Promise<S
       const ops = nextBatch(own, waiting, aside, single > 0 ? 1 : MAX_BATCH);
       if (ops.length === 0 && take.length === 0) return outcomeOf(run, own);
 
+      const cover = toCover(run, pack, chosen, ops.flatMap(sidesOf));
       const answer = await request(input, run, pack, { take, cover, ops });
       if (answer === 'malformed') {
         single = ops.length;
@@ -167,23 +162,27 @@ function bringBack(run: Run, parts: readonly MatchPart[]): void {
 }
 
 /**
- * The sides to cover for another team in the next request: those that the server just refused
- * this user, that they chose, perhaps without a signal, and that nobody has. It gives them only
- * when they are named.
+ * The sides of another team that go with a request, of those that its operations are for: the
+ * ones that this user chose, perhaps without a signal. The server gives such a side before the
+ * operations, if nobody has it, and never takes it from another phone. So this needs no look at
+ * who has it, which may be old, and nothing in the request arrives before what belongs to it.
  *
- * Never before it refused them. What the phone knows of seats and rights may be old, and whoever
- * has a right to a side, or covers it from another phone, gets it from anybody by naming it.
- * That is for the person to decide. A seat of someone who covers may be this user's own on
- * another phone, which the state does not tell, so that is left alone too.
+ * Not a side that was refused in this run. It may be free by now, but what was logged for it
+ * waits for the next run, and must not find that something later came first.
  */
-function toCover(run: Run, pack: StoredPack, chosen: readonly SideKey[] | null): SideKey[] {
-  const sides = (chosen ?? []).filter(
+const toCover = (
+  run: Run,
+  pack: StoredPack,
+  chosen: readonly SideKey[] | null,
+  sides: readonly SideKey[],
+): SideKey[] =>
+  SIDES.filter(
     (side) =>
-      run.refusals.get(side) === 'forbidden' && !run.covered.has(side) && !seatOf(pack, side),
+      sides.includes(side) &&
+      chosen?.includes(side) &&
+      !pack.mySides.includes(side) &&
+      !run.refusals.has(side),
   );
-  for (const side of sides) run.covered.add(side);
-  return sides;
-}
 
 /** What to say at the end of a run that got its answers. `own`: what still waits. */
 function outcomeOf(run: Run, own: readonly ScoringOp[]): SyncOutcome {
@@ -208,14 +207,14 @@ async function request(
   { take, cover, ops }: { take: MatchPart[]; cover: SideKey[]; ops: ScoringOp[] },
 ): Promise<SyncOutcome | 'settled' | 'malformed'> {
   const { store, api, deviceId, fixtureId, now } = input;
-  const parts = [...new Set([...take, ...cover])];
   const sentAt = Math.floor(now());
   const times = (): RequestTimes => ({ sentAt, receivedAt: Math.floor(now()) });
   let result: SyncResult;
   try {
     result = await api.scoring.sync(pack.orgId, fixtureId, {
       deviceId,
-      ...(parts.length > 0 ? { take: parts } : {}),
+      ...(take.length > 0 ? { take } : {}),
+      ...(cover.length > 0 ? { cover } : {}),
       sentAt,
       ops,
     });
@@ -227,10 +226,6 @@ async function request(
     if (ops.length === 0) return 'offline';
     // But the server reads a body before it does anything, so nothing was taken.
     for (const part of take) run.take.add(part);
-    for (const side of cover) {
-      run.covered.delete(side);
-      run.refusals.set(side, 'forbidden');
-    }
     if (ops.length > 1) return 'malformed';
     const answers = ops.map(({ opId }) => ({
       opId,

@@ -121,6 +121,10 @@ export const syncSchema = z
       .array(z.enum(['home', 'away', 'clock']))
       .max(3)
       .optional(),
+    cover: z
+      .array(z.enum(['home', 'away']))
+      .max(2)
+      .optional(),
     sentAt: phoneTime,
     ops: z.array(operation).max(MAX_OPS),
   })

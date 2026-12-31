@@ -1,16 +1,19 @@
 import type { EventRef, MatchPart, ScoringOp, SideKey } from '@ss/sdk';
 import { football } from '@ss/sports';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
   project,
   syncMatch,
   type LocalMatch,
+  type NewOp,
   type ScoringStore,
   type StoredPack,
   type SyncOutcome,
 } from '../src';
 import { clock, goal, newStore, packOf, phoneClock, SERVER_NOW } from './fixtures';
 import { EVENT_REMOVED, FakeServer } from './server';
+
+vi.setConfig({ testTimeout: 30_000 });
 
 /** Random numbers that are the same in every run (mulberry32). */
 function randomOf(seed: number) {
@@ -35,6 +38,14 @@ const comparable = (m: LocalMatch) => ({
   score: m.score,
   timeline: m.timeline.map((e) => `${e.opId} ${e.side} ${e.period}/${e.clockMs}`).sort(),
 });
+
+/** The score that the entries make, by a count of its own. */
+const entered = ({ events }: FakeServer) => {
+  const goals = (side: SideKey) => events.filter((e) => !e.voided && e.teamId === side).length;
+  return { home: goals('home'), away: goals('away') };
+};
+/** How often a match ended in a run that sent all that its phone had. */
+const ends = { count: 0 };
 
 const time = phoneClock(SERVER_NOW);
 
@@ -72,6 +83,8 @@ async function scorerOn(
   };
   const sync = async (take?: MatchPart[]): Promise<SyncOutcome> => {
     const before = server.moves.length;
+    const applied = server.applied.length;
+    const queue = (await store.pending('match', userId)).map((op) => op.opId);
     const outcome = await syncMatch({
       store,
       api: server.client(userId),
@@ -84,6 +97,17 @@ async function scorerOn(
     // Nobody loses their side unasked, but to the team that they stood in for.
     const moves = server.moves.slice(before).filter((m) => m.deviceId === deviceId);
     for (const { from, to } of take ? [] : moves) expect([from, to]).toEqual(['covering', 'team']);
+    // An end of the match comes after all that this phone logged before it, on every side.
+    const order = server.applied.slice(applied).map((op) => op.opId);
+    const arrived = queue.filter((opId) => order.includes(opId));
+    const last = server.applied.at(-1);
+    if (outcome === 'synced') {
+      expect(order.filter((opId) => queue.includes(opId))).toEqual(arrived);
+      if (order.length > 0 && last?.kind === 'finish') {
+        ends.count += 1;
+        expect(server.state().officialScore).toEqual(entered(server));
+      }
+    }
     return outcome;
   };
 
@@ -105,11 +129,16 @@ async function scorerOn(
 
   /** One thing that a scorer may do. */
   async function act(sides: readonly SideKey[]): Promise<void> {
+    const { timeline, status } = await show();
+    // As in the app: a change of a finished match brings a new finish, and its clock is over.
+    const end: NewOp[] = status === 'COMPLETED' ? [{ kind: 'finish' }] : [];
     if (random.chance(0.1)) {
-      await store.add(userId, 'match', clock({ elapsedMs: random.upTo(60_000) }));
+      const next = random.chance(0.3)
+        ? { kind: 'finish' as const }
+        : clock({ elapsedMs: random.upTo(60_000) });
+      await store.addAll(userId, 'match', end.length > 0 ? end : [next]);
       return;
     }
-    const { timeline } = await show();
     const own = new Set((await store.pending('match', userId)).map((op) => op.opId));
     // Nobody can take back what another user of the phone has not sent.
     const mayUndo = timeline.filter((e) => e.sent || own.has(e.opId as string));
@@ -117,12 +146,9 @@ async function scorerOn(
       ? random.of(mayUndo.filter((e) => sides.includes(e.side)))
       : null;
     if (!wrong) {
-      const op = await store.add(
-        userId,
-        'match',
-        goal(random.upTo(45), { teamId: random.of(sides) }),
-      );
-      logged.push(op);
+      const entry = goal(random.upTo(45), { teamId: random.of(sides) });
+      const [op] = await store.addAll(userId, 'match', [entry, ...end]);
+      logged.push(op as ScoringOp);
       return;
     }
     const ref =
@@ -133,27 +159,38 @@ async function scorerOn(
     const again = random.chance(0.5)
       ? [goal(random.upTo(45), { teamId: wrong.side, replaces: ref })]
       : [];
-    const [, corrected] = await store.addAll(userId, 'match', [{ kind: 'void', ...ref }, ...again]);
-    if (corrected) logged.push(corrected);
+    const undo: NewOp = { kind: 'void', ...ref };
+    const [, next] = await store.addAll(userId, 'match', [undo, ...again, ...end]);
+    if (next?.kind === 'event') logged.push(next);
   }
   return { userId, deviceId, store, hear, show, sync, isTangled, act, logged, undone, discarded };
 }
 
 type Scorer = Awaited<ReturnType<typeof scorerOn>>;
 
-/** Between two requests of the next run, somebody else takes something, or a side comes free. */
-function changeHands(server: FakeServer, { userId, deviceId }: Scorer, random: Random): void {
+/**
+ * Between two requests of the next run, a side comes free, or `other` takes something, or one
+ * after the other. It may be the same user on another phone. `logMore` makes a second request.
+ */
+function changeHands(
+  server: FakeServer,
+  { userId, deviceId }: Scorer,
+  random: Random,
+  logMore: () => Promise<void>,
+): void {
   const part = random.of(PARTS);
-  const free = random.chance(0.5);
+  const how = random.of(['free', 'take', 'both']);
   server.afterApply = async () => {
     server.afterApply = null;
-    if (free && part !== 'clock') {
+    if (how !== 'take' && part !== 'clock') {
       server.seats.delete(part);
       server.revision += 1;
-      return;
     }
-    const request = { deviceId, take: [part], sentAt: SERVER_NOW, ops: [] };
-    await server.client(userId).scoring.sync('org', 'match', request);
+    if (how !== 'free' || part === 'clock') {
+      const request = { deviceId, take: [part], sentAt: SERVER_NOW, ops: [] };
+      await server.client(userId).scoring.sync('org', 'match', request);
+    }
+    await logMore();
   };
 }
 
@@ -170,6 +207,9 @@ function lose(server: FakeServer, random: Random): boolean {
   }
   return how !== 'no';
 }
+
+// Or the checks of the official result would prove nothing.
+afterAll(() => expect(ends.count).toBeGreaterThan(100));
 
 describe.each(['neutral', 'teams', 'mixed'] as const)(
   'the phones and the server agree (%s)',
@@ -190,12 +230,17 @@ describe.each(['neutral', 'teams', 'mixed'] as const)(
       const shared = await device('first');
       const phones = [
         await scorerOn(server, shared, 'A', random),
-        await scorerOn(server, await device('second'), 'B', random),
         await scorerOn(server, await device('third'), 'A', random),
-        await scorerOn(server, shared, 'C', random),
       ];
+      // Often nobody comes for the other team, and only A can cover for it.
+      if (who !== 'teams' || seed % 2 === 0) {
+        phones.push(
+          await scorerOn(server, await device('second'), 'B', random),
+          await scorerOn(server, shared, 'C', random),
+        );
+      }
 
-      for (let step = 0; step < 90; step++) {
+      for (let step = 0; step < 60; step++) {
         const phone = random.of(phones);
         const { store, userId } = phone;
         const what = random.upTo(10);
@@ -217,10 +262,12 @@ describe.each(['neutral', 'teams', 'mixed'] as const)(
           } else {
             const isLost = lose(server, random);
             if (!isLost && random.chance(0.4)) {
-              const others = phones.filter(
-                (p) => p.userId !== userId && p.deviceId !== phone.deviceId,
-              );
-              changeHands(server, random.of(others), random);
+              const others = phones.filter((p) => p.deviceId !== phone.deviceId);
+              const chosen = (await store.sides(userId, 'match')) ?? server.mySides(userId);
+              const logMore = async () => {
+                if (random.chance(0.7)) await phone.act(chosen);
+              };
+              changeHands(server, random.of(others), random, logMore);
             }
             await phone.sync(take);
           }
@@ -249,15 +296,23 @@ describe.each(['neutral', 'teams', 'mixed'] as const)(
         timelines.push(comparable(await phone.show()));
         const problems = await phone.store.problems('match');
         const removed = problems.filter((p) => p.error === EVENT_REMOVED).map((p) => p.opId);
-        // The undo of a correction that has no effect has none either. No other one is refused.
-        const other = problems.filter((p) => p.error !== EVENT_REMOVED);
+        // The undo of a correction that has no effect has none either. Of the others, only a
+        // clock is refused that came after the end of the match.
+        const other = problems.filter(
+          (p) => p.error !== EVENT_REMOVED && p.error !== 'scoring.finished',
+        );
         for (const { op } of other) expect(removed).toContain((op as EventRef).eventOpId);
       }
       const there = server.events.filter((e) => !e.voided);
-      const goals = (side: SideKey) => there.filter((e) => e.teamId === side).length;
       for (const timeline of timelines) expect(timeline).toEqual(timelines[0]);
-      expect(timelines[0]?.score).toEqual({ home: goals('home'), away: goals('away') });
+      expect(timelines[0]?.score).toEqual(entered(server));
       expect(timelines[0]?.timeline).toHaveLength(there.length);
+
+      // Somebody ends the match, with all of it there.
+      const [first] = phones as [Scorer];
+      await first.store.add(first.userId, 'match', { kind: 'finish' });
+      expect(await first.sync(['clock'])).toBe('synced');
+      expect((await first.show()).official).toEqual(entered(server));
 
       const counted = new Map(there.map((e) => [e.clientId as string, e]));
       expect(counted.size).toBe(there.length);

@@ -55,6 +55,8 @@ export class FakeServer {
   /** Operations that make the whole batch malformed. */
   readonly malformed = new Set<string>();
   readonly rejects = new Map<string, string>();
+  /** A rule of the sport or of lineups: why an operation is wrong for good, as things are. */
+  rule: (op: ScoringOp) => string | null = () => null;
   /** What an admin has set. */
   status: FixtureStatus = 'LIVE';
   /** Every operation that was applied, in order. */
@@ -150,14 +152,22 @@ export class FakeServer {
     return seat?.deviceId !== deviceId || seat.userId !== userId || seat.kind !== kind;
   }
 
-  private covers(deviceId: string, side: SideKey): boolean {
+  /** The seat as it counts for this user: whoever has no side here any more covers for nobody. */
+  private seatOf(side: SideKey, userId: string) {
     const seat = this.seats.get(side);
+    const isOver =
+      seat?.kind === 'covering' && seat.userId !== userId && this.mySides(seat.userId).length === 0;
+    return isOver ? undefined : seat;
+  }
+
+  private covers(deviceId: string, userId: string, side: SideKey): boolean {
+    const seat = this.seatOf(side, userId);
     return seat?.kind === 'covering' && seat.deviceId === deviceId;
   }
 
   private async sync(request: Request): Promise<SyncResult> {
     this.requests.push(request);
-    const { ops, take = [], deviceId, userId } = request;
+    const { ops, take = [], cover = [], deviceId, userId } = request;
     const fault = this.faults.shift();
     if (fault) throw fault();
     if (ops.length > 100 || ops.some((op) => this.malformed.has(op.opId))) {
@@ -165,14 +175,14 @@ export class FakeServer {
     }
     if (this.mySides(userId).length === 0) throw new ApiError(403, 'orgs.forbidden');
     if (this.status !== 'POSTPONED') {
-      const taken = take.filter((part) => {
-        if (part === 'clock' || this.mayRecord(userId, part)) return true;
-        const seat = this.seats.get(part);
-        return (
-          !seat ||
-          this.covers(deviceId, part) ||
-          (seat.kind === 'covering' && seat.userId === userId)
-        );
+      const taken = [...SIDES, 'clock' as const].filter((part) => {
+        if (part === 'clock') return take.includes(part);
+        const seat = this.seatOf(part, userId);
+        if (!seat) return take.includes(part) || cover.includes(part);
+        const isOwn =
+          this.covers(deviceId, userId, part) ||
+          (seat.kind === 'covering' && seat.userId === userId);
+        return take.includes(part) && (isOwn || this.mayRecord(userId, part));
       });
       const changed = taken.map((part) => this.claim(part, deviceId, userId));
       if (changed.includes(true)) this.revision += 1;
@@ -212,7 +222,7 @@ export class FakeServer {
         refused.set(opId, refusal);
         return { opId, ...refusal };
       }
-      const error = this.rejects.get(opId) ?? this.broken(op, deviceId);
+      const error = this.rejects.get(opId) ?? this.rule(op) ?? this.broken(op, deviceId);
       this.answers.set(opId, error);
       if (error !== null) return { opId, outcome: 'rejected', error };
       this.revision += 1;
@@ -259,12 +269,12 @@ export class FakeServer {
     userId: string,
   ): Refusal | null {
     for (const part of sides) {
-      if (!this.mayRecord(userId, part) && !this.covers(deviceId, part)) {
+      if (!this.mayRecord(userId, part) && !this.covers(deviceId, userId, part)) {
         return { outcome: 'forbidden', part, error: 'scoring.teamForbidden' };
       }
     }
     for (const part of op.kind === 'lineup' ? [] : sides) {
-      const seat = this.seats.get(part);
+      const seat = this.seatOf(part, userId);
       if (!seat || seat.deviceId === deviceId) continue;
       if (seat.kind === 'covering' && this.rights.get(userId)?.linked?.includes(part)) continue;
       return { outcome: 'taken', part, holderName: seat.userId };
