@@ -67,7 +67,9 @@ again:
 
 - if an entry or a lineup changes, all signatures go, and everybody signs the new record;
 - if a team says that an entry is wrong or missing, the teams' signatures go, and both sign again
-  once that is settled.
+  once that is settled;
+- if the referee signs after a team did, or signs again, for example under another name, the teams'
+  signatures go, and both sign again.
 
 ## When somebody does not sign
 
