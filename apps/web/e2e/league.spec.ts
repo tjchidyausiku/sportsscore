@@ -979,7 +979,8 @@ test('typing over a result from the phone asks first, and says what goes with it
     // The referee signs before the answer.
     await scoreOnPhone(owner, org, id, 'phone-1', [{ ...SIGNED, homeScore: 0, awayScore: 0 }]);
     await confirm.press('Enter');
-    await expect(warning).toContainText('the player statistics and the sign-offs of this match');
+    await expect(warning).toContainText('The referee has signed this result.');
+    await expect(warning).toContainText('the player statistics of this match are removed');
     if (way === 0) await expect(warning).toBeFocused();
     expect(await stored()).toEqual(['COMPLETED', 0, 0, 1, undefined]);
     await confirm.click();
