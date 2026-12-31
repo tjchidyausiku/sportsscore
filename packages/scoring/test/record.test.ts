@@ -197,6 +197,17 @@ describe('confirmed by the league', () => {
     expect(m).toMatchObject({ score: { home: 1, away: 0 }, record: { verification: 'league' } });
   });
 
+  it('nor does `done` undo it by making one of one phone a match of two teams', () => {
+    const state: Partial<ScoringState> = {
+      ...{ ...ONE_PHONE, verification: 'league', signOffs: [signed('LEAGUE')] },
+    };
+    const m = show(state, [goal(5, { teamId: 'away', playerId: 'a1' }), done('away')], {
+      mySides: ['away'],
+    });
+    expect(m).toMatchObject({ twoTeam: false, done: [], score: { home: 1, away: 0 } });
+    expect(m).toMatchObject({ signOffs: [{ role: 'LEAGUE' }], record: { verification: 'league' } });
+  });
+
   it('a neutral scorer changes it', () => {
     const m = show(LEAGUE, [goal(5)], { mySides: ['home', 'away'], teamSides: [] });
     expect(m).toMatchObject({ score: { home: 2 }, record: { verification: 'provisional' } });

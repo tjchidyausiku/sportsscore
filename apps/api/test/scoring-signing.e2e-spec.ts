@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import Redis from 'ioredis';
-import { PrismaClient, type FixtureStatus, type Role } from '@ss/db';
+import { PrismaClient, publicVerification, type FixtureStatus, type Role } from '@ss/db';
 import { NOTIFICATIONS_QUEUE, STANDINGS_QUEUE, type NotifyJob, type StandingsJob } from '@ss/jobs';
 import request from 'supertest';
 import { createApp } from '../src/app';
@@ -1048,6 +1048,70 @@ describe('Scoring: the shared record and its signatures', () => {
       expect(await verificationOf(m)).toBe('provisional');
       expect(await rowsOf(m)).toEqual([]);
       expect((await stateOf(m)).officialScore).toEqual({ home: 1, away: 1 });
+    });
+
+    describe('one phone recorded it, and no referee came', () => {
+      /** The league's scorer recorded the home team only, so the away side is free. */
+      async function onePhone() {
+        const m = await mkMatch('football', true);
+        const { state } = await neutral(m, homeOps(m));
+        const { recordHash } = state;
+        const { body } = await confirm(m, { reason: REASON, recordHash }).expect(200);
+        expect(body).toMatchObject({ verification: 'league', twoTeam: false });
+        return m;
+      }
+      async function expectSettled(m: Match) {
+        const state = await stateOf(m);
+        expect(state).toMatchObject({
+          ...{ verification: 'league', twoTeam: false, officialScore: { home: 1, away: 0 } },
+          signOffs: [{ role: 'LEAGUE', method: 'league', reason: REASON }],
+        });
+        expect(state.seats.map((s) => s.side)).toEqual(['home']);
+        // What everybody sees.
+        expect(publicVerification(await row(m))).toBe('confirmed');
+      }
+
+      it('a late phone of the other team, with goals and `done`, leaves it so', async () => {
+        const m = await onePhone();
+        const late = await theirs(m, [goal(m, 'away'), goal(m, 'away'), done('away')]);
+        expect(outcomes(late)).toEqual(late.results.map(() => 'rejected scoring.finished'));
+        await expectSettled(m);
+      });
+
+      it.each(['take', 'cover'])('so does `%s`, and the batch goes on', async (how) => {
+        const m = await onePhone();
+        expect((await theirs(m, [], { [how]: ['away'] })).results).toEqual([]);
+        const late = await theirs(m, [goal(m, 'away')], { [how]: ['away'] });
+        expect(outcomes(late)).toEqual(['rejected scoring.finished']);
+        await expectSettled(m);
+      });
+
+      it('nor does somebody of the home team get to cover the free side', async () => {
+        const m = await onePhone();
+        const late = await ours(m, [goal(m, 'away'), done('away')], { cover: ['away'] });
+        // Not stored: their phone keeps it, and says that it does not count.
+        const refused = 'forbidden away scoring.teamForbidden';
+        expect(outcomes(late)).toEqual([refused, refused]);
+        await expectSettled(m);
+      });
+
+      it('nor does `take` move a side or the clock from another phone', async () => {
+        const m = await onePhone();
+        const { state } = await ours(m, [], { take: ['home', 'clock'] });
+        expect(state).toMatchObject({ clockPhone: null, verification: 'league' });
+        expect(state.seats).toMatchObject([{ side: 'home', deviceId: 'phone-n' }]);
+      });
+
+      it('a scorer still takes a side, and changes it', async () => {
+        const m = await onePhone();
+        const other = { deviceId: 'phone-n2' };
+        const { state } = await sync(m, scorer, other, [], { take: ['home', 'away'] });
+        expect(state.seats.map((s) => s.deviceId)).toEqual(['phone-n2', 'phone-n2']);
+        expect(state.verification).toBe('league');
+        expect(outcomes(await sync(m, scorer, other, [goal(m, 'away')]))).toEqual(['applied']);
+        expect(await verificationOf(m)).toBe('provisional');
+        expect(await rowsOf(m)).toEqual([]);
+      });
     });
   });
 

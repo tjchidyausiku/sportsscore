@@ -180,15 +180,24 @@ export async function tellsCorrection(tx: TenantTx, fixtureId: string): Promise<
  * After an admin has confirmed the result, people with limited teams change nothing any more.
  * `all`: the caller may act for every team.
  */
-export async function assertNotSettled(
+export async function isSettled(
   tx: TenantTx,
   fixtureId: string,
   { all }: { all: boolean },
-): Promise<void> {
-  if (all) return;
+): Promise<boolean> {
+  if (all) return false;
   const fixture = await tx.fixture.findUnique({
     where: { id: fixtureId },
     select: { verification: true },
   });
-  if (fixture?.verification === 'league') throw new ConflictException({ message: FINISHED });
+  return fixture?.verification === 'league';
+}
+
+/** Refuses a change of a match that is settled for the caller: see `isSettled`. */
+export async function assertNotSettled(
+  tx: TenantTx,
+  fixtureId: string,
+  who: { all: boolean },
+): Promise<void> {
+  if (await isSettled(tx, fixtureId, who)) throw new ConflictException({ message: FINISHED });
 }

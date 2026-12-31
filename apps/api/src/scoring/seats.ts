@@ -3,7 +3,7 @@ import type { MatchSeat, SeatKind } from '@ss/db';
 import { isId, notFound, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND } from '../competitions/common';
 import { MatchStateService } from '../matches/match-state.service';
-import { recordChanged } from '../matches/verification';
+import { isSettled, recordChanged } from '../matches/verification';
 import { FORBIDDEN } from '../orgs/org-access.guard';
 import { linkedTeamsOf, teamAccessOf } from '../orgs/team-access';
 import { grantedTeam } from './grants';
@@ -204,6 +204,9 @@ export class SeatsService {
    * Takes those `parts` that the person may have, whoever has them now, and leaves the others.
    * Of `cover`, it takes only sides that nobody has: a phone names these without asking anyone,
    * so they never leave another phone, whatever the person's rights.
+   *
+   * Nothing of a match that is settled for the person: a new seat can make it one of two teams,
+   * and that would undo what the league confirmed.
    */
   async take(
     tx: TenantTx,
@@ -213,6 +216,7 @@ export class SeatsService {
   ): Promise<void> {
     const board = await this.read(tx, phone);
     if (!hasRights(board.rights)) return;
+    if (await isSettled(tx, phone.match.fixtureId, board.rights)) return;
     const sides = SIDES.filter((side) => {
       if (!board.seats[side]) return parts.includes(side) || cover.includes(side);
       const may = mayRecord(board.rights, side) || this.coveredBy(board, phone, side);

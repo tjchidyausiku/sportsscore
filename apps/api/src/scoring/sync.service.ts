@@ -100,8 +100,11 @@ const isOff = (status: FixtureStatus): boolean => status === 'POSTPONED' || stat
 /** What the public match shows. The others may only change whether its result is confirmed. */
 const PUBLIC_KINDS: readonly OpKind[] = ['lineup', 'clock', 'event', 'void', 'finish'];
 
-/** What changes the match, or says that it should be: see `assertNotSettled`. */
-const CHANGING: readonly OpKind[] = ['lineup', 'event', 'void', 'flag', 'finish'];
+/**
+ * What changes the match, or says that it should be: see `assertNotSettled`. `done` may give the
+ * phone a seat, and with it make the match one of two teams.
+ */
+const CHANGING: readonly OpKind[] = ['lineup', 'event', 'void', 'flag', 'finish', 'done'];
 
 /**
  * The kinds that wait until an admin reinstates the match. They are not wrong: the phone was

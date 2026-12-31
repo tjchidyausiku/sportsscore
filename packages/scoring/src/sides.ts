@@ -196,8 +196,13 @@ function takesFromOther(
   return !seat || seat.deviceId === deviceId || kind === 'lineup' || seat.kind === 'covering';
 }
 
-/** What changes the match, or says that it should be. */
-const CHANGING: readonly ScoringOp['kind'][] = ['lineup', 'event', 'void', 'flag', 'finish'];
+/**
+ * What changes the match, or says that it should be. `done` may bring a seat, and with it make
+ * the match one of two teams. As in apps/api/src/scoring/sync.service.ts.
+ */
+const CHANGING: readonly ScoringOp['kind'][] = [
+  ...(['lineup', 'event', 'void', 'flag', 'finish', 'done'] as const),
+];
 
 /** The operations that the server would not take from this phone as things are, by id. */
 export function withoutEffect(

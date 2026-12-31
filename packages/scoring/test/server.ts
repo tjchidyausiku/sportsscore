@@ -26,7 +26,7 @@ type Rights = { all?: boolean; linked?: SideKey[] };
 
 const SIDES = ['home', 'away'] as const;
 const ENDING = ['clock', 'finish', 'signOff', 'done'];
-const CHANGING = ['lineup', 'event', 'void', 'flag', 'finish'];
+const CHANGING = ['lineup', 'event', 'void', 'flag', 'finish', 'done'];
 const SCORING = [...ENDING, 'event', 'void', 'flag', 'withdrawFlag'];
 export const EVENT_NOT_FOUND = 'results.eventNotFound';
 export const EVENT_REMOVED = 'scoring.eventRemoved';
@@ -171,6 +171,12 @@ export class FakeServer {
     return this.league ? 'league' : 'provisional';
   }
 
+  /** An admin has confirmed the result, and this user may not act for every team. */
+  private isSettled(userId: string): boolean {
+    const { all = false } = this.rights.get(userId) ?? { all: true };
+    return this.verification() === 'league' && !all;
+  }
+
   private mayRecord(userId: string, side: SideKey): boolean {
     const { all = false, linked = [] } = this.rights.get(userId) ?? { all: true };
     return all || linked.includes(side);
@@ -220,7 +226,7 @@ export class FakeServer {
       throw new ApiError(400, 'scoring.invalid', { path: 'ops.0' });
     }
     if (this.mySides(userId).length === 0) throw new ApiError(403, 'orgs.forbidden');
-    if (this.status !== 'POSTPONED') {
+    if (this.status !== 'POSTPONED' && !this.isSettled(userId)) {
       const taken = [...SIDES, 'clock' as const].filter((part) => {
         if (part === 'clock') return take.includes(part);
         const seat = this.seatOf(part, userId);
@@ -359,10 +365,7 @@ export class FakeServer {
 
   /** The rule that the operation breaks, whenever it is sent. */
   private broken(op: ScoringOp, deviceId: string, userId: string): string | null {
-    const { all = false } = this.rights.get(userId) ?? { all: true };
-    if (this.verification() === 'league' && !all && CHANGING.includes(op.kind)) {
-      return 'scoring.finished';
-    }
+    if (this.isSettled(userId) && CHANGING.includes(op.kind)) return 'scoring.finished';
     if (op.kind === 'withdrawFlag') return this.flagOf(op.flagOpId) ? null : FLAG_NOT_FOUND;
     if (op.kind === 'signOff' && this.twoTeam) return 'scoring.signOnline';
     if (op.kind === 'done' && !this.twoTeam && this.kindOf(op.side, userId) === 'neutral') {
