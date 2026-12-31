@@ -33,7 +33,7 @@ export function limitedFetch(signal?: AbortSignal): FetchLike {
         signal: own.signal,
       });
       const text = await res.text();
-      return { status: res.status, ok: res.ok, text: async () => text };
+      return { status: res.status, ok: res.ok, headers: res.headers, text: async () => text };
     };
     try {
       return await Promise.race([stopped, ask()]);

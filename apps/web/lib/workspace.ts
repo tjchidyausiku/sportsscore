@@ -1,5 +1,12 @@
 import 'server-only';
-import { ADMIN_ROLES, LINEUP_ROLES, RESULT_ROLES, type OrgWithRoles, type Role } from '@ss/sdk';
+import {
+  ADMIN_ROLES,
+  INVITER_ROLES,
+  RESULT_ROLES,
+  SCORING_ROLES,
+  type OrgWithRoles,
+  type Role,
+} from '@ss/sdk';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
 import { serverApi } from './api';
@@ -28,12 +35,44 @@ export function canEnterResults(roles: readonly Role[]): boolean {
   return roles.some((r) => (RESULT_ROLES as readonly string[]).includes(r));
 }
 
-/** Whether the squad editor and its player search are shown. The API enforces it too. */
-export function canEditSquads(roles: readonly Role[]): boolean {
-  return roles.some((r) => (LINEUP_ROLES as readonly string[]).includes(r));
+/**
+ * Whether the squad editor of a team and its player search are shown: a team manager has
+ * them for linked teams only. The API enforces it too.
+ */
+export function canEditSquad(
+  { roles, teamIds }: Pick<OrgWithRoles, 'roles' | 'teamIds'>,
+  teamId: string,
+): boolean {
+  return canEnterResults(roles) || (roles.includes('TEAM_MANAGER') && teamIds.includes(teamId));
 }
 
-/** Whether the scorer, the events and the sign-offs of a match are shown. The API enforces it too. */
-export function canSeeScoring(roles: readonly Role[]): boolean {
-  return roles.some((r) => (LINEUP_ROLES as readonly string[]).includes(r));
+/** Whether the People page is shown: members, their roles and teams. The API enforces it too. */
+export function canSeePeople(roles: readonly Role[]): boolean {
+  return roles.some((r) => (INVITER_ROLES as readonly string[]).includes(r));
+}
+
+/**
+ * Whether the match codes of a match between these teams are shown: a team manager has them for
+ * matches of linked teams, and gets those teams only. The API enforces it too.
+ */
+export function canGiveCodes(
+  { roles, teamIds }: Pick<OrgWithRoles, 'roles' | 'teamIds'>,
+  sides: readonly string[],
+): boolean {
+  return (
+    canManage(roles) || (roles.includes('TEAM_MANAGER') && sides.some((id) => teamIds.includes(id)))
+  );
+}
+
+/**
+ * Whether the scorer, the events and the sign-offs of a match between these teams are shown:
+ * a team role has them for the matches of linked teams only. The API enforces it too.
+ */
+export function canSeeScoring(
+  { roles, teamIds }: Pick<OrgWithRoles, 'roles' | 'teamIds'>,
+  sides: readonly string[],
+): boolean {
+  if (canEnterResults(roles)) return true;
+  const records = roles.some((r) => (SCORING_ROLES as readonly string[]).includes(r));
+  return records && sides.some((id) => teamIds.includes(id));
 }

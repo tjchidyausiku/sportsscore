@@ -40,6 +40,7 @@ export const fixture = (change: Partial<PublicFixture> = {}): PublicFixture => (
   status: 'SCHEDULED',
   homeResult: null,
   awayResult: null,
+  verification: null,
   live: null,
   revision: 0,
   ...change,

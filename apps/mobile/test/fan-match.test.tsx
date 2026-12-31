@@ -3,12 +3,14 @@ import { act, fireEvent, screen } from 'expo-router/testing-library';
 import { AccessibilityInfo, Dimensions, Linking, StyleSheet } from 'react-native';
 import { appState, live, network } from './fakes';
 import {
+  confirmed,
   ended,
   goal,
   match,
   message,
   NOT_PUBLIC,
   playing,
+  provisional,
   serveDevices,
   serveSites,
   site,
@@ -111,6 +113,79 @@ describe('a live match', () => {
     await send('harare', playing(GAME, [1, 0], 3));
     await later(5000);
     expect(announce.mock.calls).toEqual([['Dynamos 1, CAPS 0', { queue: true }]]);
+  });
+});
+
+describe('a result that two teams still have to confirm', () => {
+  const HINT = 'Provisional: the result still has to be confirmed.';
+  const label = () => screen.queryByText(/Provisional|Confirmed/);
+
+  it('says so in words next to "Full time", with what it means', async () => {
+    harare.fixtures = [provisional(GAME, [2, 1])];
+    await open(PAGE);
+    expect(screen.getByText('Full time · Provisional')).toBeOnTheScreen();
+    expect(screen.getByText(HINT)).toBeOnTheScreen();
+  });
+
+  it('is followed while the page is open, and no longer than it is provisional', async () => {
+    await open(PAGE);
+    await send('harare', provisional(GAME, [2, 1], 5));
+    await later(60_000);
+    expect(screen.getByText('Full time · Provisional')).toBeOnTheScreen();
+    expect([...live.socket().watched.keys()]).toEqual(['f1']);
+    await send('harare', confirmed(GAME, [2, 1], 6));
+    expect(screen.getByText('Full time · Confirmed')).toBeOnTheScreen();
+    expect(screen.queryByText(HINT)).toBeNull();
+    await later(1000);
+    expect(live.open()).toHaveLength(0);
+  });
+
+  it('is followed too when the page is opened long after the match', async () => {
+    const old = { ...GAME, kickoffAt: '2026-12-13T13:00:00.000Z' };
+    harare.fixtures = [provisional(old, [2, 1])];
+    await open(PAGE);
+    expect([...live.socket().watched.keys()]).toEqual(['f1']);
+    await status('offline');
+    harare.fixtures = [confirmed(old, [2, 1], 10)];
+    await later(45_000);
+    expect(screen.getByText('Full time · Confirmed')).toBeOnTheScreen();
+  });
+
+  it('an old cached match without the field shows no label', async () => {
+    const old: Partial<ReturnType<typeof match>> = ended(GAME, [2, 1]);
+    delete old.verification;
+    harare.fixtures = [old as typeof GAME];
+    await open(PAGE);
+    expect(score()).toBe('Dynamos 2, CAPS 1');
+    expect(label()).toBeNull();
+    await later(2000);
+    await screen.unmount();
+    network.down = true;
+    await open(PAGE);
+    expect(score()).toBe('Dynamos 2, CAPS 1');
+    expect(label()).toBeNull();
+    expect(live.sockets).toHaveLength(0);
+  });
+
+  it('nor does one with a word that this app does not know', async () => {
+    harare.fixtures = [{ ...ended(GAME, [2, 1]), verification: 'appealed' as never }];
+    await open(PAGE);
+    expect(label()).toBeNull();
+  });
+
+  it('is no news when it changes or is confirmed; a change of a confirmed one is, once', async () => {
+    await open(PAGE);
+    await send('harare', playing(GAME, [1, 0], 2));
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    announce.mockClear();
+    await send('harare', provisional(GAME, [1, 0], 3));
+    await send('harare', provisional(GAME, [2, 0], 4));
+    await send('harare', confirmed(GAME, [3, 0], 5));
+    expect(announce).not.toHaveBeenCalled();
+    harare.fixtures = [provisional(GAME, [3, 1], 6)];
+    await leaveAndReturn(60_000);
+    await send('harare', provisional(GAME, [3, 2], 7));
+    expect(announce.mock.calls).toEqual([['Dynamos 3, CAPS 1', { queue: true }]]);
   });
 });
 

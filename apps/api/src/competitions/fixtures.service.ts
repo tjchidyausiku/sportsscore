@@ -35,6 +35,8 @@ import { assertExpected, type ExpectedMatch } from '../matches/expected';
 import { StandingsQueueService } from '../matches/standings-queue.service';
 import { LivePublisher } from '../live/live-publisher.service';
 import { MatchStateService } from '../matches/match-state.service';
+import { refreshVerification } from '../matches/verification';
+import { lockMembers } from '../orgs/members.service';
 
 export interface FixtureView {
   id: string;
@@ -309,11 +311,13 @@ export class FixturesService {
    * Deletes every fixture of a division (a wrongly generated list) with their
    * lineups, which the database cascades. Refused once anything was recorded: a
    * result, or a match event, voided or not; and while a match is on, when a phone may
-   * have only started its clock. Lock order: the division, then all its
-   * fixtures, because events and lineups are saved under the fixture's lock alone.
+   * have only started its clock. Lock order: the organisation, because match codes go
+   * too (`lockMembers`), the division, then all its fixtures, because events and lineups
+   * are saved under the fixture's lock alone.
    */
   async removeAll(ctx: ClubCtx, divisionId: string): Promise<{ deleted: number }> {
     const outcome = await ctx.db.$transaction(async (tx) => {
+      await lockMembers(tx, ctx.orgId);
       await lockDivision(tx, divisionId);
       const { count } = await tx.fixture.updateMany({
         where: { divisionId },
@@ -480,7 +484,11 @@ export class FixturesService {
         // of a match in play.
         await this.states.touchState(tx, ctx, id);
         await this.states.stopClock(tx, id);
-        if (data.status === 'SCHEDULED') await this.states.resetClockIfNoEvents(tx, id);
+        if (data.status === 'SCHEDULED') {
+          await this.states.goesOn(tx, id);
+          await this.states.resetClockIfNoEvents(tx, id);
+        }
+        await refreshVerification(tx, id);
       } else {
         await tx.fixture.update({ where: { id }, data });
       }

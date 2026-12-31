@@ -107,6 +107,7 @@ describe('Sports catalogue, venues, teams and players', () => {
       'CLUB_ADMIN',
       'LEAGUE_ADMIN',
       'TEAM_MANAGER',
+      'TEAM_SCORER',
       'SCORER',
       'REFEREE',
       'PLAYER',
@@ -875,7 +876,7 @@ describe('Sports catalogue, venues, teams and players', () => {
         expect((list.body as PlayerPage).items[0]?.dateOfBirth).toBe(DOB);
       });
 
-      it.each(['FAN', 'REFEREE', 'PLAYER'] as const)(
+      it.each(['TEAM_SCORER', 'FAN', 'REFEREE', 'PLAYER'] as const)(
         'gives null to %s on get and list, but the other fields are intact',
         async (role) => {
           const got = await http()

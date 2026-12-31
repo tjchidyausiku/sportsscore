@@ -1,36 +1,66 @@
 import {
   isHeld,
   project,
+  type ClockState,
   type LocalEvent,
   type LocalMatch,
   type NewOp,
   type Problem,
   type ScoringStore,
   type StoredPack,
+  type ThisPhone,
 } from '@ss/scoring';
-import { ApiError, RESULT_ROLES, type OrgWithRoles, type ScoringOp } from '@ss/sdk';
+import { ApiError, type MatchPart, type ScoringOp } from '@ss/sdk';
 import type { SportDefinition } from '@ss/sport-engine';
 import { SPORTS } from '@ss/sports';
 import { impactAsync, ImpactFeedbackStyle } from 'expo-haptics';
 import { AppState } from 'react-native';
-import { CannotFinish, correctionOf, findEvent, isFinished, type Correction } from './rules';
+import { createFollower } from './follow';
+import { createParts, mayFinish, type Parts } from './parts';
+import {
+  CannotFinish,
+  correctionOf,
+  findEvent,
+  isFinished,
+  SIDES,
+  type Correction,
+  type Side,
+} from './rules';
+import { seatOf, standpointOf, strandedOf, type Stranded } from './seating';
+import { createSigning, type Signing } from './signing';
 import type { ScoringSync } from './sync';
 
 /** How often sending is tried while something waits. */
 export const RETRY_MS = 15_000;
 /** The same while the server waits for an admin: that may take days, or a minute. */
 export const HELD_MS = 60_000;
+/** What the server said so recently about the user's rights still holds. */
+const FRESH_MS = 10_000;
 
 export interface OpenMatchState {
-  /** Null until the match was read or received. */
+  /** Null until the match was read or received. `mySides`: without those that were refused. */
   pack: StoredPack | null;
   /** Null for a sport that this version of the app does not have. */
   def: SportDefinition | null;
   match: LocalMatch | null;
   /** The same without what others have unsent on this phone: what the server will have. */
   own: LocalMatch | null;
+  /** This phone in the match; its `sides` are what it records, or null while nobody chose. */
+  phone: ThisPhone | null;
+  /** What the user chose to record, as it is saved. */
+  chosen: readonly Side[] | null;
+  /** The clock that only this phone has, whether it is shown or not. */
+  localClock: ClockState | null;
+  /** The scorer asked for the clock while nobody had it, and the page with it is still open. */
+  clockWanted: boolean;
+  /** Something that they did to the clock was dropped, and they were not told yet. */
+  clockLost: boolean;
   /** The unsent operations of the signed-in user. */
   mine: readonly ScoringOp[];
+  /** Those of them that do not count, because of who records the side or may sign. */
+  stranded: readonly Stranded[];
+  /** When the server last said how the match stands, by the phone's clock. */
+  heardAt: number;
   /** How many operations of other users of this phone are unsent. */
   others: number;
   /** What the server refused of the signed-in user's. */
@@ -45,8 +75,10 @@ export interface OpenMatchState {
   unanswered: number;
   /** What else stands in the way of sending. */
   blocked: 'signedOut' | 'forbidden' | null;
-  /** Who scores the match on another phone. The name may be empty. */
-  takenOverBy: string | null;
+  /** The server said that the user may give no typed sign-off. */
+  signOffsRefused: boolean;
+  /** The sides for which the server refused something since the match was fetched. */
+  forbidden: readonly Side[];
   /** What the last undo took away, until the next action. */
   undone: LocalEvent | null;
 }
@@ -56,7 +88,14 @@ const NOTHING: OpenMatchState = {
   def: null,
   match: null,
   own: null,
+  phone: null,
+  chosen: null,
+  localClock: null,
+  clockWanted: false,
+  clockLost: false,
   mine: [],
+  stranded: [],
+  heardAt: 0,
   others: 0,
   problems: [],
   failure: null,
@@ -64,7 +103,8 @@ const NOTHING: OpenMatchState = {
   unsaved: false,
   unanswered: 0,
   blocked: null,
-  takenOverBy: null,
+  signOffsRefused: false,
+  forbidden: [],
   undone: null,
 };
 
@@ -73,7 +113,7 @@ const NOTHING: OpenMatchState = {
  * sends its actions. It works while somebody subscribes to it, and sends nothing by itself
  * while the app is in the background.
  */
-export interface OpenMatch {
+export interface OpenMatch extends Parts, Signing {
   subscribe(listener: () => void): () => void;
   state(): OpenMatchState;
   /** Fetches the match again. */
@@ -83,23 +123,27 @@ export interface OpenMatch {
    * with them as they were saved. Rejects when the phone could not save them; `unsaved` says
    * so too.
    *
-   * What changes a finished match brings a new finish with it, as the official result follows
-   * only then. Rejects with `CannotFinish`, and saves nothing, when that is not possible.
+   * What changes a finished match that one phone recorded brings a new finish with it, as the
+   * official result follows only then. Rejects with `CannotFinish`, and saves nothing, when that
+   * is not possible. The result of two teams follows their entries by itself.
    */
   act(...ops: NewOp[]): Promise<readonly ScoringOp[]>;
   /**
    * Changes an event that was logged, or with null removes it. False, and nothing is saved,
-   * when the event was voided meanwhile: logging it again would bring it back. Rejects as
-   * `act` does.
+   * when the event was voided meanwhile, as logging it again would bring it back, or when
+   * another phone records its team. Rejects as `act` does.
    */
   correct(event: Pick<LocalEvent, 'opId' | 'eventId'>, change: Correction | null): Promise<boolean>;
   /** Voids the action logged last. Two calls void two. Rejects as `act` does. */
   undo(): Promise<void>;
-  /** Sends once as the phone that takes the match. */
-  takeOver(): Promise<void>;
+  /**
+   * The page with the buttons is open, until the returned function is called: the sides that
+   * this phone records and nobody has are got now, so that others see who records them.
+   */
+  record(): () => void;
   dismiss(opId: string): Promise<void>;
-  /** The phone's connection came back. */
-  online(): void;
+  /** Whether the phone has a connection. */
+  connection(online: boolean): void;
 }
 
 /**
@@ -115,18 +159,26 @@ export function heldBy({
   return isHeld(status, mine) ? status : null;
 }
 
-/** What Undo would take away. Another user's unsent action is theirs: only they can send it. */
+/** The server lets the user do nothing in this match (any more). */
+export const isDenied = ({ failure, blocked }: Pick<OpenMatchState, 'failure' | 'blocked'>) =>
+  failure === 'forbidden' || blocked === 'forbidden';
+
+/** The unsent operations that the server would take now, or drop. */
+export const countsOf = ({ mine, stranded }: Pick<OpenMatchState, 'mine' | 'stranded'>) => {
+  const without = new Set(stranded.flatMap(({ opIds }) => opIds));
+  return mine.filter(({ opId }) => !without.has(opId));
+};
+
+/** What Undo would take away: the latest of what this phone records and this user can void. */
 export function lastAction(match: LocalMatch, mine: readonly ScoringOp[]): LocalEvent | null {
   return match.timeline
-    .filter((e) => isOurs(e, mine))
+    .filter((e) => e.mine && isOurs(e, mine))
     .reduce<LocalEvent | null>((last, e) => (last && last.seq > e.seq ? last : e), null);
 }
 
-/** Whether someone with these organisations may do more in this one than set lineups. */
-export const mayScoreIn = (orgs: readonly OrgWithRoles[], orgId: string): boolean =>
-  (orgs.find((org) => org.id === orgId)?.roles ?? []).some((role) =>
-    (RESULT_ROLES as readonly string[]).includes(role),
-  );
+/** Whether the match has come as far as the clock that this phone kept for itself, or is over. */
+const hasCaughtUp = ({ state }: StoredPack, local: ClockState): boolean =>
+  (state.period ?? 0) >= local.period || (state.status !== 'SCHEDULED' && state.status !== 'LIVE');
 
 /** Whether the signed-in user can void it. */
 export const isOurs = (event: LocalEvent, mine: readonly ScoringOp[]): boolean =>
@@ -138,13 +190,13 @@ function createOpenMatch(deps: {
   userId: string;
   orgId: string;
   fixtureId: string;
-  mayScore: (orgId: string) => boolean;
   onStart: (match: OpenMatch) => void;
   onStop: () => void;
   /** Something was saved when nobody had the match open any more. */
   onLate: () => void;
 }): OpenMatch {
-  const { store, scoring, userId, orgId, fixtureId, mayScore } = deps;
+  const { store, scoring, userId, orgId, fixtureId } = deps;
+  const { deviceId } = scoring;
   const listeners = new Set<() => void>();
   let state = NOTHING;
   const set = (change: Partial<OpenMatchState>): void => {
@@ -153,6 +205,7 @@ function createOpenMatch(deps: {
   };
 
   let foreground = true;
+  let connected = true;
   let stopListening = (): void => {};
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** The user has this match. Another user of the phone may have it too. */
@@ -167,14 +220,66 @@ function createOpenMatch(deps: {
   /** What the server refused of everybody's, as last read. */
   let refused: readonly Problem[] = [];
 
-  function show(pack: StoredPack, change: Partial<OpenMatchState>): void {
-    const def = SPORTS.get(pack.fixture.sport) ?? null;
-    const match = def && project(def, pack, pending, refused);
+  function show(stored: StoredPack, change: Partial<OpenMatchState>): void {
+    const def = SPORTS.get(stored.fixture.sport) ?? null;
     const next = { ...state, ...change };
-    const others = pending.filter((op) => !next.mine.some((own) => own.opId === op.opId)).length;
-    const own = others === 0 ? match : def && project(def, pack, next.mine, refused);
-    set({ ...change, pack, def, match, own, others });
+    const denied = isDenied(next);
+    const { pack, phone } = standpointOf(stored, { ...next, deviceId, own: next.mine, denied });
+    const theirs = pending.filter((op) => !next.mine.some((own) => own.opId === op.opId));
+    const known = [...pending, ...refused.map(({ op }) => op)];
+    const stranded = strandedOf({ pack, phone }, known, next.signOffsRefused);
+    // A name that the server does not take must not look signed.
+    const unsigned = stranded.find(({ of }) => of === 'signOffs')?.opIds ?? [];
+    const counts = (op: ScoringOp) => !unsigned.includes(op.opId);
+    // Nothing of a user who may do nothing counts, not even the clock.
+    const mine = denied ? [] : next.mine.filter(counts);
+    const all = denied ? theirs : pending.filter(counts);
+    const match = def && project(def, pack, all, refused, phone);
+    const own = theirs.length === 0 ? match : def && project(def, pack, mine, refused, phone);
+    /** When this state was given. */
+    const givenAt = Date.parse(pack.state.serverNow) - pack.serverAheadMs;
+    const heardAt = Math.max(next.heardAt, givenAt);
+    // Another phone has it now, so asking for it is over.
+    const clockWanted = next.clockWanted && recording > 0 && pack.state.clockPhone === null;
+    if (pack.state.revision !== state.pack?.state.revision) follower.changed();
+    set({
+      ...change,
+      ...{ pack, def, match, own, phone, stranded, heardAt, clockWanted },
+      others: theirs.length,
+    });
     schedule();
+    completeSquads(pack);
+  }
+
+  /** The sides that this phone covers, as last shown. */
+  const covered = new Set<Side>();
+  /** Players whom the match names and the squads do not: each is asked for once. */
+  const nameless = new Set<string>();
+  /**
+   * The server gives the squad of another team only to who covers for it, and otherwise only the
+   * players whom the match names. News of the match has no names: fetches it when some are new.
+   */
+  function completeSquads({ state: { seats, lineups, events }, squads }: StoredPack): void {
+    let isNew = false;
+    const learn = <T>(known: Set<T>, one: T): void => {
+      if (known.has(one)) return;
+      known.add(one);
+      isNew = true;
+    };
+    for (const { side, kind, deviceId: by } of seats) {
+      if (kind !== 'covering' || by !== deviceId) covered.delete(side);
+      else learn(covered, side);
+    }
+    const named = new Set(SIDES.flatMap((side) => squads[side].map((p) => p.playerId)));
+    const inMatch = [
+      ...SIDES.flatMap((side) => lineups[side].map((p) => p.playerId)),
+      ...events.flatMap((e) => (e.voided ? [] : [e.playerId, e.secondaryPlayerId])),
+    ];
+    for (const id of inMatch) if (id && !named.has(id)) learn(nameless, id);
+    if (!isNew) return;
+    needs += 1;
+    // Before the first one, `load` is under way. If that began too early, `follow` sees to it.
+    if (packs > 0) void fetchPack();
   }
 
   /**
@@ -194,9 +299,16 @@ function createOpenMatch(deps: {
       // The operations before the pack: see `ScoringStore.pending`.
       const all = await store.pending(fixtureId);
       const mine = await store.pending(fixtureId, userId);
-      const pack = await store.pack(fixtureId);
+      const pack = await store.pack(fixtureId, userId);
       const allProblems = await store.problems(fixtureId);
       const problems = allProblems.filter((p) => p.userId === userId);
+      const chosen = await store.sides(userId, fixtureId);
+      let localClock = await store.localClock(fixtureId);
+      if (localClock && pack && hasCaughtUp(pack, localClock)) {
+        await store.setLocalClock(fixtureId, null);
+        localClock = null;
+      }
+      const clockLost = scoring.clockLost.has(fixtureId);
       // A later read knows more.
       if (turn !== reads) return latest;
       const change = news;
@@ -207,7 +319,7 @@ function createOpenMatch(deps: {
       }
       pending = all;
       refused = allProblems;
-      show(pack, { mine, problems, broken: false, ...change });
+      show(pack, { mine, problems, chosen, localClock, clockLost, broken: false, ...change });
       return true;
     } catch {
       if (turn !== reads) return latest;
@@ -226,15 +338,52 @@ function createOpenMatch(deps: {
         await refresh();
       }
       void send();
-      await scoring.savePack(orgId, fixtureId);
-      known = true;
-      await refresh({ failure: null });
+      await savePack();
+      // While something waits, the answer to that says it.
+      const allowed = state.mine.length > 0 ? {} : { blocked: null };
+      await refresh({ failure: null, forbidden: [], ...allowed, heardAt: Date.now() });
+      join();
     } catch (err) {
       const status = err instanceof ApiError ? err.status : null;
-      set({
-        failure:
-          status === null ? 'storage' : status === 403 || status === 404 ? 'forbidden' : 'offline',
-      });
+      const failure =
+        status === null ? 'storage' : status === 403 || status === 404 ? 'forbidden' : 'offline';
+      if (known) await refresh({ failure });
+      else set({ failure });
+    }
+    follower.plan();
+  }
+
+  /** How often the match was fetched, and when last. */
+  let packs = 0;
+  let packedAt = 0;
+  /** How often something made it necessary to fetch it again, and up to which of them it was. */
+  let needs = 0;
+  let served = 0;
+  let fetching = 0;
+  async function savePack(): Promise<void> {
+    const serves = needs;
+    fetching += 1;
+    try {
+      await scoring.savePack(orgId, fixtureId);
+    } finally {
+      fetching -= 1;
+    }
+    served = Math.max(served, serves);
+    known = true;
+    packs += 1;
+    packedAt = Date.now();
+  }
+  /**
+   * The match again, because something in it depends on who asks (`needs`). Nothing stops without
+   * it: `follow` tries again.
+   */
+  async function fetchPack(): Promise<void> {
+    try {
+      await savePack();
+      await refresh({ heardAt: Date.now() });
+    } catch (err) {
+      // It is not theirs to see, and asking again would not change that.
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) served = needs;
     }
   }
 
@@ -243,15 +392,23 @@ function createOpenMatch(deps: {
   let sending: Promise<void> | null = null;
   /** Something changed since the attempt under way began. */
   let again = false;
-  let takeOver = false;
+  let take: readonly MatchPart[] = [];
+  let joining: readonly Side[] = [];
+  /** The server answered the last attempt that was to take something. */
+  let answered = false;
+  /** Pages with the buttons that are open. */
+  let recording = 0;
+  /** Free sides were to be got, and no answer came. */
+  let unjoined = false;
 
   /** Waits for the attempt under way, if any, and then makes one that has everything. */
   function send(): Promise<void> {
     again = true;
-    clearTimeout(timer);
+    unschedule();
     sending ??= attempts().finally(() => {
       sending = null;
       schedule();
+      follower.plan();
     });
     return sending;
   }
@@ -260,55 +417,140 @@ function createOpenMatch(deps: {
     while (again) {
       again = false;
       // Too many requests: `schedule` plans the next one.
-      if (!takeOver && scoring.pause() > 0) return;
-      // For this attempt only: if its answer is lost, someone else may have the match by then.
-      const options = takeOver ? { takeOver } : {};
-      takeOver = false;
-      if (state.mine.length === 0) return;
+      if (take.length === 0 && scoring.pause() > 0) return;
+      // For this attempt only: if its answer is lost, someone else may have it by then.
+      const options = {
+        ...(take.length > 0 ? { take } : {}),
+        ...(joining.length > 0 ? { join: joining } : {}),
+      };
+      const asks = take.length + joining.length > 0;
+      take = [];
+      joining = [];
+      if (state.mine.length === 0 && !asks) return;
       try {
         const outcome = await scoring.sync(fixtureId, options);
-        if (outcome === 'offline') set({ unanswered: state.unanswered + 1, blocked: null });
-        else if (outcome === 'synced' || outcome === 'held') {
-          // The answer had the latest state too.
-          set({ unanswered: 0, blocked: null, takenOverBy: null, failure: null });
-        } else if (typeof outcome === 'string') set({ unanswered: 0, blocked: outcome });
-        else set({ unanswered: 0, blocked: null, takenOverBy: outcome.takenOverBy });
-        await refresh();
+        if (options.take) answered = outcome !== 'offline' && outcome !== 'signedOut';
+        let change: Partial<OpenMatchState>;
+        let forbidden: readonly Side[] = [];
+        let notAllowed = false;
+        if (outcome === 'offline') {
+          if (options.join) unjoined = true;
+          change = { unanswered: state.unanswered + 1, blocked: null };
+        } else if (outcome === 'signedOut' || outcome === 'forbidden') {
+          change = { unanswered: 0, blocked: outcome };
+        } else {
+          if (typeof outcome === 'object') forbidden = outcome.forbidden;
+          // The answer had the latest state too, with the names of who took what.
+          const heardAt = Date.now();
+          change = { unanswered: 0, blocked: null, failure: null, forbidden, heardAt };
+          // Something else may wait as well.
+          notAllowed =
+            outcome === 'notAllowed' ||
+            (typeof outcome === 'object' && outcome.signOffs === 'notAllowed');
+          if (outcome === 'synced') change.signOffsRefused = false;
+          if (notAllowed) change.signOffsRefused = true;
+        }
+        await refresh(change);
+        // Only a fetched match says what the user may still record.
+        if (forbidden.length === 0 && !notAllowed) continue;
+        needs += 1;
+        void fetchPack();
       } catch {
         set({ broken: true });
       }
     }
   }
 
-  /** The next attempt, while something waits and somebody looks. */
-  function schedule(): void {
+  /** When the timer goes off. */
+  let dueAt = Infinity;
+  function unschedule(): void {
     clearTimeout(timer);
-    if (sending || !foreground || listeners.size === 0 || state.mine.length === 0) return;
+    dueAt = Infinity;
+  }
+  /** The next attempt, while something waits and somebody looks. News does not put it off. */
+  function schedule(): void {
+    const planned = dueAt;
+    unschedule();
+    if (sending || !foreground || listeners.size === 0) return;
+    if (state.mine.length + joining.length === 0) return;
     const pause = scoring.pause();
     // The server does not take them from this phone. Only a change can help: an action,
-    // "Take over", the connection, coming back to the app. Without an answer to the last
-    // attempt that may be out of date, and during a pause something may be new.
-    const refused = state.takenOverBy !== null || state.blocked === 'forbidden';
+    // "Take back", the connection, coming back to the app, or news of who records the side.
+    // Without an answer to the last attempt that may be out of date, and during a pause
+    // something may be new.
+    const refused = countsOf(state).length === 0 || state.blocked === 'forbidden';
     if (refused && state.unanswered === 0 && pause === 0) return;
     const wait = heldBy(state) === null ? RETRY_MS : HELD_MS;
-    timer = setTimeout(() => void send(), Math.max(wait, pause));
+    dueAt = Math.min(Date.now() + Math.max(wait, pause), Math.max(planned, Date.now()));
+    timer = setTimeout(() => void send(), dueAt - Date.now());
+  }
+
+  /** Gets the free sides that this phone records. Right after the match was fetched only. */
+  function join(): void {
+    const { pack, phone } = state;
+    if (recording === 0 || !pack || !phone?.sides || isDenied(state)) return;
+    if (pack.state.status !== 'SCHEDULED' && pack.state.status !== 'LIVE') return;
+    const free = phone.sides.filter((side) => !seatOf(pack, side));
+    if (free.length === 0) return;
+    joining = free;
+    void send();
+  }
+
+  // --- Following the other phone -------------------------------------------------
+
+  const follower = createFollower({
+    may: () =>
+      foreground &&
+      connected &&
+      listeners.size > 0 &&
+      sending === null &&
+      state.pack !== null &&
+      !isDenied(state),
+    calm: () => {
+      const { status, twoTeam, verification } = state.pack?.state ?? {};
+      if (status === 'SCHEDULED' || status === 'LIVE') return false;
+      // Two teams still settle, enter and sign.
+      return !(status === 'COMPLETED' && twoTeam && verification === 'provisional');
+    },
+    pause: scoring.pause,
+    ask: follow,
+  });
+
+  async function follow(): Promise<void> {
+    if (!state.pack) return;
+    const answer = await scoring.follow(orgId, fixtureId, state.pack.state.revision);
+    if (listeners.size === 0 || answer === 'unanswered') return;
+    if (answer === 'forbidden') {
+      await refresh({ failure: 'forbidden' });
+      return;
+    }
+    await refresh({ heardAt: Date.now() });
+    // The server is there again: what was not fetched or got without it can be now.
+    if (state.failure === 'offline' || unjoined) {
+      unjoined = false;
+      void load();
+    } else if (served < needs && fetching === 0) void fetchPack();
   }
 
   // --- Actions -----------------------------------------------------------------
 
   /** The operations, with a new finish when they change a match that has its result. */
   function complete(ops: NewOp[]): NewOp[] {
-    const { pack, def, match, own } = state;
-    if (!pack || !def || !match || !own) return ops;
+    const { pack, def, match, own, phone } = state;
+    if (!pack || !def || !match || !own || !phone) return ops;
     const finishes = ops.some((op) => op.kind === 'finish');
     const changes = ops.some(({ kind }) => ['event', 'void', 'lineup'].includes(kind));
     if (!finishes && !(changes && isFinished(match))) return ops;
-    if (!mayScore(orgId)) throw new CannotFinish('orgs.forbidden');
+    if (!mayFinish(state, deviceId)) return ops;
     const at = Date.now();
     const drafts = ops.map((op, i) => ({ at, ...op, opId: `draft${i}` }) as ScoringOp);
     // Once there is a result, only what the server will have counts for the next one.
     const [now, before] = isFinished(match) ? [own, state.mine] : [match, pending];
-    const { problem } = project(def, pack, [...before, ...drafts], refused);
+    const { problem, twoTeam } = project(def, pack, [...before, ...drafts], refused, {
+      ...phone,
+      own: [...state.mine, ...drafts],
+    });
+    if (twoTeam && !finishes) return ops;
     if (problem === null) return finishes ? ops : [...ops, { kind: 'finish' }];
     // With two mistakes the first correction cannot be enough. Its finish follows with the last.
     if (!finishes && now.problem !== null) return ops;
@@ -358,7 +600,8 @@ function createOpenMatch(deps: {
     await refresh();
     const { pack, match } = state;
     const current = match && findEvent(match, event);
-    if (!pack || !current) return false;
+    // Of a team that another phone records now, only that one corrects anything.
+    if (!pack || !current?.mine) return false;
     await save(correctionOf(pack, current, change), null);
     return true;
   }
@@ -379,11 +622,13 @@ function createOpenMatch(deps: {
 
   function start(): void {
     foreground = AppState.currentState !== 'background';
+    connected = true;
     const subscription = AppState.addEventListener('change', (status) => {
       // `inactive` is a call or the notifications in front of the app: it is still in use.
       if (status === 'background') {
         foreground = false;
-        clearTimeout(timer);
+        unschedule();
+        follower.plan();
       } else if (status === 'active' && !foreground) {
         foreground = true;
         void load();
@@ -394,12 +639,27 @@ function createOpenMatch(deps: {
     void load();
   }
   function stop(): void {
-    clearTimeout(timer);
+    unschedule();
+    follower.plan();
     stopListening();
     deps.onStop();
   }
 
+  const parts = createParts({
+    ...{ store, scoring, userId, fixtureId, refresh, load },
+    state: () => state,
+    async take(asked) {
+      take = asked;
+      answered = false;
+      await send();
+      return answered;
+    },
+    save: (ops) => save(ops, null),
+  });
+
   const self: OpenMatch = {
+    ...parts,
+    ...createSigning({ userId, scoring, orgId, fixtureId, state: () => state, refresh, load }),
     subscribe(listener) {
       listeners.add(listener);
       if (listeners.size === 1) start();
@@ -413,9 +673,15 @@ function createOpenMatch(deps: {
     act: (...ops) => save(ops, null),
     correct,
     undo,
-    takeOver() {
-      takeOver = true;
-      return send();
+    record() {
+      recording += 1;
+      // What the user may record was just fetched, or is fetched again first.
+      if (Date.now() - packedAt < FRESH_MS) join();
+      else if (packs > 0) void load();
+      return () => {
+        recording -= 1;
+        if (recording === 0 && state.clockWanted) set({ clockWanted: false });
+      };
     },
     async dismiss(opId) {
       try {
@@ -425,7 +691,10 @@ function createOpenMatch(deps: {
         set({ broken: true });
       }
     },
-    online() {
+    connection(online) {
+      if (online === connected) return;
+      connected = online;
+      if (!online) return follower.plan();
       set({ unanswered: 0 });
       void load();
     },
@@ -445,8 +714,6 @@ export interface OpenMatches {
 export function createOpenMatches(deps: {
   store: ScoringStore;
   scoring: ScoringSync;
-  /** Whether the signed-in user may finish matches of this organisation. */
-  mayScore: (orgId: string) => boolean;
 }): OpenMatches {
   const open = new Map<string, OpenMatch>();
   const leaving = new Set<() => void>();

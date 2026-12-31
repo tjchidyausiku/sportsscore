@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Put, UseGuards } from '@nestjs/common';
 import { JwtGuard } from '../auth/jwt.guard';
 import { Ctx, type ClubCtx } from '../club/common';
 import type { TeamView } from '../club/teams.service';
@@ -19,6 +19,7 @@ import {
   SetEntriesDto,
   SetSquadDto,
   SetTableConfigDto,
+  UpdateCompetitionDto,
 } from './dto';
 
 @Controller('orgs/:orgId')
@@ -46,6 +47,16 @@ export class CompetitionsController {
     @Param('competitionId') competitionId: string,
   ): Promise<CompetitionView> {
     return this.competitions.getCompetition(ctx, competitionId);
+  }
+
+  @Patch('competitions/:competitionId')
+  @Roles(...ADMIN_ROLES)
+  updateCompetition(
+    @Ctx() ctx: ClubCtx,
+    @Param('competitionId') competitionId: string,
+    @Body() dto: UpdateCompetitionDto,
+  ): Promise<CompetitionView> {
+    return this.competitions.updateCompetition(ctx, competitionId, dto);
   }
 
   @Post('competitions/:competitionId/seasons')

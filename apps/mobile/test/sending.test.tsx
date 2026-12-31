@@ -21,7 +21,7 @@ import {
   SYNC,
   twice,
 } from './play';
-import { fixture, pack, serve } from './server';
+import { fixture, pack, serve, takenAnswer } from './server';
 
 /** What waits on the phone is sent by itself, whatever page is open. */
 
@@ -72,7 +72,7 @@ const open = async (url = '/') => {
   await advance(100);
 };
 const status = async (next: 'background' | 'active') => act(async () => appState.change(next));
-const taken = { status: 409, body: { message: 'scoring.takenOver', holderName: 'Farai' } };
+const taken = ({ body }: FakeRequest) => takenAnswer(body, pack(FOOTBALL).state, 'Farai');
 
 it('a match finished without a signal is sent after a restart, without opening it', async () => {
   const server = football(ended(2, 47));
@@ -188,11 +188,11 @@ it('too many requests: waits a minute, also when the app is brought back meanwhi
 
 it.each([
   ['taken over by another phone', taken],
-  ['of an organisation that the user left', { status: 403 }],
+  ['of an organisation that the user left', () => ({ status: 403 })],
 ])('a match %s is not tried in a loop, nor taken back', async (_, answer) => {
   await phoneWith([FOOTBALL, 2], [NETBALL, 1]);
   const normal = network.routes.get(SYNC) as (r: FakeRequest) => never;
-  network.on(SYNC, (r) => (r.path.includes(FOOTBALL.id) ? answer : normal(r)));
+  network.on(SYNC, (r) => (r.path.includes(FOOTBALL.id) ? answer(r) : normal(r)));
   const tried = () => network.sent(SYNC).filter((r) => r.path.includes(FOOTBALL.id));
   await open();
   await advance(10 * MINUTE);
@@ -209,7 +209,7 @@ it.each([
   await act(async () => network.change({ isConnected: true }));
   await advance(MINUTE);
   expect(tried()).toHaveLength(3);
-  for (const { body } of tried()) expect(body).not.toHaveProperty('takeOver');
+  for (const { body } of tried()) expect(body).not.toHaveProperty('take');
   // Nothing is lost.
   expect(await waiting()).toBe(2);
 });
@@ -217,7 +217,7 @@ it.each([
 describe('a match that is open', () => {
   it.each([
     ['taken over by another phone', taken],
-    ['of an organisation that the user left', { status: 403 }],
+    ['of an organisation that the user left', () => ({ status: 403 })],
   ])('and %s is not tried in a loop either', async (_, answer) => {
     await phoneWith([FOOTBALL, 1]);
     network.on(SYNC, answer);

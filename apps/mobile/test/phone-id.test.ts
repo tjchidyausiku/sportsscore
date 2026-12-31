@@ -23,7 +23,7 @@ async function used(): Promise<Booted> {
 /** The databases come from a backup of another phone. SecureStore never does. */
 const restoredElsewhere = () => secure.items.clear();
 const saved = async (app: Booted) =>
-  Promise.all([MATCH, OTHER].map(async ({ id }) => (await app.store.pack(id)) !== null));
+  Promise.all([MATCH, OTHER].map(async ({ id }) => (await app.store.pack(id, ME.id)) !== null));
 
 beforeEach(() => jest.useFakeTimers({ now: new Date('2026-12-23T12:00:00.000Z') }));
 afterEach(() => {

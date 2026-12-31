@@ -62,6 +62,20 @@ describe('createApiClient', () => {
     });
   });
 
+  it('reads members, links their teams and takes a role away', async () => {
+    const { fetch, calls } = mockFetch((c) => (c.method === 'DELETE' ? res(204) : res(200, [])));
+    const api = createApiClient({ baseUrl: 'http://api.test', getAccessToken: () => 'A1', fetch });
+    await api.orgs.members('o1');
+    await api.orgs.setMemberTeams('o1', 'u/1', ['t1']);
+    await api.orgs.removeMemberRole('o1', 'u1', 'TEAM_SCORER');
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'GET http://api.test/v1/orgs/o1/members',
+      'PUT http://api.test/v1/orgs/o1/members/u%2F1/teams',
+      'DELETE http://api.test/v1/orgs/o1/members/u1/roles/TEAM_SCORER',
+    ]);
+    expect(JSON.parse(String(calls[1]?.body))).toEqual({ teamIds: ['t1'] });
+  });
+
   it('reads and patches site settings', async () => {
     const { fetch, calls } = mockFetch(() => res(200, { published: false }));
     const api = createApiClient({ baseUrl: 'http://api.test', getAccessToken: () => 'A1', fetch });
@@ -475,6 +489,47 @@ describe('resource groups', () => {
         { name: 'HPL', sport: 'football' },
       ],
       [
+        'competitions.update',
+        () => api.competitions.update('o1', 'c/1', { refereeMustSign: true }),
+        'PATCH',
+        `${base}/competitions/c%2F1`,
+        { refereeMustSign: true },
+      ],
+      ['officials.list', () => api.officials.list('o1'), 'GET', `${base}/officials`],
+      [
+        'officials.list(all)',
+        () => api.officials.list('o1', { includeArchived: true }),
+        'GET',
+        `${base}/officials?includeArchived=true`,
+      ],
+      [
+        'officials.create',
+        () => api.officials.create('o1', { fullName: 'T Moyo', phone: null }),
+        'POST',
+        `${base}/officials`,
+        { fullName: 'T Moyo', phone: null },
+      ],
+      [
+        'officials.update',
+        () => api.officials.update('o1', 'r/1', { archived: true }),
+        'PATCH',
+        `${base}/officials/r%2F1`,
+        { archived: true },
+      ],
+      [
+        'officials.ofFixture',
+        () => api.officials.ofFixture('o1', 'f/1'),
+        'GET',
+        `${base}/fixtures/f%2F1/officials`,
+      ],
+      [
+        'officials.appoint',
+        () => api.officials.appoint('o1', 'f/1', [{ role: 'REFEREE', officialId: 'r1' }]),
+        'PUT',
+        `${base}/fixtures/f%2F1/officials`,
+        [{ role: 'REFEREE', officialId: 'r1' }],
+      ],
+      [
         'competitions.seasons',
         () => api.competitions.seasons('o1', 'c1'),
         'GET',
@@ -714,11 +769,86 @@ describe('resource groups', () => {
       ],
       ['scoring.pack', () => api.scoring.pack('o1', 'f1'), 'GET', `${base}/scoring/fixtures/f1`],
       [
+        'scoring.state',
+        () => api.scoring.state('o1', 'f1', 0),
+        'GET',
+        `${base}/scoring/fixtures/f1/state?revision=0`,
+      ],
+      [
+        'scoring.state of any revision',
+        () => api.scoring.state('o1', 'f1'),
+        'GET',
+        `${base}/scoring/fixtures/f1/state`,
+      ],
+      [
         'scoring.sync',
         () => api.scoring.sync('o1', 'f1', { deviceId: 'd1', sentAt: 2, ops: [FINISH] }),
         'POST',
         `${base}/scoring/fixtures/f1/sync`,
         { deviceId: 'd1', sentAt: 2, ops: [FINISH] },
+      ],
+      [
+        'scoring.decideFlag',
+        () => api.scoring.decideFlag('o1', 'f1', 'g/1', { outcome: 'dismissed' }),
+        'POST',
+        `${base}/scoring/fixtures/f1/flags/g%2F1/decision`,
+        { outcome: 'dismissed' },
+      ],
+      [
+        'scoring.codes',
+        () => api.scoring.codes('o1', 'f1'),
+        'GET',
+        `${base}/scoring/fixtures/f1/codes`,
+      ],
+      [
+        'scoring.createCode',
+        () => api.scoring.createCode('o1', 'f1', 't1'),
+        'POST',
+        `${base}/scoring/fixtures/f1/codes`,
+        { teamId: 't1' },
+      ],
+      [
+        'scoring.cancelCode',
+        () => api.scoring.cancelCode('o1', 'f1', 't/1'),
+        'DELETE',
+        `${base}/scoring/fixtures/f1/codes/t%2F1`,
+      ],
+      // Never in the address: that is logged on the way.
+      [
+        'scoring.join',
+        () => api.scoring.join('ABCD-2345'),
+        'POST',
+        'http://api.test/v1/scoring/join',
+        { code: 'ABCD-2345' },
+      ],
+      ['scoring.joined', () => api.scoring.joined(), 'GET', 'http://api.test/v1/scoring/joined'],
+      [
+        'scoring.sign',
+        () => api.scoring.sign('o1', 'f/1', { side: 'home', recordHash: 'abc' }),
+        'POST',
+        `${base}/scoring/fixtures/f%2F1/sign`,
+        { side: 'home', recordHash: 'abc' },
+      ],
+      [
+        'scoring.refereeSign',
+        () => api.scoring.refereeSign('o1', 'f/1', { name: 'T Moyo', recordHash: 'abc' }),
+        'POST',
+        `${base}/scoring/fixtures/f%2F1/referee-sign`,
+        { name: 'T Moyo', recordHash: 'abc' },
+      ],
+      [
+        'scoring.confirm',
+        () => api.scoring.confirm('o1', 'f/1', { reason: 'Seen', recordHash: 'abc' }),
+        'POST',
+        `${base}/scoring/fixtures/f%2F1/confirm`,
+        { reason: 'Seen', recordHash: 'abc' },
+      ],
+      [
+        'scoring.waiting',
+        () => api.scoring.waiting('o1'),
+        'GET',
+        `${base}/scoring/waiting`,
+        undefined,
       ],
     ];
     for (const [name, call, method, url, body] of table) {
@@ -778,11 +908,6 @@ describe('ApiError details', () => {
     });
   });
 
-  it('says who holds a match that was taken over', async () => {
-    const err = await errorFor(409, { message: 'scoring.takenOver', holderName: 'Rudo' });
-    expect(err).toMatchObject({ status: 409, details: { holderName: 'Rudo' } });
-  });
-
   it('has no details when the body carries nothing extra', async () => {
     const err = await errorFor(404, { message: 'seasons.notFound', statusCode: 404 });
     expect(err).toMatchObject({ status: 404, message: 'seasons.notFound' });
@@ -797,20 +922,39 @@ describe('ApiError details', () => {
     expect((raw as ApiError).details).toBeUndefined();
   });
 
+  it('says how long to wait, when the server does', async () => {
+    const answered = async (header: string | null) => {
+      const { fetch } = mockFetch(() => ({
+        ...res(429, { message: 'rate.limited' }),
+        headers: { get: (name) => (name === 'retry-after' ? header : null) },
+      }));
+      const api = createApiClient({ baseUrl: 'http://x', getAccessToken: () => 'A1', fetch });
+      return api.scoring.join('ABCD2345').catch((e: unknown) => e as ApiError);
+    };
+    expect(await answered('90')).toMatchObject({ message: 'rate.limited', retryAfter: 90 });
+    for (const header of [null, '', '-1', 'soon', 'Wed, 21 Oct 2026 07:28:00 GMT']) {
+      expect((await answered(header)) as ApiError).toHaveProperty('retryAfter', undefined);
+    }
+    expect(await errorFor(429, { message: 'rate.limited' })).toHaveProperty(
+      'retryAfter',
+      undefined,
+    );
+  });
+
   it('names what a change of a match was based on only when asked to', async () => {
     const { fetch, calls } = mockFetch(() => res(200, {}));
     const api = createApiClient({ baseUrl: 'http://api.test', getAccessToken: () => 'A1', fetch });
     const input = { home: { score: 1 }, away: { score: 0 } };
-    await api.fixtures.setResult('o', 'f', input, { revision: 0, holder: null });
-    await api.fixtures.resultFromEvents('o', 'f', { revision: 3, holder: 'a b&c' });
-    await api.fixtures.clearResult('o', 'f', { revision: 3, holder: 'p' });
-    await api.fixtures.update('o', 'f', { status: 'ABANDONED' }, { revision: 3, holder: 'p' });
+    await api.fixtures.setResult('o', 'f', input, { revision: 0 });
+    await api.fixtures.resultFromEvents('o', 'f', { revision: 3 });
+    await api.fixtures.clearResult('o', 'f', { revision: 3 });
+    await api.fixtures.update('o', 'f', { status: 'ABANDONED' }, { revision: 3 });
     await api.fixtures.clearResult('o', 'f');
     expect(calls.map((c) => c.url.replace('http://api.test/v1/orgs/o/fixtures/f', ''))).toEqual([
-      '/result?ifRevision=0&ifHolder=',
-      '/result/from-events?ifRevision=3&ifHolder=a%20b%26c',
-      '/result?ifRevision=3&ifHolder=p',
-      '?ifRevision=3&ifHolder=p',
+      '/result?ifRevision=0',
+      '/result/from-events?ifRevision=3',
+      '/result?ifRevision=3',
+      '?ifRevision=3',
       '/result',
     ]);
   });

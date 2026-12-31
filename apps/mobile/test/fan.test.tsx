@@ -4,6 +4,7 @@ import { Dimensions, StyleSheet } from 'react-native';
 import { boot } from '@/boot';
 import { appState, live, network } from './fakes';
 import {
+  confirmed,
   ended,
   goal,
   match,
@@ -11,6 +12,7 @@ import {
   NOT_PUBLIC,
   playing,
   PREMIER,
+  provisional,
   serveDevices,
   serveSites,
   site,
@@ -147,6 +149,112 @@ describe('Home', () => {
     byo.fixtures = [playing(byo.fixtures![0]!, [2, 2], 5)];
     await later(35 * 60_000);
     expect(cards()[0]).toMatch(/2 – 2.*Live/);
+  });
+
+  it('says which results are provisional, and follows them after what is in play', async () => {
+    const at = (day: number) => `2026-12-${day}T13:00:00.000Z`;
+    const old = provisional(match('old', 'Ngezi', 'Triangle', at(22)), [2, 2]);
+    harare.fixtures = [
+      old,
+      confirmed(match('sure', 'CAPS', 'Herentals', at(19)), [1, 0]),
+      match('soon', 'Dynamos', 'CAPS', '2026-12-23T12:05:00.000Z'),
+      playing(match('now', 'Last', 'One', '2026-12-23T11:58:00.000Z'), [0, 0], 1),
+    ];
+    await following(league('harare'));
+    await open('/');
+    const card = (name: string) => cards().find((text) => text.startsWith(name));
+    expect(card('Ngezi v Triangle')).toMatch(/2 – 2, Full time, Provisional, /);
+    expect(screen.getAllByText('Provisional')).toHaveLength(1);
+    expect(card('CAPS v Herentals')).not.toMatch(/Full time|Confirmed/);
+    expect([...live.socket().watched.keys()]).toEqual(['now', 'soon', 'old']);
+    await act(async () => live.socket().send(message('harare', confirmed(old, [2, 2], 10))));
+    expect(card('Ngezi v Triangle')).not.toMatch(/Provisional/);
+    expect([...live.socket().watched.keys()]).toEqual(['now', 'soon']);
+  });
+
+  it('fetches many provisional results without the socket, each of them, and nothing else', async () => {
+    const teams = ['A', 'B', 'C', 'D', 'E'];
+    const all = teams.map((x, i) =>
+      match(`p${i}`, `Home ${x}`, `Away ${x}`, `2026-12-23T0${i}:00:00.000Z`),
+    );
+    harare.fixtures = all.map((m) => provisional(m, [1, 0]));
+    await open('/org/harare');
+    await choose('Results');
+    expect(screen.getAllByText('Provisional')).toHaveLength(5);
+    await act(async () => live.socket().status('offline'));
+    network.requests.length = 0;
+    harare.fixtures = all.map((m) => confirmed(m, [1, 0], 10));
+    await later(45_000);
+    expect(cards()).toHaveLength(5);
+    expect(screen.queryAllByText('Provisional')).toHaveLength(0);
+    expect(network.requests.filter((r) => r.path.includes('upcoming'))).toEqual([]);
+  });
+
+  it('each gets its turn when the list of results does not hold them', async () => {
+    const all = Array.from({ length: 5 }, (_, i) =>
+      match(`p${i}`, `Home ${i}`, `Away ${i}`, `2026-12-23T0${i}:00:00.000Z`),
+    );
+    harare.fixtures = all.map((m) => provisional(m, [1, 0]));
+    await open('/org/harare');
+    await choose('Results');
+    await act(async () => live.socket().status('offline'));
+    // The three that go first, the latest, stay as they are.
+    harare.fixtures = all.map((m, i) => (i < 2 ? confirmed : provisional)(m, [1, 0], 10));
+    network.on(LISTS, { status: 200, body: { items: [], nextCursor: null } });
+    network.requests.length = 0;
+    await later(85_000);
+    expect(screen.queryAllByText('Provisional')).toHaveLength(3);
+    // Three a time.
+    expect(network.sent('GET /public/sites/*/fixtures/*').length).toBeLessThanOrEqual(3 * 4);
+  });
+
+  it('a list follows a provisional result until 24 hours after its kickoff', async () => {
+    const day = provisional(match('day', 'Ngezi', 'Triangle', '2026-12-22T12:10:00.000Z'), [2, 2]);
+    const past = provisional(match('past', 'CAPS', 'Triangle', '2026-12-22T11:00:00.000Z'), [1, 0]);
+    harare.fixtures = [day, past];
+    await open('/org/harare');
+    await choose('Results');
+    expect(screen.getAllByText('Provisional')).toHaveLength(2);
+    expect([...live.socket().watched.keys()]).toEqual(['day']);
+    await later(11 * 60_000);
+    expect(live.open()).toHaveLength(0);
+    network.requests.length = 0;
+    await later(2 * 60_000);
+    expect(network.requests).toEqual([]);
+    // The page of the match goes on.
+    await press(/^Ngezi v Triangle/);
+    expect([...live.socket().watched.keys()]).toEqual(['day']);
+  });
+
+  it('results that nobody confirms do not take the place of a match to come', async () => {
+    const at = '2026-12-20T13:00:00.000Z';
+    const stuck = Array.from({ length: 10 }, (_, i) =>
+      provisional(match(`s${i}`, `Home ${i}`, `Away ${i}`, at), [1, 0]),
+    );
+    harare.fixtures = [...stuck, NEXT];
+    const ids = harare.fixtures.map(({ id }) => id);
+    await following(
+      ...ids.map((targetId) => ({ slug: 'harare', kind: 'FIXTURE' as const, targetId })),
+    );
+    await open('/');
+    // Nothing was known of any of them the first time, so the first ten were asked for.
+    await leaveAndReturn(5 * 60_000);
+    expect(cards().map((label) => label.split(',')[0])).toContain('Dynamos v Ngezi');
+  });
+
+  it('asks again for a followed match whose result is provisional', async () => {
+    const one = match('one', 'Ngezi', 'Triangle', '2026-12-20T13:00:00.000Z');
+    harare.fixtures = [provisional(one, [2, 2])];
+    await following({ slug: 'harare', kind: 'FIXTURE', targetId: 'one' });
+    await open('/');
+    expect(cards()[0]).toMatch(/Provisional/);
+    harare.fixtures = [confirmed(one, [2, 2], 10)];
+    await leaveAndReturn(5 * 60_000);
+    expect(cards()[0]).toMatch(/2 – 2/);
+    expect(cards()[0]).not.toMatch(/Provisional/);
+    const asked = network.requests.length;
+    await leaveAndReturn(5 * 60_000);
+    expect(network.requests).toHaveLength(asked);
   });
 
   it('watches 50 matches at most, those in play first', async () => {
@@ -597,6 +705,19 @@ describe('an organisation', () => {
     expect(screen.queryByTestId('numbers', HIDDEN)).toBeNull();
     expect(screen.getByText('Played 2 · Points 9')).toBeOnTheScreen();
     size.mockRestore();
+  });
+
+  it.each([
+    ['one counts', { includesProvisional: true }, 1],
+    ['there is no table yet', { includesProvisional: true, tables: null }, 0],
+    ['none counts', {}, 0],
+    ['the answer is an old one', { includesProvisional: undefined }, 0],
+  ])('says below the table whether provisional results count: %s', async (_, over, shown) => {
+    const body = { ...standings(['Dynamos', 'Ngezi']), ...over };
+    network.on(TABLE, { status: 200, body });
+    await open('/org/harare');
+    await choose('Tables');
+    expect(screen.queryAllByText('Includes provisional results')).toHaveLength(shown);
   });
 
   it('says what the organisers changed in the table', async () => {

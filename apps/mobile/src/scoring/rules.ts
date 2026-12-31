@@ -2,10 +2,9 @@ import type { ClockState, LocalEvent, LocalMatch, NewOp, StoredPack } from '@ss/
 import type { EventRef } from '@ss/sdk';
 import { clockAt, MAX_EXTRA_PERIODS } from '@ss/scoring';
 import {
+  clockOfMinuteIn,
   MatchError,
-  matchMinute,
   onField,
-  periodWindow,
   reduceMatch,
   type ActionType,
   type LineupInput,
@@ -51,13 +50,24 @@ export function clockOfMinute(
   lastPeriod: number,
 ): { period: number; clockMs: number } | null {
   for (let period = 1; period <= lastPeriod; period++) {
-    const { startMs, lengthMs } = periodWindow(def, period);
-    const clockMs = added > 0 ? startMs + lengthMs + (added - 1) * 60_000 : (minute - 1) * 60_000;
-    if (clockMs < startMs) continue;
-    const shown = matchMinute(def, { period, clockMs });
-    if (shown.minute === minute && shown.added === added) return { period, clockMs };
+    const clockMs = clockOfMinuteIn(def, period, minute, added);
+    if (clockMs !== null) return { period, clockMs };
   }
   return null;
+}
+
+/** The same for a minute that somebody typed; null when it was not played. */
+export function clockOfPlayed(
+  def: SportDefinition,
+  clock: ClockState,
+  minute: string,
+  added: string,
+): { period: number; clockMs: number } | null {
+  // A match that was scored on the web has no clock to compare with.
+  const last = clock.period || def.periods.count;
+  const at = clockOfMinute(def, Number(minute), Number(added), last);
+  if (!at || at.period < clock.period || clock.period === 0) return at;
+  return at.clockMs <= clockAt(def, clock, Date.now()).clockMs ? at : null;
 }
 
 export interface Player {
@@ -145,16 +155,16 @@ export const engineEvents = (events: readonly LocalEvent[]): MatchEventInput[] =
     clockMs: e.clockMs,
   }));
 
-/** Who was on, and where, at a moment of the match, leaving out one event. */
+/** Who was on, and where, at a moment of the match. `except`: without this event. */
 export function fieldAt(
   def: SportDefinition,
   match: LocalMatch,
   at: { period: number; clockMs: number },
-  except: LocalEvent,
+  except?: LocalEvent,
 ): LocalMatch['onField'] {
   const before = match.timeline.filter(
     (e) =>
-      e.seq !== except.seq &&
+      e.seq !== except?.seq &&
       (e.period < at.period || (e.period === at.period && e.clockMs <= at.clockMs)),
   );
   return onField(def, { lineups: engineLineups(match), events: engineEvents(before) });
@@ -179,7 +189,7 @@ export function eventInTheWay(def: SportDefinition, match: LocalMatch): LocalEve
   return match.timeline.find((_, i, all) => fails(all.slice(0, i + 1))) ?? null;
 }
 
-const refOf = ({ opId, eventId }: LocalEvent): EventRef =>
+export const refOf = ({ opId, eventId }: LocalEvent): EventRef =>
   opId !== null ? { eventOpId: opId } : { eventId: eventId ?? undefined };
 
 const voidOf = (event: LocalEvent): NewOp => ({ kind: 'void', ...refOf(event) });
@@ -237,11 +247,20 @@ export class CannotFinish extends Error {
   }
 }
 
-/** Why the match takes less than everything; null when it is open. */
-export type Closure = 'role' | 'notPlayable' | 'abandoned' | 'typed' | 'finished' | null;
+/**
+ * Why the match takes less than everything; null when it is open. `role`: no side is theirs.
+ * `settled`: an admin has confirmed the result, and the user acts for one team only.
+ */
+export type Closure =
+  'role' | 'settled' | 'notPlayable' | 'abandoned' | 'typed' | 'finished' | null;
 
-export function closureOf(match: LocalMatch, mayScore: boolean): Closure {
-  if (!mayScore) return 'role';
+/** Only admins and neutral scorers (`all`) change what the league has confirmed. */
+export const isSettled = ({ record }: LocalMatch, all: boolean): boolean =>
+  record.verification === 'league' && !all;
+
+export function closureOf(match: LocalMatch, mayRecord: boolean, all: boolean): Closure {
+  if (!mayRecord) return 'role';
+  if (isSettled(match, all)) return 'settled';
   if (match.status === 'POSTPONED' || match.status === 'CANCELLED') return 'notPlayable';
   if (match.status === 'ABANDONED') return 'abandoned';
   if (isTyped(match)) return 'typed';
@@ -250,4 +269,4 @@ export function closureOf(match: LocalMatch, mayScore: boolean): Closure {
 
 /** The server still takes corrections of a match that is over, but no clock. */
 export const takesActions = (closure: Closure): boolean =>
-  closure !== 'role' && closure !== 'notPlayable';
+  closure !== 'role' && closure !== 'settled' && closure !== 'notPlayable';

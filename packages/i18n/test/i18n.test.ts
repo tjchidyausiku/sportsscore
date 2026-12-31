@@ -43,6 +43,15 @@ describe('i18n', () => {
     expect(createTranslator('nd')('auth.register')).toBe('Bhalisa');
   });
 
+  it('says in every language that a flag is taken back', () => {
+    const say = (key: string) =>
+      SUPPORTED_LOCALES.map((l) => createTranslator(l)(key, { action: 'A', team: 'B' }));
+    for (const key of ['mobile.flag.takeBack', 'mobile.timeline.takeBack']) {
+      expect(new Set(say(key)).size).toBe(3);
+    }
+    for (const text of say('mobile.timeline.takeBack')) expect(text).toMatch(/: A, B$/);
+  });
+
   it('falls back to en for keys missing in sn/nd without warning', () => {
     expect(createTranslator('sn')('auth.password')).toBe('Password');
     expect(createTranslator('nd')('dashboard.welcome', { name: 'Thabo' })).toBe('Welcome, Thabo');

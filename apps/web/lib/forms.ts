@@ -6,9 +6,9 @@ import { equationProblem, type EquationProblem } from './equations';
 
 /** What the person should know before a match is changed, and what the form sends back then. */
 export interface MatchQuestion {
-  /** Who scores the match on a phone, '' when the name is not known; null for nobody. */
-  scorer: string | null;
-  /** The answer "yes", for this scorer only. */
+  /** Who scores the match on a phone, '' for a name that is not known; empty for nobody. */
+  scorers: string[];
+  /** The answer "yes", for these scorers only. */
   confirm: string;
   /** The result is not the one that the person saw. */
   changed: boolean;
@@ -16,16 +16,24 @@ export interface MatchQuestion {
   seen: string;
   home: SideResult | null;
   away: SideResult | null;
-  /** What saving a typed result removes with the stored one. All false for other changes. */
+  /** What the change removes. */
   loses: MatchLosses;
+  /** How many entries two teams still disagree about. */
+  openFlags: number;
 }
 
+/** The first three only for saving a typed result over the stored one: false otherwise. */
 export interface MatchLosses {
   /** The stored result was worked out from the match events. */
   events: boolean;
   /** With it came player statistics: only players in a lineup have them. */
   stats: boolean;
+  /** Names that were typed on the phone, other than the referee's. */
   signOffs: boolean;
+  /** What the referee signed. Unlike the first three, for every change. */
+  referee: boolean;
+  /** The signatures of the teams by account, or the confirmation of the league. */
+  agreement: 'signed' | 'league' | null;
 }
 
 /** What a form action hands back: an error key and the typed values, so a failed save keeps them. */
@@ -38,14 +46,19 @@ export interface FormState {
   saved?: boolean;
   /** Set instead of changing a match, when that would undo something: see `changeMatch`. */
   question?: MatchQuestion;
+  /** Set instead of doing something that has to be asked first. */
+  asks?: boolean;
   /** The inputs the API refused, so each can show its own message. */
   invalidFields?: string[];
 }
 
-/** The division teams form's state: a failed save hands back the ticked team ids. */
+/** The state of a form that sets a list of teams: a failed save hands back the ticked team ids. */
 export interface EntriesState extends Pick<FormState, 'error'> {
   teamIds?: string[];
 }
+
+/** The invitation form's state. */
+export interface InviteState extends Pick<FormState, 'error' | 'values'>, EntriesState {}
 
 export function langOf(locale: string): Locale {
   return isLocale(locale) ? locale : 'en';

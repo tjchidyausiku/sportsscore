@@ -67,6 +67,7 @@ rely on the order of fields.
 - Any player, if the organisation does not show players.
 - Draft news, archived competitions and their contents, the reasons for point
   adjustments, and anything about user accounts.
+- Who has to confirm a result, who did, and why it is still provisional.
 
 Where a player would appear, `player` can be `null`: the site may not name that
 person, or nobody was recorded. The two look the same, and no id is given.
@@ -205,6 +206,7 @@ abandoned matches: show the `status`. A match that is still `LIVE` stays in it f
       "status": "COMPLETED",
       "homeResult": { "score": 2 },
       "awayResult": { "score": 0 },
+      "verification": "confirmed",
       "live": null,
       "revision": 41
     }
@@ -215,6 +217,17 @@ abandoned matches: show the `status`. A match that is still `LIVE` stays in it f
 
 A team's `gender` is `MEN`, `WOMEN`, `MIXED` or `OPEN`. `venue` and the results
 can be `null`. A result always has `score`; some sports add numbers such as `tries`.
+
+`verification` says whether the result of a `COMPLETED` match is agreed to:
+
+| Value           | Meaning                                                                             |
+| --------------- | ----------------------------------------------------------------------------------- |
+| `"provisional"` | The result still has to be confirmed, and may change. Say so next to the score      |
+| `"confirmed"`   | It has been confirmed. It can still be corrected, and may then be provisional again |
+| `null`          | Nobody has to confirm it, or there is no result: say nothing                        |
+
+This field was added later, and more values may follow. Treat a missing or unknown
+one as `null`, for example in an answer that you stored.
 
 `live` is the score and clock while the `status` is `LIVE`, and `null` otherwise:
 
@@ -316,6 +329,7 @@ two teams, newest first.
     "away": ["..."]
   },
   "computedAt": "2026-12-23T08:17:42.739Z",
+  "includesProvisional": false,
   "teams": ["..."],
   "adjustments": [{ "teamId": "cmxzv1346000rksbz37t117fi", "column": "PTS", "delta": -1 }]
 }
@@ -325,6 +339,9 @@ Show the `columns` in their order, taking each row's number from `values`; they
 differ between sports and seasons. `tables` and `computedAt` are `null` until the
 table has been worked out once. `adjustments` are point changes by the organisers,
 already counted in `overall`. `teams` are all teams of the division.
+
+Provisional results count like any other. `includesProvisional` is `true` while the
+table has at least one: say so below it. Treat a missing one as `false`.
 
 ### A division's leading players
 
@@ -423,7 +440,8 @@ The teams entered in a competition, by name:
 
 An iCalendar file of the matches from 90 days ago onwards (1000 at most).
 `?teamId=` and `?divisionId=` narrow it, together or alone; an unknown id gives 404. The calendar's name starts with that team or division.
-No player is ever in it.
+No player is ever in it. A result that still has to be confirmed says so after the
+teams, in the site's language: `Msasa Rovers 2–0 Kopje United (provisional)`.
 
 ```text
 BEGIN:VCALENDAR

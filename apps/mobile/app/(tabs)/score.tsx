@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import { ActivityIndicator, RefreshControl, SectionList, View } from 'react-native';
 import { useSession } from '@/AppProvider';
 import { useI18n, writeDate, writeMoment } from '@/i18n';
@@ -6,7 +7,7 @@ import { scoringOrgs, type MatchDay } from '@/scoring/matches';
 import { useMatches, type MatchList } from '@/scoring/useMatches';
 import { SignInPrompt } from '@/session/SignInPrompt';
 import { GAP, usePalette } from '@/theme';
-import { Banner, Empty, Screen, Text } from '@/ui';
+import { Banner, Button, Empty, Screen, Text } from '@/ui';
 import { useOnline } from '@/useOnline';
 
 export default function Score() {
@@ -38,7 +39,12 @@ function Matches() {
             colors={[c.link]}
           />
         }
-        ListHeaderComponent={<Freshness list={list} />}
+        ListHeaderComponent={
+          <>
+            <Freshness list={list} />
+            <JoinButton />
+          </>
+        }
         ListEmptyComponent={<NoMatches list={list} />}
         renderSectionHeader={({ section }) => (
           <View style={{ paddingHorizontal: GAP, paddingVertical: 8, backgroundColor: c.surface }}>
@@ -53,11 +59,26 @@ function Matches() {
             unsent={unsent.get(item.fixture.id) ?? 0}
             finished={finished.has(item.fixture.id)}
             problems={problems.get(item.fixture.id) ?? 0}
-            showOrg={orgs.length > 1}
+            showOrg={orgs.length > 1 || !!item.joined}
           />
         )}
       />
     </Screen>
+  );
+}
+
+/** Also for somebody whom no organisation has let in. */
+function JoinButton() {
+  const { t } = useI18n();
+  const router = useRouter();
+  return (
+    <View style={{ paddingHorizontal: GAP, paddingVertical: 12 }}>
+      <Button
+        kind="secondary"
+        label={t('mobile.join.title')}
+        onPress={() => router.navigate('/join')}
+      />
+    </View>
   );
 }
 
@@ -94,6 +115,27 @@ function NoMatches({ list: { updatedAt, updating, refresh } }: { list: MatchList
   const { t } = useI18n();
   const c = usePalette();
   const { orgs } = useSession();
+  // They may have joined a match, whatever their roles are: that has to be known first.
+  if (updatedAt === null && updating) {
+    return (
+      <ActivityIndicator
+        size="large"
+        color={c.link}
+        accessibilityLabel={t('mobile.working')}
+        style={{ padding: 48 }}
+      />
+    );
+  }
+  if (updatedAt === null) {
+    return (
+      <Empty
+        icon="cloud-offline-outline"
+        title={t('mobile.matches.neverLoaded')}
+        text={t('mobile.matches.neverLoadedText')}
+        action={{ label: t('mobile.tryAgain'), onPress: refresh }}
+      />
+    );
+  }
   const [only] = orgs;
   if (!only) return <Empty title={t('orgs.empty')} text={t('mobile.matches.noOrgText')} />;
   if (scoringOrgs(orgs).length === 0) {
@@ -108,25 +150,5 @@ function NoMatches({ list: { updatedAt, updating, refresh } }: { list: MatchList
       />
     );
   }
-  if (updatedAt !== null) {
-    return <Empty title={t('mobile.matches.none')} text={t('mobile.matches.noneText')} />;
-  }
-  if (updating) {
-    return (
-      <ActivityIndicator
-        size="large"
-        color={c.link}
-        accessibilityLabel={t('mobile.working')}
-        style={{ padding: 48 }}
-      />
-    );
-  }
-  return (
-    <Empty
-      icon="cloud-offline-outline"
-      title={t('mobile.matches.neverLoaded')}
-      text={t('mobile.matches.neverLoadedText')}
-      action={{ label: t('mobile.tryAgain'), onPress: refresh }}
-    />
-  );
+  return <Empty title={t('mobile.matches.none')} text={t('mobile.matches.noneText')} />;
 }

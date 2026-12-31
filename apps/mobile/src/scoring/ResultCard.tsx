@@ -4,6 +4,7 @@ import { PixelRatio, Text as NativeText, View, type TextStyle } from 'react-nati
 import { useI18n } from '@/i18n';
 import { palettes } from '@/theme';
 import { TeamBadge } from '@/ui';
+import type { ShareNote } from './report';
 
 /**
  * All that is on the picture of a result. It is forwarded without limit and players may be
@@ -62,11 +63,11 @@ function timesLine(times: string[], t: Translator): string {
  */
 export function ResultCard(props: {
   card: ResultCardData;
-  /** Otherwise the picture says that it is not, wherever it ends up. */
-  official: boolean;
+  /** What the picture says about the result, wherever it ends up; null for the official one. */
+  note: ShareNote;
   onSettled?: () => void;
 }) {
-  const { card, official, onSettled } = props;
+  const { card, note, onSettled } = props;
   const { t } = useI18n();
   const c = palettes.light;
   const px = (n: number) => n / PixelRatio.get();
@@ -112,11 +113,14 @@ export function ResultCard(props: {
         {line(card.competition, 52, { color: c.onBrand, fontWeight: '700' })}
         {line([card.date, card.venue].filter(Boolean).join(' · '), 36, { color: c.onBrand })}
       </View>
-      {!official && (
+      {note && (
         <View
           style={{ paddingHorizontal: px(72), paddingVertical: px(24), backgroundColor: c.text }}
         >
-          {line(t('mobile.share.notOfficial'), 44, { color: c.background, fontWeight: '700' })}
+          {line(t(note === 'provisional' ? 'public.provisional' : 'mobile.share.notOfficial'), 44, {
+            color: c.background,
+            fontWeight: '700',
+          })}
         </View>
       )}
       <View style={{ flex: 1, justifyContent: 'space-evenly', paddingHorizontal: px(72) }}>

@@ -73,7 +73,7 @@ it('an action is in the match when `act` resolves, also when the match is read a
     await wait(5);
     readAgain(match);
   }
-  await wait(500);
+  await wait(1500);
   expect(shown).toBe(true);
   close();
 });

@@ -8,5 +8,8 @@
   "notifications.quarterEnd": "Ikota {number} isiphelile",
   "notifications.periodEnd": "Isigaba {number} sesiphelile",
   "notifications.extraTimeEnd": "Isikhathi esengeziweyo {number} sesiphelile",
-  "notifications.fullTime": "Umdlalo usuphelile"
+  "notifications.fullTime": "Umdlalo usuphelile",
+  "mobile.review.noFlags": "Akukho okumele kulungiswe.",
+  "mobile.timeline.takeBack": "Susa ukuphikisa kwakho: {action}, {team}",
+  "mobile.flag.takeBack": "Susa ukuphikisa kwakho"
 }

@@ -6,10 +6,18 @@ import { FinishMatch } from '@/scoring/FinishMatch';
 import { matchScreen } from '@/scoring/MatchGate';
 import { MatchNotices } from '@/scoring/MatchNotices';
 import { MatchReport } from '@/scoring/MatchReport';
-import { canSign, isOfficial, needsFinish, scoringTimes, standingOf } from '@/scoring/report';
+import {
+  canSign,
+  needsFinish,
+  scoringTimes,
+  shareNoteOf,
+  standingOf,
+  type ShareNote,
+} from '@/scoring/report';
 import type { ResultCardData } from '@/scoring/ResultCard';
 import { isTyped, takesActions } from '@/scoring/rules';
 import { shareResult } from '@/scoring/share';
+import { canReview, owesSignature } from '@/scoring/signing';
 import { SyncBadge } from '@/scoring/SyncBadge';
 import { useMatch, type MatchView } from '@/scoring/useMatch';
 import { useOnce } from '@/scoring/useOnce';
@@ -27,22 +35,25 @@ function Report({ fixtureId }: { fixtureId: string }) {
   const { match, closure, pack } = view;
   const standing = standingOf(view);
   const page = `/scoring/${pack.orgId}/${fixtureId}` as const;
+  // While the match waits for this person's signature, or for the referee's, that is what to do next.
+  const isNext = owesSignature(view) || standing.kind === 'referee';
+  const sign = (canReview(view) || canSign(standing, view)) && (
+    <Button
+      label={t(match.twoTeam ? 'mobile.review.title' : 'mobile.signOff.button')}
+      onPress={() => router.navigate(`${page}/sign-off`)}
+    />
+  );
   return (
     <Screen>
       <SyncBadge view={view} words={words} />
       <MatchNotices view={view} closed={false} others={false} />
-      <MatchReport view={view} words={words} standing={standing} />
+      <MatchReport view={view} words={words} standing={standing} next={isNext && sign} />
       {needsFinish(standing, view) && (
         <FinishMatch view={view} words={words} main again={closure === 'finished'} extra={null} />
       )}
-      {canSign(standing, view) && (
-        <Button
-          label={t('mobile.signOff.button')}
-          onPress={() => router.navigate(`${page}/sign-off`)}
-        />
-      )}
+      {!isNext && sign}
       {match.status === 'COMPLETED' && (
-        <ShareButton view={view} words={words} official={isOfficial(standing, view)} />
+        <ShareButton view={view} words={words} note={shareNoteOf(standing, view)} />
       )}
       {takesActions(closure) && (
         <Button
@@ -55,8 +66,8 @@ function Report({ fixtureId }: { fixtureId: string }) {
   );
 }
 
-function ShareButton(props: { view: MatchView; words: Words; official: boolean }) {
-  const { view, words, official } = props;
+function ShareButton(props: { view: MatchView; words: Words; note: ShareNote }) {
+  const { view, words, note } = props;
   const { t, locale } = useI18n();
   const once = useOnce();
   const [asking, setAsking] = useState(false);
@@ -80,7 +91,7 @@ function ShareButton(props: { view: MatchView; words: Words; official: boolean }
           opened();
           if (isCurrent()) setBusy(false);
         };
-        shareResult(card, official, free)
+        shareResult(card, note, free)
           .then(
             // The share sheet of iOS closes together with the panel it stands on, so that stays
             // until now.
@@ -91,7 +102,7 @@ function ShareButton(props: { view: MatchView; words: Words; official: boolean }
       });
     });
   }
-  const press = () => (official ? void share() : setAsking(true));
+  const press = () => (note === null ? void share() : setAsking(true));
   const error = failed ? t('mobile.share.failed') : null;
   return (
     <>
@@ -106,7 +117,7 @@ function ShareButton(props: { view: MatchView; words: Words; official: boolean }
       <ConfirmSheet
         visible={asking}
         title={t('mobile.share.askTitle')}
-        text={t('mobile.share.askText')}
+        text={t(note === 'provisional' ? 'mobile.share.askProvisional' : 'mobile.share.askText')}
         error={error}
         busy={busy}
         locked={busy}

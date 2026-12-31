@@ -1,53 +1,40 @@
-import type { LocalEvent } from '@ss/scoring';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { useI18n } from '@/i18n';
-import { Button, ListRow, Text } from '@/ui';
-import { EventEditor } from './EventEditor';
-import { isOurs } from './openMatch';
-import { takesActions } from './rules';
+import { Button, Text } from '@/ui';
+import { flagsOn, openFlags } from './flags';
+import { MissingEntries } from './MissingEntries';
+import { useEntries } from './useEntries';
 import type { MatchView } from './useMatch';
 import type { Words } from './words';
 
 /** A netball match has over a hundred actions; drawing all of them would slow every tap. */
 const FEW = 12;
 
-/** The match so far, the latest first. A tap on an action corrects it. */
+/** The match so far, the latest first. See `useEntries` for what a tap does. */
 export function TimelineList({ view, words }: { view: MatchView; words: Words }) {
-  const { match, mine, closure } = view;
+  const { match } = view;
   const { t } = useI18n();
   const [all, setAll] = useState(false);
-  const [editing, setEditing] = useState<LocalEvent | null>(null);
+  const { row, question, isMoving } = useEntries(view, words);
   const events = [...match.timeline].reverse();
-  const shown = all ? events : events.slice(0, FEW);
+  const flags = openFlags(match);
+  // One that is still to be settled is never hidden.
+  const shown = events.filter((e, i) => all || i < FEW || flagsOn(match, e).open);
   return (
     <View>
       <Text kind="heading" accessibilityRole="header">
         {t('mobile.timeline.title')}
       </Text>
+      {flags.length > 0 && (
+        <Text kind="strong">
+          {t(flags.length === 1 ? 'mobile.flag.open.one' : 'mobile.flag.open.many', {
+            count: flags.length,
+          })}
+        </Text>
+      )}
       {events.length === 0 && <Text muted>{t('mobile.timeline.none')}</Text>}
-      {shown.map((event) => {
-        const what = words.event(event);
-        const ours = isOurs(event, mine);
-        const edit = takesActions(closure) && ours ? () => setEditing(event) : undefined;
-        return (
-          <ListRow
-            key={event.opId ?? event.eventId ?? event.seq}
-            title={what}
-            subtitle={[
-              words.team(event.side),
-              !event.sent && t(ours ? 'mobile.timeline.unsent' : 'mobile.timeline.others'),
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-            accessibilityLabel={t('mobile.timeline.edit', {
-              action: what,
-              team: words.team(event.side),
-            })}
-            onPress={edit}
-          />
-        );
-      })}
+      {shown.map((event) => row(event))}
       {events.length > shown.length && (
         <Button
           kind="secondary"
@@ -55,15 +42,8 @@ export function TimelineList({ view, words }: { view: MatchView; words: Words })
           onPress={() => setAll(true)}
         />
       )}
-      {editing && (
-        <EventEditor
-          key={editing.seq}
-          view={view}
-          words={words}
-          event={editing}
-          onClose={() => setEditing(null)}
-        />
-      )}
+      <MissingEntries view={view} words={words} isMoving={isMoving} />
+      {question}
     </View>
   );
 }

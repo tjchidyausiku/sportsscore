@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { PUBLIC_FIXTURE, type Prisma } from '@ss/db';
+import { PROVISIONAL_FIXTURE, PUBLIC_FIXTURE, type Prisma } from '@ss/db';
 import {
   periodOf,
   type SportDefinition,
@@ -231,7 +231,7 @@ export class PublicMatchesService {
       select: { id: true, name: true, seasonId: true },
     });
     if (!division) throw notFound(DIVISION_NOT_FOUND);
-    const [season, snapshot, entries, adjustments] = await Promise.all([
+    const [season, snapshot, entries, adjustments, provisional] = await Promise.all([
       site.db.season.findUnique({
         where: { id: division.seasonId },
         select: {
@@ -254,6 +254,12 @@ export class PublicMatchesService {
         select: { teamId: true, column: true, delta: true },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
+      // The table counts every completed match of its division. As a confirmation does not
+      // change it, it is not in the snapshot.
+      site.db.fixture.findFirst({
+        where: { divisionId, ...PROVISIONAL_FIXTURE },
+        select: { id: true },
+      }),
     ]);
     if (!season) throw notFound(DIVISION_NOT_FOUND);
 
@@ -272,6 +278,7 @@ export class PublicMatchesService {
       columns: (config?.columns ?? []).map(toPublicColumn),
       tables: snapshot && toPublicTables(snapshot.tables),
       computedAt: snapshot && snapshot.computedAt.toISOString(),
+      includesProvisional: snapshot !== null && provisional !== null,
       teams: entries.map((e) => toPublicTeamRef(e.team)),
       // Like the engine, skip what no longer applies: a team that left, a dropped column.
       adjustments: adjustments

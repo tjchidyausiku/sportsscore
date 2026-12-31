@@ -1,4 +1,4 @@
-import type { LocalMatch, Problem } from '@ss/scoring';
+import { actsForAll, type LocalMatch, type Problem } from '@ss/scoring';
 import { liveScore, type PlayerLine, type SportDefinition } from '@ss/sport-engine';
 import { engineEvents, isTyped, type Side } from './rules';
 import type { MatchView } from './useMatch';
@@ -68,6 +68,12 @@ export const reportPlayers = ({ lineups, summary }: LocalMatch, side: Side): Rep
 /** How far the result is the official one. */
 export type Standing =
   | { kind: 'official' }
+  /** Of two teams. How far they, or the league, agree to it. */
+  | { kind: 'provisional' | 'confirmed' | 'league' }
+  /** Of one phone: the referee must sign it, and has not. */
+  | { kind: 'referee' }
+  /** Of two teams: the server is still to make it from what arrived last. */
+  | { kind: 'updating' }
   /** An admin's result counts. */
   | { kind: 'typed'; refused: boolean }
   | { kind: 'abandoned' }
@@ -88,7 +94,7 @@ type Score = NonNullable<LocalMatch['official']>;
 const isScore = (official: Score | null, { score }: LocalMatch): boolean =>
   official?.home === score.home && official.away === score.away;
 
-export function standingOf({ match, own, mine, sync }: MatchView): Standing {
+export function standingOf({ match, own, mine, sync, seat }: MatchView): Standing {
   const { official } = own;
   const problem = sync.problems.find(({ op }) => op.kind === 'finish');
   if (isTyped(match)) return { kind: 'typed', refused: problem !== undefined };
@@ -97,31 +103,68 @@ export function standingOf({ match, own, mine, sync }: MatchView): Standing {
   if (match.status === 'ABANDONED') return { kind: 'abandoned' };
   if (match.status !== 'COMPLETED') return { kind: 'notFinished' };
   // The result is official before it is signed.
-  const count = mine.filter((op) => op.kind !== 'signOff').length;
+  const signing = mine.filter((op) => op.kind === 'signOff').length - seat.strandedOf('signOffs');
+  const count = seat.denied ? 0 : sync.waiting - signing;
   if (count > 0) return { kind: 'waiting', count };
   // What is wrong on the server comes before what others have not sent.
   if (own.status === 'COMPLETED') {
     if (own.problem !== null) return { kind: 'changed', key: own.problem };
+    if (own.twoTeam && own.record.stale) return { kind: 'updating' };
     if (official && !isScore(official, own)) return { kind: 'outdated', score: official };
   }
   if (sync.others > 0) return { kind: 'others', score: official };
-  return official === null ? { kind: 'notFinished' } : { kind: 'official' };
+  if (official === null) return { kind: 'notFinished' };
+  return { kind: agreementOf(own) };
+}
+
+/** What a result is that comes from the entries. */
+function agreementOf({ record, twoTeam }: LocalMatch) {
+  const { verification } = record;
+  if (verification === 'confirmed' || verification === 'league') return verification;
+  if (twoTeam) return 'provisional';
+  // That of one phone is official before anybody signs it, unless the referee must.
+  return verification === 'provisional' ? 'referee' : 'official';
 }
 
 /** Whether the score on screen is that of the official result now. */
-export const isOfficial = (standing: Standing, { match }: MatchView): boolean =>
-  standing.kind === 'official' ||
-  standing.kind === 'typed' ||
-  (standing.kind === 'others' && isScore(standing.score, match));
+export const isOfficial = (standing: Standing, { match, own }: MatchView): boolean =>
+  ['official', 'confirmed', 'league', 'typed'].includes(standing.kind) ||
+  (standing.kind === 'others' &&
+    isScore(standing.score, match) &&
+    !['provisional', 'referee'].includes(agreementOf(own)));
 
-/** Whether the score on screen can be signed: only as the official one, or what will be. */
-export const canSign = (standing: Standing, { match, own, closure }: MatchView): boolean =>
-  match.status === 'COMPLETED' &&
-  closure !== 'role' &&
-  !['refused', 'changed', 'outdated'].includes(standing.kind) &&
-  isScore(own.official, match);
+/** What a picture of the result says about it; null for the official one. */
+export type ShareNote = 'provisional' | 'notOfficial' | null;
 
-/** Whether a new finish is what makes the result right, and the user may give one. */
-export const needsFinish = (standing: Standing, { closure }: MatchView): boolean =>
+export function shareNoteOf(standing: Standing, view: MatchView): ShareNote {
+  if (isOfficial(standing, view)) return null;
+  const { kind } = standing;
+  const isResult = kind === 'others' && isScore(standing.score, view.match);
+  return kind === 'provisional' || kind === 'referee' || isResult ? 'provisional' : 'notOfficial';
+}
+
+/** Whether the user may type the names of who signs, unless the server said otherwise. */
+export const maySign = ({ pack, seat }: MatchView): boolean =>
+  actsForAll(pack) && seat.strandedOf('signOffs') === 0;
+
+/**
+ * Whether the score on screen can be signed with typed names: only as the official one, or what
+ * will be. Two teams sign with their accounts: see `ReviewPage`.
+ */
+export function canSign(standing: Standing, view: MatchView): boolean {
+  const { match, own } = view;
+  return (
+    !match.twoTeam &&
+    match.status === 'COMPLETED' &&
+    maySign(view) &&
+    !['refused', 'changed', 'outdated'].includes(standing.kind) &&
+    isScore(own.official, match)
+  );
+}
+
+/** Whether a new finish is what makes the result right, and the user may give one: whoever runs the clock. */
+export const needsFinish = (standing: Standing, { closure, seat, match }: MatchView): boolean =>
+  !(match.twoTeam && closure === 'finished') &&
+  seat.clockHolder === null &&
   (closure === null || closure === 'finished') &&
   ['refused', 'changed', 'outdated'].includes(standing.kind);

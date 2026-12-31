@@ -77,6 +77,7 @@ export default async function DivisionPage({
             locale={locale}
             action={saveEntries.bind(null, locale, org.id, division.id)}
             label={t('divisions.teamsForm')}
+            empty={t('divisions.noTeams')}
             teams={choices}
             saved={saved}
           />

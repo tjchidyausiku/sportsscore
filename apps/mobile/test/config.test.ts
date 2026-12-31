@@ -87,10 +87,34 @@ it('refuses a production build without an https address of the API', () => {
 });
 
 it('talks to this computer in any other build, unless told otherwise', () => {
-  expect(build(undefined, undefined).extra).toEqual({ apiUrl: 'http://localhost:4000' });
-  expect(build('preview', '').extra).toEqual({ apiUrl: 'http://localhost:4000' });
+  const webUrl = 'http://localhost:3000';
+  expect(build(undefined, undefined).extra).toEqual({ apiUrl: 'http://localhost:4000', webUrl });
+  expect(build('preview', '').extra).toEqual({ apiUrl: 'http://localhost:4000', webUrl });
   expect(build(undefined, 'http://192.168.0.5:4001').extra).toEqual({
     apiUrl: 'http://192.168.0.5:4001',
+    webUrl,
+  });
+});
+
+describe('the address of the website', () => {
+  const { EXPO_PUBLIC_WEB_URL } = process.env;
+  afterEach(() => {
+    delete process.env.EXPO_PUBLIC_WEB_URL;
+    if (EXPO_PUBLIC_WEB_URL !== undefined) process.env.EXPO_PUBLIC_WEB_URL = EXPO_PUBLIC_WEB_URL;
+  });
+  const webIn = (appEnv: string | undefined, url: string) => {
+    process.env.EXPO_PUBLIC_WEB_URL = url;
+    return build(appEnv, 'https://api.example.com').extra?.webUrl as unknown;
+  };
+
+  it('is as given, without a slash at the end', () => {
+    expect(webIn(undefined, 'http://web.example.com:3000/')).toBe('http://web.example.com:3000');
+    expect(webIn('production', 'https://example.com')).toBe('https://example.com');
+  });
+
+  it('must be https in a production build, which can do without', () => {
+    expect(() => webIn('production', 'http://example.com')).toThrow('EXPO_PUBLIC_WEB_URL');
+    expect(webIn('production', ' ')).toBeUndefined();
   });
 });
 

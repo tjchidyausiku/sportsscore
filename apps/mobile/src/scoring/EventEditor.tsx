@@ -1,12 +1,14 @@
-import { clockAt, type LocalEvent } from '@ss/scoring';
+import type { LocalEvent } from '@ss/scoring';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { Banner, Button, ConfirmSheet, ListRow, Sheet, SheetSteps, TextField } from '@/ui';
 import { EventGone } from './EventGone';
+import { FlagLine } from './FlagLine';
+import { flagsOn, tellFlag } from './flags';
 import { ChoiceSheet, PlayerPicker } from './PlayerPicker';
 import {
-  clockOfMinute,
+  clockOfPlayed,
   eligible,
   fieldAt,
   findEvent,
@@ -42,7 +44,8 @@ export function EventEditor(props: EventEditorProps) {
 /** The same, for a panel that is open already. */
 export function EventCorrection(props: EventEditorProps) {
   const event = findEvent(props.view.match, props.event);
-  return event ? <Correcting {...props} event={event} /> : <EventGone onClose={props.onClose} />;
+  if (event?.mine) return <Correcting {...props} event={event} />;
+  return <EventGone taken={props.view.seat.isTheirs(props.event)} onClose={props.onClose} />;
 }
 
 function Correcting(props: EventEditorProps) {
@@ -62,20 +65,11 @@ function Correcting(props: EventEditorProps) {
   const [problem, setProblem] = useState<string | null>(null);
 
   const action = def.actions.find((a) => a.key === type);
-  const { period: lastPeriod } = match.clock;
-
-  /** When it happened; null for a minute that was not played. */
-  function when(): { period: number; clockMs: number } | null {
-    const added_ = added === '' ? 0 : Number(added);
-    if (Number(minute) === event.minute && added_ === event.added) {
-      return { period: event.period, clockMs: event.clockMs };
-    }
-    // A match that was scored on the web has no clock to compare with.
-    const at = clockOfMinute(def, Number(minute), added_, lastPeriod || def.periods.count);
-    if (!at || at.period < lastPeriod || lastPeriod === 0) return at;
-    return at.clockMs <= clockAt(def, match.clock, Date.now()).clockMs ? at : null;
-  }
-  const at = when();
+  // When it happened; null for a minute that was not played.
+  const sameTime = Number(minute) === event.minute && Number(added) === event.added;
+  const at = sameTime
+    ? { period: event.period, clockMs: event.clockMs }
+    : clockOfPlayed(def, match.clock, minute, added);
   const field = fieldAt(def, match, at ?? event, event);
   const players = playersOf(pack, match, side, field);
   const close = () => {
@@ -228,8 +222,10 @@ function Correcting(props: EventEditorProps) {
   );
   const nameOf = (id: string | null, none: string) => (id === null ? none : words.player(side, id));
   const missing = t('mobile.edit.choose');
+  const { open: flag } = flagsOn(match, event);
   return (
     <Sheet title={t('mobile.edit.title')} onClose={onClose}>
+      {flag && <FlagLine text={tellFlag(t, words, flag, side)} />}
       {problem && <Banner tone="error" text={problem} />}
       <View>
         {row(t('mobile.edit.type'), words.action(type), 'type')}

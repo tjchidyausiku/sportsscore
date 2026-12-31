@@ -46,13 +46,33 @@ interface StateBody {
   awayScore: number;
   resultSource: string | null;
   officialScore: { home: number; away: number } | null;
-  holder: { deviceId: string; name: string } | null;
+  seats: { side: string; deviceId: string; name: string; kind: string; doneAt: string | null }[];
+  clockPhone: { deviceId: string; name: string } | null;
+  twoTeam: boolean;
   lineups: { home: LineupEntryBody[]; away: LineupEntryBody[] };
   events: EventBody[];
   signOffs: { role: string; name: string; signedAt: string }[];
+  flags: FlagBody[];
+}
+interface FlagBody {
+  id: string;
+  opId: string;
+  bySide: string;
+  about: string | null;
+  missing: { type: string; period: number; clockMs: number } | null;
+  note: string | null;
+  outcome: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
 }
 interface SyncBody {
-  results: { opId: string; outcome: string; error?: string }[];
+  results: {
+    opId: string;
+    outcome: string;
+    part?: string;
+    holderName?: string;
+    error?: string;
+  }[];
   state: StateBody;
 }
 interface PackBody {
@@ -62,6 +82,8 @@ interface PackBody {
     'home' | 'away',
     { playerId: string; name: string; shirtNumber: number | null; position: string | null }[]
   >;
+  mySides: string[];
+  teamSides: string[];
   state: StateBody;
 }
 interface Match {
@@ -81,6 +103,8 @@ type Op = { opId: string; at: number; kind: string } & Record<string, unknown>;
 const PREFIX = 'ss-test';
 const HOUR = 3_600_000;
 const HALF = 45 * 60_000;
+/** What a phone sends that takes the whole match. */
+const TAKE_ALL = { take: ['home', 'away', 'clock'] };
 
 describe('Scoring: fixtures, offline pack and sync', () => {
   jest.setTimeout(60000);
@@ -92,6 +116,8 @@ describe('Scoring: fixtures, offline pack and sync', () => {
   let owner: RegisteredUser;
   let scorer: RegisteredUser;
   let manager: RegisteredUser;
+  let homeScorer: RegisteredUser;
+  let awayScorer: RegisteredUser;
   let fan: RegisteredUser;
   let otherOwner: RegisteredUser;
   let orgId: string;
@@ -212,12 +238,10 @@ describe('Scoring: fixtures, offline pack and sync', () => {
   const sync = async (m: Match, ops: unknown[], extra: object = {}, u = scorer) =>
     (await send(m, ops, extra, u).expect(200)).body as SyncBody;
   const outcomes = (body: SyncBody) =>
-    body.results.map((r) => (r.error === undefined ? r.outcome : `${r.outcome} ${r.error}`));
-  const refused = async (m: Match, ops: unknown[], extra: object = {}, u = scorer) => {
-    const res = await send(m, ops, extra, u).expect(409);
-    expect(res.body).toMatchObject({ message: 'scoring.takenOver' });
-    return (res.body as { holderName: string }).holderName;
-  };
+    body.results.map((r) => [r.outcome, r.part, r.error].filter(Boolean).join(' '));
+  /** The seats as `<side> <phone> <kind>`. */
+  const seatsOf = (state: StateBody) =>
+    state.seats.map((seat) => `${seat.side} ${seat.deviceId} ${seat.kind}`);
   const getPack = async (m: Match, u = scorer) =>
     (
       await http()
@@ -238,8 +262,9 @@ describe('Scoring: fixtures, offline pack and sync', () => {
   /** Everything a repeated batch must leave alone. */
   async function footprint(m: Match) {
     const fixtureId = m.fixtureId;
-    const [state, fixture, division, audits, events, ops, stats, jobs] = await Promise.all([
+    const [state, seats, fixture, division, audits, events, ops, stats, jobs] = await Promise.all([
       db.matchState.findUnique({ where: { fixtureId } }),
+      db.matchSeat.findMany({ where: { fixtureId }, orderBy: { side: 'asc' } }),
       db.fixture.findUniqueOrThrow({ where: { id: fixtureId } }),
       db.division.findUniqueOrThrow({ where: { id: m.divisionId } }),
       db.auditLog.count({ where: { organisationId: orgId } }),
@@ -250,6 +275,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
     ]);
     return {
       state,
+      seats,
       status: fixture.status,
       homeResult: fixture.homeResult,
       resultEnteredAt: fixture.resultEnteredAt,
@@ -282,6 +308,15 @@ describe('Scoring: fixtures, offline pack and sync', () => {
     ];
   };
 
+  /** Team managers and team scorers act only for the teams they are linked to. */
+  const link = (u: RegisteredUser, ...teamIds: string[]) =>
+    db.teamAssignment.createMany({
+      data: teamIds.map((teamId) => ({ organisationId: orgId, teamId, userId: u.user.id })),
+    });
+  const unlink = (u: RegisteredUser, ...teamIds: string[]) =>
+    db.teamAssignment.deleteMany({ where: { userId: u.user.id, teamId: { in: teamIds } } });
+  const linkManager = (...teamIds: string[]) => link(manager, ...teamIds);
+
   beforeAll(async () => {
     const config = loadConfig();
     expect(config.QUEUE_PREFIX).toBe(PREFIX);
@@ -303,6 +338,8 @@ describe('Scoring: fixtures, offline pack and sync', () => {
     };
     scorer = await member('SCORER', 'Scorer Sibanda');
     manager = await member('TEAM_MANAGER', 'Manager Dube');
+    homeScorer = await member('TEAM_SCORER', 'Home Banda');
+    awayScorer = await member('TEAM_SCORER', 'Away Zhou');
     fan = await member('FAN', 'Fan Phiri');
     otherPlayerId = await mkPlayer({}, otherOwner, otherOrgId);
   });
@@ -335,8 +372,18 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         running: false,
         periodEnded: true,
         elapsedMs: HALF,
-        holder: null,
+        clockPhone: null,
+        twoTeam: false,
       });
+      expect(body.state.seats).toEqual([
+        {
+          side: 'home',
+          deviceId: 'phone-a',
+          name: 'Scorer Sibanda',
+          kind: 'neutral',
+          doneAt: null,
+        },
+      ]);
       expect(body.state.lineups.home).toEqual([
         { playerId: m.p1, starter: true, shirtNumber: 9, position: 'FWD' },
         { playerId: m.p2, starter: false, shirtNumber: null, position: null },
@@ -369,7 +416,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         ...ops.slice(1).map(() => 'duplicate'),
       ]);
       expect(second.state.revision).toBe(first.state.revision);
-      expect(second.state.holder).toBeNull();
+      expect(second.state.clockPhone).toBeNull();
       expect(await footprint(m)).toEqual(before);
     });
 
@@ -513,7 +560,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
   });
 
   describe('changes on the web that name what they were based on', () => {
-    type Seen = { ifRevision: number | string; ifHolder: string };
+    type Seen = { ifRevision: number | string };
     const url = (m: Match, path = '') => `/v1/orgs/${orgId}/fixtures/${m.fixtureId}${path}`;
     const typed = { home: { score: 5 }, away: { score: 4 } };
     const ways = {
@@ -526,10 +573,9 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       ways[way](m)
         .query(seen)
         .set(...as(owner));
-    const seenOf = async (m: Match): Promise<Seen> => {
-      const { state } = await getPack(m);
-      return { ifRevision: state.revision, ifHolder: state.holder?.deviceId ?? '' };
-    };
+    const seenOf = async (m: Match): Promise<Seen> => ({
+      ifRevision: (await getPack(m)).state.revision,
+    });
     /** A match in play on phone-a; one with a result and the phone back on it, for clearing. */
     const start = async (way: keyof typeof ways) => {
       const m = await mkMatch();
@@ -552,22 +598,22 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         expect(late.body).toEqual({ message: 'fixtures.changed' });
         expect(await footprint(m)).toEqual(before);
 
-        // A takeover alone leaves the revision as it is.
-        const current = await seenOf(m);
-        await sync(m, [], { deviceId: 'phone-b', takeOver: true });
-        await sync(m, [clock({ period: 99 })], { deviceId: 'phone-b', takeOver: true });
-        expect(await seenOf(m)).toEqual({ ...current, ifHolder: 'phone-b' });
-        before = await footprint(m);
-        expect((await run(way, m, current).expect(409)).body).toEqual({
-          message: 'fixtures.changed',
-        });
-        expect((await run(way, m, { ...current, ifHolder: '' }).expect(409)).body).toEqual({
-          message: 'fixtures.changed',
-        });
-        expect(await footprint(m)).toEqual(before);
+        // So is a match that another phone has taken.
+        for (const take of [['clock'], ['home']]) {
+          const current = await seenOf(m);
+          await sync(m, [], { deviceId: 'phone-b', take });
+          before = await footprint(m);
+          expect((await run(way, m, current).expect(409)).body).toEqual({
+            message: 'fixtures.changed',
+          });
+          expect(await footprint(m)).toEqual(before);
+        }
 
         await run(way, m, await seenOf(m)).expect(200);
-        expect((await getPack(m)).state.holder).toBeNull();
+        const { state } = await getPack(m);
+        expect(state.clockPhone).toBeNull();
+        // The clock is free, but each side keeps its phone.
+        expect(seatsOf(state)).toEqual(['home phone-b neutral']);
       },
     );
 
@@ -585,10 +631,10 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       },
     );
 
-    it('a match that nobody touched is at revision 0 without a holder', async () => {
+    it('a match that nobody touched is at revision 0', async () => {
       const m = await mkMatch();
-      await run('typing a result', m, { ifRevision: 0, ifHolder: 'phone-a' }).expect(409);
-      await run('typing a result', m, { ifRevision: 0, ifHolder: '' }).expect(200);
+      await run('typing a result', m, { ifRevision: 1 }).expect(409);
+      await run('typing a result', m, { ifRevision: 0 }).expect(200);
     });
 
     it('a goal and a conditional result at once: never both unseen', async () => {
@@ -618,172 +664,1366 @@ describe('Scoring: fixtures, offline pack and sync', () => {
     expect(outcomes(await sync(m, [goal(m)]))).toEqual(['applied']);
   });
 
-  describe('sync: one phone at a time', () => {
+  describe('sync: a seat for each side, and one clock phone', () => {
     const B = { deviceId: 'phone-b' };
-
-    it('a second phone is refused, then takes over, and the first is refused', async () => {
+    const HOME = { deviceId: 'phone-home' };
+    const AWAY = { deviceId: 'phone-away' };
+    const FORBIDDEN = 'scoring.teamForbidden';
+    const awayGoal = (m: Match, fields: object = {}) =>
+      goal(m, { teamId: m.awayId, playerId: m.q1, ...fields });
+    /** A match with a scorer linked to each team. */
+    const twoTeams = async () => {
       const m = await mkMatch();
-      const first = await sync(m, [goal(m)]);
-      expect(first.state.holder).toEqual({ deviceId: 'phone-a', name: 'Scorer Sibanda' });
-      const theirs = goal(m);
-      expect(await refused(m, [theirs], B, owner)).toBe('Scorer Sibanda');
-      expect(await db.scoringOp.count({ where: { fixtureId: m.fixtureId } })).toBe(1);
+      await link(homeScorer, m.homeId);
+      await link(awayScorer, m.awayId);
+      return m;
+    };
+    const ours = (m: Match, ops: unknown[], extra: object = {}) =>
+      sync(m, ops, { ...HOME, ...extra }, homeScorer);
+    const theirs = (m: Match, ops: unknown[], extra: object = {}) =>
+      sync(m, ops, { ...AWAY, ...extra }, awayScorer);
+    const opsOf = (m: Match) => db.scoringOp.count({ where: { fixtureId: m.fixtureId } });
+    const repeat = <T>(n: number, make: () => T): T[] => Array.from({ length: n }, make);
+    /** Runs `then` right after the batch's operation `n` was answered. */
+    const after = (n: number, then: () => Promise<unknown>) => {
+      const service = app.get(SyncService) as unknown as {
+        answer(...args: unknown[]): Promise<unknown>;
+      };
+      const answer = service.answer.bind(service);
+      let calls = 0;
+      jest.spyOn(service, 'answer').mockImplementation(async (...args) => {
+        const result = await answer(...args);
+        if (++calls === n) await then();
+        return result;
+      });
+    };
 
-      const taken = await sync(m, [theirs], { ...B, takeOver: true }, owner);
+    it('two phones record one side each, at the same moment', async () => {
+      for (let round = 0; round < 3; round++) {
+        const m = await twoTeams();
+        const home = [lineup(m), clock(), ...repeat(10, () => goal(m))];
+        const away = [lineup(m, 'away'), ...repeat(10, () => awayGoal(m))];
+        // Each sends twice at once, as after a lost answer.
+        const answers = await Promise.all([
+          ours(m, home),
+          theirs(m, away),
+          ours(m, home),
+          theirs(m, away),
+        ]);
+        for (const [i, ops] of [home, away].entries()) {
+          for (const n of ops.keys()) {
+            const got = [answers[i], answers[i + 2]].map((a) => a?.results[n]?.outcome).sort();
+            expect(got).toEqual(['applied', 'duplicate']);
+          }
+        }
+        const { state } = await getPack(m);
+        expect(state).toMatchObject({
+          homeScore: 10,
+          awayScore: 10,
+          status: 'LIVE',
+          twoTeam: true,
+          clockPhone: { deviceId: 'phone-home', name: 'Home Banda' },
+          // One for each operation: a seat that comes with one raises it no further.
+          revision: home.length + away.length,
+        });
+        expect(state.seats).toEqual([
+          { side: 'home', ...HOME, name: 'Home Banda', kind: 'team', doneAt: null },
+          { side: 'away', ...AWAY, name: 'Away Zhou', kind: 'team', doneAt: null },
+        ]);
+        expect(state.events.map((e) => e.seq)).toEqual(repeat(20, () => 0).map((_, i) => i + 1));
+        const sent = [...home, ...away].filter((o) => o.kind === 'event').map((o) => o.opId);
+        expect(state.events.map((e) => e.clientId).sort()).toEqual(sent.sort());
+      }
+    });
+
+    it("an away phone's home goal answers forbidden and stores nothing", async () => {
+      const m = await twoTeams();
+      const [first, own] = [goal(m), awayGoal(m)];
+      await ours(m, [first]);
+      const { state } = await theirs(m, [own]);
+      const eventId = state.events[0]?.id;
+      const ops = [
+        goal(m),
+        op('void', { eventOpId: first.opId }),
+        op('void', { eventId }),
+        // Neither in place of an action of the other team, nor for it in place of an own one.
+        awayGoal(m, { replaces: { eventOpId: first.opId } }),
+        awayGoal(m, { replaces: { eventId } }),
+        goal(m, { replaces: { eventOpId: own.opId } }),
+        lineup(m),
+      ];
+      const before = await footprint(m);
+      for (const extra of [{}, TAKE_ALL, { take: ['home'] }]) {
+        const body = await theirs(m, ops, extra);
+        expect(body.results).toEqual(
+          ops.map(({ opId }) => ({
+            opId,
+            outcome: 'forbidden',
+            part: 'home',
+            error: FORBIDDEN,
+          })),
+        );
+        expect(seatsOf(body.state)).toEqual(['home phone-home team', 'away phone-away team']);
+        if (!('take' in extra)) expect(await footprint(m)).toEqual(before);
+      }
+      expect(await opsOf(m)).toBe(2);
+      expect((await getPack(m)).state.events.map((e) => e.voided)).toEqual([false, false]);
+    });
+
+    it('an action that replaces one of the other side needs both sides', async () => {
+      const m = await twoTeams();
+      const [first, wrong] = [goal(m), goal(m)];
+      await ours(m, [first]);
+      // The league's scorer has the away side only.
+      const swap = [
+        op('void', { eventOpId: first.opId }),
+        awayGoal(m, { replaces: { eventOpId: first.opId } }),
+      ];
+      expect(outcomes(await sync(m, [awayGoal(m), ...swap]))).toEqual([
+        'applied',
+        'taken home',
+        'taken home',
+      ]);
+      const body = await sync(m, [...swap, wrong], { take: ['home'] });
+      expect(outcomes(body)).toEqual(['applied', 'applied', 'applied']);
+      expect(body.state).toMatchObject({ homeScore: 1, awayScore: 2 });
+    });
+
+    it('taking over the away side leaves the home phone alone', async () => {
+      const m = await twoTeams();
+      await linkManager(m.awayId);
+      await ours(m, [clock(), goal(m)]);
+      const late = awayGoal(m);
+      await theirs(m, [awayGoal(m)]);
+      const home = (await footprint(m)).seats[0];
+
+      // Without asking for it, a colleague does not get the side either.
+      const asked = await sync(m, [awayGoal(m)], B, manager);
+      expect(asked.results[0]).toMatchObject({
+        outcome: 'taken',
+        part: 'away',
+        holderName: 'Away Zhou',
+      });
+      const taken = await sync(m, [awayGoal(m)], { ...B, take: ['away'] }, manager);
       expect(outcomes(taken)).toEqual(['applied']);
-      expect(taken.state.holder).toEqual({ deviceId: 'phone-b', name: 'Owner Ncube' });
-      // Taken once, the match is theirs without asking again.
-      await sync(m, [goal(m)], B, owner);
+      expect(seatsOf(taken.state)).toEqual(['home phone-home team', 'away phone-b team']);
 
-      const late = goal(m);
-      expect(await refused(m, [late])).toBe('Owner Ncube');
-      const back = await sync(m, [late], { takeOver: true });
+      const body = await theirs(m, [late]);
+      expect(body.results).toEqual([
+        { opId: late.opId, outcome: 'taken', part: 'away', holderName: 'Manager Dube' },
+      ]);
+      expect(outcomes(await ours(m, [goal(m), clock()]))).toEqual(['applied', 'applied']);
+      expect((await footprint(m)).seats[0]).toEqual(home);
+      // Taken back, what was kept arrives.
+      expect(outcomes(await theirs(m, [late], { take: ['away'] }))).toEqual(['applied']);
+      expect((await getPack(m)).state).toMatchObject({ homeScore: 2, awayScore: 3 });
+    });
+
+    it('a side that is held answers taken, and the clock and other side in that batch are applied', async () => {
+      const m = await twoTeams();
+      await ours(m, [goal(m)]);
+      const ops = [goal(m), clock(), awayGoal(m), goal(m), lineup(m), awayGoal(m), op('finish')];
+      const body = await sync(m, ops);
+      // A lineup needs no seat, only the right to set it.
+      expect(outcomes(body)).toEqual([
+        'taken home',
+        'applied',
+        'applied',
+        'taken home',
+        'applied',
+        'applied',
+        'rejected results.playerNotInLineup',
+      ]);
+      expect(body.state).toMatchObject({ homeScore: 1, awayScore: 2 });
+      expect(seatsOf(body.state)).toEqual(['home phone-home team', 'away phone-a neutral']);
+      expect(await opsOf(m)).toBe(6);
+    });
+
+    it('covering needs a free side and take, and the real team gets its side back without', async () => {
+      const m = await twoTeams();
+      await put(`/seasons/${m.seasonId}/teams/${m.awayId}/squad`, {
+        members: [{ playerId: m.q1, shirtNumber: 4 }],
+      });
+      const refused = `forbidden away ${FORBIDDEN}`;
+      const covered = awayGoal(m);
+      expect(outcomes(await ours(m, [covered, lineup(m, 'away')]))).toEqual([refused, refused]);
+      expect(await opsOf(m)).toBe(0);
+      expect((await getPack(m, homeScorer)).squads.away).toEqual([]);
+
+      const body = await ours(m, [covered, lineup(m, 'away')], { take: ['away'] });
+      expect(outcomes(body)).toEqual(['applied', 'applied']);
+      expect(seatsOf(body.state)).toEqual(['away phone-home covering']);
+      expect(body.state.twoTeam).toBe(true);
+      // Covered once, the side needs no asking.
+      expect(outcomes(await ours(m, [awayGoal(m), goal(m)]))).toEqual(['applied', 'applied']);
+      const pack = await getPack(m, homeScorer);
+      expect(pack).toMatchObject({ mySides: ['home'], teamSides: ['home'] });
+      expect(pack.squads.away).toMatchObject([{ playerId: m.q1, shirtNumber: 4 }]);
+      // The league's scorer has to ask.
+      expect(outcomes(await sync(m, [awayGoal(m)]))).toEqual(['taken away']);
+
+      const back = await theirs(m, [awayGoal(m)]);
       expect(outcomes(back)).toEqual(['applied']);
-      expect(back.state).toMatchObject({ homeScore: 4, holder: { deviceId: 'phone-a' } });
+      expect(seatsOf(back.state)).toEqual(['home phone-home team', 'away phone-away team']);
+      const late = [awayGoal(m), lineup(m, 'away'), goal(m)];
+      for (const extra of [{}, { take: ['away'] }]) {
+        expect(outcomes(await ours(m, late.slice(0, 2), extra))).toEqual([refused, refused]);
+      }
+      expect(outcomes(await ours(m, late))).toEqual([refused, refused, 'applied']);
+      expect((await getPack(m, homeScorer)).state).toMatchObject({ homeScore: 2, awayScore: 3 });
     });
 
-    it('taking over works when everything in the batch was already answered', async () => {
-      const m = await mkMatch();
-      const a = goal(m);
-      await sync(m, [a]);
-      await sync(m, [goal(m)], { ...B, takeOver: true }, owner);
-      await refused(m, [a]);
-      const body = await sync(m, [a], { takeOver: true });
-      expect(outcomes(body)).toEqual(['duplicate']);
-      expect(body.state.holder?.deviceId).toBe('phone-a');
+    it('whoever covers a side can go on with another phone, but has to ask', async () => {
+      const m = await twoTeams();
+      await ours(m, [awayGoal(m)], { take: ['away'] });
+      const late = awayGoal(m);
+      expect(outcomes(await ours(m, [late], B))).toEqual([`forbidden away ${FORBIDDEN}`]);
+      const body = await ours(m, [late], { ...B, take: ['away'] });
+      expect(outcomes(body)).toEqual(['applied']);
+      expect(seatsOf(body.state)).toEqual(['away phone-b covering']);
     });
 
-    it('of two phones that start at once, exactly one gets the match', async () => {
+    it('a covering seat is free again once its holder may record nothing here', async () => {
+      const m = await twoTeams();
+      await linkManager(m.homeId);
+      await ours(m, [awayGoal(m)], { take: ['away'] });
+      const cover = { ...B, take: ['away'] };
+      const refused = `forbidden away ${FORBIDDEN}`;
+      expect(outcomes(await sync(m, [awayGoal(m)], cover, manager))).toEqual([refused]);
+      await unlink(homeScorer, m.homeId);
+      const body = await sync(m, [awayGoal(m)], cover, manager);
+      expect(outcomes(body)).toEqual(['applied']);
+      expect(seatsOf(body.state)).toEqual(['away phone-b covering']);
+    });
+
+    describe('cover: a side that nobody has', () => {
+      const COVER = { cover: ['away'] };
+      const refused = `forbidden away ${FORBIDDEN}`;
+
+      it('is given before the operations, so that the result has its goals', async () => {
+        const m = await twoTeams();
+        const ops = [
+          lineup(m, 'away'),
+          lineup(m),
+          clock(),
+          goal(m),
+          awayGoal(m),
+          awayGoal(m),
+          op('finish'),
+        ];
+        const body = await ours(m, ops, COVER);
+        expect(outcomes(body)).toEqual(ops.map(() => 'applied'));
+        expect(seatsOf(body.state)).toEqual(['home phone-home team', 'away phone-home covering']);
+        expect(body.state).toMatchObject({
+          status: 'COMPLETED',
+          homeScore: 1,
+          awayScore: 2,
+          officialScore: { home: 1, away: 2 },
+        });
+
+        // Once more, as after a lost answer.
+        const before = await footprint(m);
+        const again = await ours(m, ops, COVER);
+        expect(outcomes(again)).toEqual(ops.map(() => 'duplicate'));
+        expect(again.state.revision).toBe(body.state.revision);
+        expect(await footprint(m)).toEqual(before);
+      });
+
+      it("comes with the kind of seat that the person's rights give", async () => {
+        const m = await twoTeams();
+        expect(seatsOf((await ours(m, [], { cover: ['home', 'away'] })).state)).toEqual([
+          'home phone-home team',
+          'away phone-home covering',
+        ]);
+        const other = await twoTeams();
+        expect(seatsOf((await sync(other, [], COVER)).state)).toEqual(['away phone-a neutral']);
+      });
+
+      it('raises the revision once, together with `take`', async () => {
+        const m = await twoTeams();
+        const { state } = await ours(m, [], { take: ['home', 'clock'], ...COVER });
+        expect(state.revision).toBe(1);
+        expect(seatsOf(state)).toEqual(['home phone-home team', 'away phone-home covering']);
+        expect(state.clockPhone?.deviceId).toBe('phone-home');
+      });
+
+      it('leaves the side with another phone, whoever has it and whoever asks', async () => {
+        const m = await twoTeams();
+        await linkManager(m.homeId);
+        await ours(m, [awayGoal(m)], COVER);
+        const stays = async (ask: () => Promise<SyncBody>, answers: string[]) => {
+          const before = await footprint(m);
+          expect(outcomes(await ask())).toEqual(answers);
+          expect(await footprint(m)).toEqual(before);
+        };
+        // Another person who would cover, and the same one on another phone.
+        await stays(() => sync(m, [awayGoal(m)], { ...B, ...COVER }, manager), [refused]);
+        await stays(() => ours(m, [awayGoal(m)], { ...B, ...COVER }), [refused]);
+        // Neutral scorers may record the side, and the team may have it back: by asking for it.
+        await stays(() => sync(m, [awayGoal(m)], COVER), ['taken away']);
+        await stays(() => sync(m, [], COVER), []);
+        await stays(() => theirs(m, [], COVER), []);
+
+        await theirs(m, [awayGoal(m)]);
+        await stays(() => ours(m, [awayGoal(m)], COVER), [refused]);
+        await stays(() => theirs(m, [awayGoal(m)], { ...B, ...COVER }), ['taken away']);
+        await stays(() => sync(m, [awayGoal(m)], COVER), ['taken away']);
+      });
+
+      it('may have a seat of someone who may record nothing here any more', async () => {
+        const m = await twoTeams();
+        await linkManager(m.homeId);
+        await ours(m, [awayGoal(m)], COVER);
+        await unlink(homeScorer, m.homeId);
+        const body = await sync(m, [awayGoal(m)], { ...B, ...COVER }, manager);
+        expect(outcomes(body)).toEqual(['applied']);
+        expect(seatsOf(body.state)).toEqual(['away phone-b covering']);
+      });
+
+      it('goes to one of two phones that name it at the same moment', async () => {
+        for (let round = 0; round < 5; round++) {
+          const m = await twoTeams();
+          await linkManager(m.homeId);
+          const bodies = await Promise.all([
+            ours(m, [awayGoal(m), awayGoal(m)], COVER),
+            sync(m, [awayGoal(m), awayGoal(m)], { ...B, ...COVER }, manager),
+          ]);
+          expect(bodies.map((b) => outcomes(b).join()).sort()).toEqual([
+            'applied,applied',
+            `${refused},${refused}`,
+          ]);
+          const { state } = await getPack(m);
+          const winner =
+            outcomes(bodies[0] as SyncBody)[0] === 'applied' ? 'phone-home' : 'phone-b';
+          expect(seatsOf(state)).toEqual([`away ${winner} covering`]);
+          expect(state.awayScore).toBe(2);
+        }
+      });
+
+      it.each(['POSTPONED', 'CANCELLED'] as const)('is not given while %s', async (status) => {
+        const m = await twoTeams();
+        await setStatus(m, status);
+        const before = await footprint(m);
+        expect(outcomes(await ours(m, [lineup(m, 'away')], COVER))).toEqual([refused]);
+        expect(await footprint(m)).toEqual(before);
+      });
+
+      it('is for those who may record in the match', async () => {
+        const m = await twoTeams();
+        await linkManager(
+          await post('/teams', { name: uname('Team'), sport: 'football', gender: 'MEN' }),
+        );
+        await send(m, [], COVER, manager).expect(403);
+        expect((await getPack(m)).state.seats).toEqual([]);
+      });
+    });
+
+    it('the away phone takes the clock when the home phone is gone', async () => {
+      const m = await twoTeams();
+      await ours(m, [clock(), goal(m)]);
+      await theirs(m, [awayGoal(m)]);
+      const half = clock({ running: false, periodEnded: true, elapsedMs: HALF });
+      const refused = await theirs(m, [half]);
+      expect(refused.results).toEqual([
+        { opId: half.opId, outcome: 'taken', part: 'clock', holderName: 'Home Banda' },
+      ]);
+      expect(refused.state).toMatchObject({ running: true, periodEnded: false });
+      const body = await theirs(m, [half, clock({ period: 2 })], { take: ['clock'] });
+      expect(outcomes(body)).toEqual(['applied', 'applied']);
+      expect(body.state.clockPhone).toEqual({ ...AWAY, name: 'Away Zhou' });
+      expect(seatsOf(body.state)).toEqual(['home phone-home team', 'away phone-away team']);
+
+      // The old clock phone comes back: its side counts, its clock and its end do not.
+      const old = [clock({ period: 1 }), goal(m), op('finish')];
+      const back = await ours(m, old);
+      expect(outcomes(back)).toEqual(['taken clock', 'applied', 'taken clock']);
+      expect(back.state).toMatchObject({ status: 'LIVE', period: 2, running: true });
+
+      await theirs(m, [lineup(m, 'away')]);
+      await ours(m, [lineup(m)]);
+      const done = await theirs(m, [op('finish')]);
+      expect(outcomes(done)).toEqual(['applied']);
+      expect(done.state).toMatchObject({
+        status: 'COMPLETED',
+        officialScore: { home: 2, away: 1 },
+        clockPhone: null,
+      });
+      expect(seatsOf(done.state)).toHaveLength(2);
+      // Nobody has the clock now, so the other team may end the match again after a correction.
+      expect(outcomes(await ours(m, [goal(m), op('finish')]))).toEqual(['applied', 'applied']);
+      expect((await getPack(m)).state.officialScore).toEqual({ home: 3, away: 1 });
+    });
+
+    it('of two phones that start the clock at once, one runs it', async () => {
+      for (let round = 0; round < 5; round++) {
+        const m = await twoTeams();
+        const bodies = await Promise.all([
+          ours(m, [clock(), goal(m), clock({ elapsedMs: 1 })]),
+          theirs(m, [clock(), awayGoal(m), clock({ elapsedMs: 2 })]),
+        ]);
+        expect(bodies.map((b) => outcomes(b).join()).sort()).toEqual([
+          'applied,applied,applied',
+          'taken clock,applied,taken clock',
+        ]);
+        const { state } = await getPack(m);
+        const mine = outcomes(bodies[0] as SyncBody)[0] === 'applied';
+        expect(state).toMatchObject({
+          elapsedMs: mine ? 1 : 2,
+          clockPhone: { deviceId: mine ? 'phone-home' : 'phone-away' },
+        });
+      }
+    });
+
+    it('rights removed in the middle of a match answer forbidden; linked again, the same operation is applied once', async () => {
+      const m = await twoTeams();
+      await link(homeScorer, m.awayId);
+      await ours(m, [goal(m), awayGoal(m)]);
+      await unlink(homeScorer, m.homeId);
+      const kept = goal(m);
+      for (let i = 0; i < 2; i++) {
+        expect(outcomes(await ours(m, [kept, awayGoal(m)]))).toEqual([
+          `forbidden home ${FORBIDDEN}`,
+          'applied',
+        ]);
+      }
+      await link(homeScorer, m.homeId);
+      expect(outcomes(await ours(m, [kept]))).toEqual(['applied']);
+      expect(outcomes(await ours(m, [kept]))).toEqual(['duplicate']);
+      expect((await getPack(m)).state.homeScore).toBe(2);
+    });
+
+    it.each([
+      ['a link', () => 'taken'],
+      ['every role', () => 'gone'],
+    ])('%s removed in the middle of a batch counts at once', async (_what, how) => {
+      const m = await twoTeams();
+      const helper = await registerUser(app, undefined, 'Helper Nkomo');
+      const roles = how() === 'gone' ? (['SCORER'] as const) : (['TEAM_SCORER'] as const);
+      await db.membership.createMany({
+        data: roles.map((role) => ({ userId: helper.user.id, organisationId: orgId, role })),
+      });
+      await link(helper, m.homeId, m.awayId);
+      const ops = [goal(m), goal(m), awayGoal(m)];
+      after(1, async () => {
+        if (how() === 'gone') await db.membership.deleteMany({ where: { userId: helper.user.id } });
+        else await unlink(helper, m.homeId);
+      });
+      const body = await sync(m, ops, B, helper);
+      const [home, away] = ['home', 'away'].map((side) => `forbidden ${side} ${FORBIDDEN}`);
+      expect(outcomes(body)).toEqual(['applied', home, how() === 'gone' ? away : 'applied']);
+    });
+
+    it('a clock change of someone who lost every right ends the batch, and is not refused for good', async () => {
+      const m = await twoTeams();
+      const ops = [goal(m), clock()];
+      after(1, () => unlink(homeScorer, m.homeId));
+      const res = await send(m, ops, HOME, homeScorer).expect(403);
+      expect(res.body).toEqual({ message: 'orgs.forbidden' });
+      await link(homeScorer, m.homeId);
+      expect(outcomes(await ours(m, ops))).toEqual(['duplicate', 'applied']);
+    });
+
+    it('a repeated batch is all duplicate, also when the side and the right are gone', async () => {
+      const m = await twoTeams();
+      await link(homeScorer, m.awayId);
+      const first = goal(m);
+      const ops = [lineup(m), clock(), first, op('void', { eventOpId: first.opId }), awayGoal(m)];
+      await ours(m, ops);
+      await sync(m, [], { ...B, ...TAKE_ALL }, owner);
+      await unlink(homeScorer, m.homeId);
+      const before = await footprint(m);
+      expect(outcomes(await ours(m, ops))).toEqual(ops.map(() => 'duplicate'));
+      expect(await footprint(m)).toEqual(before);
+    });
+
+    it('what is about an action that was not taken gets the same answer', async () => {
+      const m = await twoTeams();
+      await ours(m, [goal(m)]);
+      await theirs(m, [awayGoal(m)]);
+      const chain = (first: Op, make: () => Op) => {
+        const next = { ...make(), replaces: { eventOpId: first.opId } };
+        return [
+          first,
+          op('void', { eventOpId: first.opId }),
+          next,
+          op('void', { eventOpId: next.opId }),
+        ];
+      };
+      const before = await footprint(m);
+      const ops = chain(goal(m), () => goal(m));
+      const taken = await sync(m, ops);
+      expect(taken.results).toEqual(
+        ops.map(({ opId }) => ({
+          opId,
+          outcome: 'taken',
+          part: 'home',
+          holderName: 'Home Banda',
+        })),
+      );
+      // The second action would be for a side that the phone has.
+      const across = chain(goal(m), () => awayGoal(m));
+      expect(outcomes(await theirs(m, across))).toEqual(
+        across.map(() => `forbidden home ${FORBIDDEN}`),
+      );
+      expect(await footprint(m)).toEqual(before);
+      const late = await sync(m, ops, { take: ['home'] });
+      expect(outcomes(late)).toEqual(ops.map(() => 'applied'));
+      expect(late.state.homeScore).toBe(1);
+    });
+
+    it('the void of an unsent action that was wrong itself is still refused', async () => {
+      const m = await twoTeams();
+      const wrong = goal(m, { type: 'nope' });
+      const body = await ours(m, [wrong, op('void', { eventOpId: wrong.opId })]);
+      expect(outcomes(body)).toEqual([
+        'rejected results.unknownAction',
+        'rejected results.eventNotFound',
+      ]);
+      // Nothing was applied, so the side is still free.
+      expect(body.state.seats).toEqual([]);
+    });
+
+    it('tells followers of a correction whose event came too late for the seat', async () => {
+      const m = await twoTeams();
+      const [first, second] = [goal(m), goal(m)];
+      await ours(m, [first, second]);
+      await sleep(200);
+      await news.obliterate({ force: true });
+      const ops = [
+        op('void', { eventOpId: second.opId }),
+        goal(m, { playerId: m.p2, replaces: { eventOpId: second.opId } }),
+      ];
+      after(1, () => sync(m, [], { ...B, take: ['home'] }, owner));
+      expect(outcomes(await ours(m, ops))).toEqual(['applied', 'taken home']);
+      const told = async () =>
+        (await news.getJobs()).filter((j) => j.data.fixtureId === m.fixtureId);
+      for (let i = 0; i < 50 && (await told()).length < 1; i++) await sleep(20);
+      expect((await told()).map((j) => `${j.data.kind} ${j.data.marker}`)).toEqual(['score 1']);
+      // Sent again, the void is a duplicate, and there is nothing to tell.
+      jest.restoreAllMocks();
+      await news.obliterate({ force: true });
+      expect(outcomes(await ours(m, ops))).toEqual(['duplicate', 'taken home']);
+      await sleep(200);
+      expect(await told()).toEqual([]);
+      // Taken back, the correction still counts.
+      const back = await ours(m, ops, { take: ['home'] });
+      expect(outcomes(back)).toEqual(['duplicate', 'applied']);
+      expect(back.state.homeScore).toBe(2);
+    });
+
+    it('of two phones that record the same side at once, exactly one gets it', async () => {
       for (let round = 0; round < 5; round++) {
         const m = await mkMatch();
-        const answers = await Promise.all([
-          send(m, [goal(m), goal(m)]),
-          send(m, [goal(m), goal(m)], B, owner),
+        const bodies = await Promise.all([
+          sync(m, [goal(m), goal(m)]),
+          sync(m, [goal(m), goal(m)], B, owner),
         ]);
-        expect(answers.map((r) => r.status).sort()).toEqual([200, 409]);
+        expect(bodies.map((b) => outcomes(b).join()).sort()).toEqual([
+          'applied,applied',
+          'taken home,taken home',
+        ]);
         expect(await db.matchEvent.count({ where: { fixtureId: m.fixtureId } })).toBe(2);
+      }
+    });
+
+    it('two phones that take the same side at once lose and double nothing', async () => {
+      for (let round = 0; round < 5; round++) {
+        const m = await mkMatch();
+        const [a, b] = [repeat(8, () => goal(m)), repeat(8, () => goal(m))];
+        const bodies = await Promise.all([
+          sync(m, a, TAKE_ALL),
+          sync(m, b, { ...B, ...TAKE_ALL }, owner),
+        ]);
+        const kinds = bodies.flatMap(outcomes);
+        expect(new Set([...kinds, 'applied', 'taken home']).size).toBe(2);
+        const ids = bodies.flatMap((body) =>
+          body.results.filter((r) => r.outcome === 'applied').map((r) => r.opId),
+        );
+        const { state } = await getPack(m);
+        expect(state.events.map((e) => e.clientId).sort()).toEqual(ids.sort());
+        // The phone that has the side now had all of its actions applied.
+        const mine = state.seats[0]?.deviceId === 'phone-a' ? bodies[0] : bodies[1];
+        expect(outcomes(mine as SyncBody)).toEqual(repeat(8, () => 'applied'));
+        const rest = bodies[0] === mine ? sync(m, b, { ...B, take: ['home'] }, owner) : null;
+        const last = await (rest ?? sync(m, a, { take: ['home'] }));
+        expect(last.state.homeScore).toBe(16);
       }
     });
 
     it('a take-over in the middle of a batch refuses the rest of it, and nothing is lost', async () => {
       const m = await mkMatch();
-      const ops = Array.from({ length: 100 }, () => goal(m));
+      const ops = repeat(100, () => goal(m));
       const running = send(m, ops).then((r) => r);
-      const mine = () => db.scoringOp.count({ where: { fixtureId: m.fixtureId } });
       const deadline = Date.now() + 10_000;
-      while ((await mine()) < 3 && Date.now() < deadline) await sleep(2);
-      const theirs = goal(m);
-      await sync(m, [theirs], { ...B, takeOver: true }, owner);
+      while ((await opsOf(m)) < 3 && Date.now() < deadline) await sleep(2);
+      const last = goal(m);
+      await sync(m, [last], { ...B, take: ['home'] }, owner);
       const res = await running;
-      expect(res.status).toBe(409);
-      expect(res.body).toMatchObject({
-        message: 'scoring.takenOver',
-        holderName: 'Owner Ncube',
-      });
-      const applied = (await mine()) - 1;
+      expect(res.status).toBe(200);
+      const kinds = outcomes(res.body as SyncBody);
+      const applied = kinds.filter((k) => k === 'applied').length;
       expect(applied).toBeGreaterThanOrEqual(3);
       expect(applied).toBeLessThan(100);
+      expect(kinds).toEqual(ops.map((_, i) => (i < applied ? 'applied' : 'taken home')));
+      expect(await opsOf(m)).toBe(applied + 1);
       // Nothing of the first phone came after the other one's goal.
-      const last = await db.matchEvent.findFirstOrThrow({
+      const newest = await db.matchEvent.findFirstOrThrow({
         where: { fixtureId: m.fixtureId },
         orderBy: { seq: 'desc' },
       });
-      expect(last.clientId).toBe(theirs.opId);
+      expect(newest.clientId).toBe(last.opId);
 
-      const again = await sync(m, ops, { takeOver: true });
+      const again = await sync(m, ops, { take: ['home'] });
       expect(again.results.filter((r) => r.outcome === 'duplicate')).toHaveLength(applied);
       expect(again.results.filter((r) => r.outcome === 'applied')).toHaveLength(100 - applied);
       expect(again.state.homeScore).toBe(101);
     });
 
-    it("a team manager's lineup neither takes the match nor is refused", async () => {
+    it('a side that comes back in the middle of a batch does not let later actions overtake', async () => {
       const m = await mkMatch();
+      await sync(m, [goal(m)], B, owner);
+      const ops = repeat(3, () => goal(m));
+      after(1, () => sync(m, [], { take: ['home'] }));
+      expect(outcomes(await sync(m, ops))).toEqual(repeat(3, () => 'taken home'));
+      jest.restoreAllMocks();
+      expect(outcomes(await sync(m, ops))).toEqual(repeat(3, () => 'applied'));
+    });
+
+    it('taking raises the revision once, keeps the sign-offs and tells followers nothing', async () => {
+      const m = await mkMatch();
+      await sync(m, [...wholeMatch(m), signOff()]);
+      await sleep(200);
+      await news.obliterate({ force: true });
+      const changed = jest.spyOn(app.get(LivePublisher), 'changed');
+      const { state: before } = await getPack(m);
+      const { state } = await sync(m, [], { ...B, ...TAKE_ALL }, owner);
+      expect(state).toMatchObject({
+        revision: before.revision + 1,
+        homeScore: 1,
+        status: 'COMPLETED',
+        clockPhone: { deviceId: 'phone-b', name: 'Owner Ncube' },
+      });
+      expect(seatsOf(state)).toEqual(['home phone-b neutral', 'away phone-b neutral']);
+      expect(state.signOffs).toEqual(before.signOffs);
+      const again = await sync(m, [], { ...B, ...TAKE_ALL }, owner);
+      expect(again.state.revision).toBe(state.revision);
+      await sleep(200);
+      expect(changed).not.toHaveBeenCalled();
+      expect((await news.getJobs()).filter((j) => j.data.fixtureId === m.fixtureId)).toEqual([]);
+    });
+
+    it('nothing is taken while the match is postponed or cancelled', async () => {
+      const m = await mkMatch();
+      await setStatus(m, 'CANCELLED');
+      const before = await footprint(m);
+      const { state } = await sync(m, [], TAKE_ALL);
+      expect(state).toMatchObject({ seats: [], clockPhone: null });
+      expect(await footprint(m)).toMatchObject({ state: before.state, seats: [] });
+    });
+
+    it('a seat belongs to the phone, and the next user of it needs the right', async () => {
+      const m = await twoTeams();
+      const both = [goal(m), awayGoal(m)];
+      await ours(m, [goal(m)]);
+      // The away team's scorer signs in on the home team's phone.
+      const body = await sync(m, both, { ...HOME, take: ['home'] }, awayScorer);
+      expect(outcomes(body)).toEqual([`forbidden home ${FORBIDDEN}`, 'applied']);
+      const next = await sync(m, both, HOME, scorer);
+      expect(outcomes(next)).toEqual(['applied', 'duplicate']);
+      expect(next.state.seats.map((s) => [s.side, s.name, s.kind])).toEqual([
+        ['home', 'Scorer Sibanda', 'neutral'],
+        ['away', 'Away Zhou', 'team'],
+      ]);
+      // It stays a match of two teams.
+      expect((await sync(m, [], { ...HOME, take: ['away'] })).state.twoTeam).toBe(true);
+    });
+
+    it('an admin who is also linked to the team records as the team', async () => {
+      const m = await mkMatch();
+      const admin = await registerUser(app, undefined, 'Admin Gumbo');
+      for (const role of ['LEAGUE_ADMIN', 'TEAM_MANAGER'] as const) {
+        await db.membership.create({
+          data: { userId: admin.user.id, organisationId: orgId, role },
+        });
+      }
+      await link(admin, m.homeId);
+      const { state } = await sync(m, [goal(m), awayGoal(m)], B, admin);
+      expect(seatsOf(state)).toEqual(['home phone-b team', 'away phone-b neutral']);
+    });
+
+    it('"done" ends when another phone takes the side, and not before', async () => {
+      const m = await twoTeams();
+      await ours(m, [goal(m)]);
+      const doneAt = new Date();
+      await db.matchSeat.updateMany({ where: { fixtureId: m.fixtureId }, data: { doneAt } });
+      const same = await sync(m, [goal(m)], HOME, scorer);
+      expect(same.state.seats[0]?.doneAt).toBe(doneAt.toISOString());
+      const other = await sync(m, [], { ...B, take: ['home'] });
+      expect(other.state.seats[0]).toMatchObject({ deviceId: 'phone-b', doneAt: null });
+    });
+
+    it('a lineup neither takes a side nor is refused because another phone has it', async () => {
+      const m = await mkMatch();
+      await linkManager(m.homeId, m.awayId);
       const phone = { deviceId: 'phone-m' };
       const free = await sync(m, [lineup(m)], phone, manager);
       expect(outcomes(free)).toEqual(['applied']);
-      expect(free.state.holder).toBeNull();
-      await sync(m, [goal(m)]);
+      expect(free.state).toMatchObject({ seats: [], clockPhone: null });
+      await sync(m, [goal(m), awayGoal(m)]);
       const held = await sync(m, [lineup(m, 'away')], phone, manager);
       expect(outcomes(held)).toEqual(['applied']);
-      expect(held.state.holder?.deviceId).toBe('phone-a');
-      // An empty batch only asks for the state.
-      const empty = await sync(m, [], { ...phone, takeOver: true }, owner);
-      expect(empty.results).toEqual([]);
-      expect(empty.state.holder?.deviceId).toBe('phone-a');
+      expect(seatsOf(held.state)).toEqual(['home phone-a neutral', 'away phone-a neutral']);
     });
 
-    it('a team manager may set lineups; an event from one is rejected with orgs.forbidden', async () => {
+    it('a team manager records the linked team, and signs nothing off', async () => {
       const m = await mkMatch();
-      const ops = [lineup(m), goal(m), clock(), op('finish'), signOff(), lineup(m, 'away')];
-      const expected = [
+      await linkManager(m.homeId);
+      const ops = [lineup(m), clock(), goal(m), op('finish'), signOff(), lineup(m, 'away')];
+      const body = await sync(m, ops, B, manager);
+      expect(outcomes(body)).toEqual([
         'applied',
-        ...Array.from({ length: 4 }, () => 'rejected orgs.forbidden'),
         'applied',
-      ];
-      const body = await sync(m, ops, {}, manager);
-      expect(outcomes(body)).toEqual(expected);
-      expect(body.state).toMatchObject({ holder: null, status: 'SCHEDULED', events: [] });
-
-      // Nor can one take the match from the phone that has it.
-      await sync(m, [goal(m)]);
-      const mixed = await sync(
-        m,
-        [goal(m), lineup(m)],
-        { deviceId: 'phone-m', takeOver: true },
-        manager,
-      );
-      expect(outcomes(mixed)).toEqual(['rejected orgs.forbidden', 'applied']);
-      expect(mixed.state).toMatchObject({ homeScore: 1, holder: { deviceId: 'phone-a' } });
+        'applied',
+        'applied',
+        'rejected scoring.signOnline',
+        `forbidden away ${FORBIDDEN}`,
+      ]);
       await send(m, [lineup(m)], {}, fan).expect(403);
     });
 
-    it('finishing again after a correction takes the match and releases it', async () => {
+    it('a match of other teams is closed to a team scorer, whatever is asked', async () => {
+      const [m, other] = [await twoTeams(), await mkMatch()];
+      await ours(m, [goal(m)]);
+      const get = (match: Match, path = '') =>
+        http()
+          .get(`/v1/orgs/${orgId}/scoring/fixtures/${match.fixtureId}${path}`)
+          .set(...as(homeScorer));
+      const closed = async (match: Match) => {
+        for (const req of [
+          get(match),
+          get(match, '/state'),
+          send(match, [], TAKE_ALL, homeScorer),
+          send(match, [goal(match)], HOME, homeScorer),
+        ]) {
+          expect((await req.expect(403)).body).toEqual({ message: 'orgs.forbidden' });
+        }
+      };
+      await closed(other);
+      await get(m).expect(200);
+      await unlink(homeScorer, m.homeId);
+      await closed(m);
+      expect(await opsOf(other)).toBe(0);
+    });
+
+    it('finishing again after a correction needs no clock phone', async () => {
       const m = await mkMatch();
       const ops = wholeMatch(m);
       await sync(m, ops);
       const fixed = await sync(m, [op('void', { eventOpId: ops[3]?.opId })]);
-      expect(fixed.state).toMatchObject({ homeScore: 0, holder: { deviceId: 'phone-a' } });
+      expect(fixed.state).toMatchObject({ homeScore: 0, clockPhone: null });
       const done = await sync(m, [op('finish')]);
       expect(outcomes(done)).toEqual(['applied']);
-      expect(done.state).toMatchObject({ status: 'COMPLETED', holder: null });
+      expect(done.state).toMatchObject({ status: 'COMPLETED', clockPhone: null });
       expect((await footprint(m)).homeResult).toEqual({ score: 0 });
     });
 
-    it('a sign-off never takes the match: after finishing, another phone signs freely', async () => {
+    it('a sign-off needs no seat and takes none', async () => {
       const m = await mkMatch();
       await sync(m, wholeMatch(m));
       const mine = await sync(m, [signOff('HOME_CAPTAIN', 'H One')]);
       expect(outcomes(mine)).toEqual(['applied']);
-      expect(mine.state.holder).toBeNull();
-      const theirs = await sync(m, [signOff('AWAY_CAPTAIN', 'A Two')], B, owner);
-      expect(outcomes(theirs)).toEqual(['applied']);
-      expect(theirs.state.holder).toBeNull();
-      expect(theirs.state.signOffs.map((s) => s.name)).toEqual(['H One', 'A Two']);
-      // The next phone corrects the match without having to take it over.
-      const next = await sync(m, [goal(m)], B, owner);
-      expect(next.state.holder?.deviceId).toBe('phone-b');
+      const other = await sync(m, [signOff('AWAY_CAPTAIN', 'A Two')], B, owner);
+      expect(outcomes(other)).toEqual(['applied']);
+      expect(other.state.signOffs.map((s) => s.name)).toEqual(['H One', 'A Two']);
+      expect(other.state.clockPhone).toBeNull();
+      expect(seatsOf(other.state)).toEqual(['home phone-a neutral']);
+      // To correct the match, the next phone has to take the side.
+      expect(outcomes(await sync(m, [goal(m)], B, owner))).toEqual(['taken home']);
+      const next = await sync(m, [goal(m)], { ...B, take: ['home'] }, owner);
+      expect(seatsOf(next.state)).toEqual(['home phone-b neutral']);
     });
 
-    it('finish and sign-offs in one batch leave the match free', async () => {
+    it('finish and sign-offs in one batch leave the clock free', async () => {
       const m = await mkMatch();
       const body = await sync(m, [...wholeMatch(m), signOff(), signOff('HOME_CAPTAIN')]);
       expect(body.results.every((r) => r.outcome === 'applied')).toBe(true);
-      expect(body.state.holder).toBeNull();
+      expect(body.state.clockPhone).toBeNull();
       expect(body.state.signOffs).toHaveLength(2);
     });
 
-    it('a sign-off is refused while another phone holds the match, and keeps its own hold', async () => {
+    it('neither names nor phones reach the audit log', async () => {
+      const m = await twoTeams();
+      await ours(m, [goal(m)]);
+      await theirs(m, [awayGoal(m)]);
+      await sync(m, [goal(m)], TAKE_ALL);
+      const events = await db.matchEvent.findMany({ where: { fixtureId: m.fixtureId } });
+      const audits = await db.auditLog.findMany({
+        where: { entityId: { in: events.map((e) => e.id) } },
+      });
+      expect(audits).toHaveLength(3);
+      expect(JSON.stringify(audits)).not.toMatch(/phone-|Banda|Zhou|Sibanda/);
+    });
+  });
+
+  describe('sync: flags', () => {
+    const HOME = { deviceId: 'phone-home' };
+    const AWAY = { deviceId: 'phone-away' };
+    const awayGoal = (m: Match, fields: object = {}) =>
+      goal(m, { teamId: m.awayId, playerId: m.q1, ...fields });
+    const flag = (eventOpId: string, fields: object = {}, side = 'home') =>
+      op('flag', { side, about: { eventOpId }, ...fields });
+    const missing = (fields: object = {}, side = 'home') =>
+      op('flag', { side, missing: { type: 'goal', period: 1, clockMs: 90_000 }, ...fields });
+    const withdraw = (flagOpId: string) => op('withdrawFlag', { flagOpId });
+    const ours = (m: Match, ops: unknown[], extra: object = {}) =>
+      sync(m, ops, { ...HOME, ...extra }, homeScorer);
+    const theirs = (m: Match, ops: unknown[], extra: object = {}) =>
+      sync(m, ops, { ...AWAY, ...extra }, awayScorer);
+    /** A match with a scorer linked to each team, and a goal of the away one. */
+    const flagged = async () => {
       const m = await mkMatch();
-      const ops = wholeMatch(m);
-      await sync(m, ops);
-      // A correction takes the finished match again, also together with a sign-off.
-      const held = await sync(m, [signOff(), op('void', { eventOpId: ops[3]?.opId })]);
-      expect(outcomes(held)).toEqual(['applied', 'applied']);
-      expect(held.state.holder?.deviceId).toBe('phone-a');
-      expect(await refused(m, [signOff()], B, owner)).toBe('Scorer Sibanda');
-      const own = await sync(m, [signOff()]);
+      await link(homeScorer, m.homeId);
+      await link(awayScorer, m.awayId);
+      const entry = awayGoal(m);
+      const { state } = await theirs(m, [clock(), entry]);
+      return { m, entry, eventId: state.events[0]?.id ?? '' };
+    };
+    const decide = (m: Match, flagId: string, body: object, u = owner, org = orgId) =>
+      http()
+        .post(`/v1/orgs/${org}/scoring/fixtures/${m.fixtureId}/flags/${flagId}/decision`)
+        .set(...as(u))
+        .send(body);
+    const UPHELD = { outcome: 'upheld' };
+    const DISMISSED = { outcome: 'dismissed' };
+    const said = (state: StateBody) => state.flags.map((f) => f.outcome);
+    const idOf = (body: SyncBody, n = 0) => body.state.flags[n]?.id ?? '';
+    const stored = (m: Match) => db.matchFlag.findMany({ where: { fixtureId: m.fixtureId } });
+
+    it('a flag made offline arrives after the goal it is about', async () => {
+      const { m, entry, eventId } = await flagged();
+      const wrong = flag(entry.opId, { note: '  Offside, ask the referee ' });
+      const lost = missing({}, 'home');
+      const body = await ours(m, [wrong, lost]);
+      expect(outcomes(body)).toEqual(['applied', 'applied']);
+      const open = { outcome: 'open', decidedBy: null, decidedAt: null };
+      expect(body.state.flags).toEqual([
+        {
+          id: expect.any(String),
+          opId: wrong.opId,
+          bySide: 'home',
+          about: eventId,
+          missing: null,
+          note: 'Offside, ask the referee',
+          ...open,
+        },
+        {
+          id: expect.any(String),
+          opId: lost.opId,
+          bySide: 'home',
+          about: null,
+          missing: { type: 'goal', period: 1, clockMs: 90_000 },
+          note: null,
+          ...open,
+        },
+      ]);
+      // Like an action, it takes the free side of its team.
+      expect(seatsOf(body.state)).toEqual(['home phone-home team', 'away phone-away team']);
+      // The other phone hears of both, and may name the entry by its id on the server.
+      expect((await getPack(m, awayScorer)).state.flags).toEqual(body.state.flags);
+      expect(outcomes(await ours(m, [wrong]))).toEqual(['duplicate']);
+      expect((await stored(m)).map((f) => f.raisedById)).toEqual([
+        homeScorer.user.id,
+        homeScorer.user.id,
+      ]);
+    });
+
+    it('flagging the same entry twice keeps one open flag', async () => {
+      const { m, entry, eventId } = await flagged();
+      const first = flag(entry.opId);
+      const { state } = await ours(m, [first]);
+      const again = op('flag', { side: 'home', about: { eventId }, note: 'Again' });
+      const body = await ours(m, [again]);
+      expect(outcomes(body)).toEqual(['applied']);
+      expect(body.state.flags).toEqual(state.flags);
+      expect(body.state.revision).toBe(state.revision);
+      // Whoever takes the second one back means the flag that there is.
+      const back = await ours(m, [withdraw(again.opId)]);
+      expect(outcomes(back)).toEqual(['applied']);
+      expect(back.state.flags).toMatchObject([
+        { opId: first.opId, outcome: 'withdrawn', decidedBy: 'Home Banda' },
+      ]);
+      // After that it may be flagged again.
+      expect(said((await ours(m, [flag(entry.opId)])).state)).toEqual(['withdrawn', 'open']);
+    });
+
+    it('two phones that flag the same entry at the same moment keep one open flag', async () => {
+      const { m, entry } = await flagged();
+      await ours(m, [goal(m)]);
+      const answers = await Promise.all([1, 2, 3].map(() => ours(m, [flag(entry.opId)])));
+      expect(answers.map(outcomes)).toEqual([['applied'], ['applied'], ['applied']]);
+      expect(said((await getPack(m)).state)).toEqual(['open']);
+    });
+
+    it('a flag on an own entry is refused', async () => {
+      const { m, entry, eventId } = await flagged();
+      const own = flag(entry.opId, {}, 'away');
+      const byId = op('flag', { side: 'away', about: { eventId } });
+      const body = await theirs(m, [own, byId, flag(randomUUID(), {}, 'away')]);
+      expect(outcomes(body)).toEqual([
+        'rejected scoring.flagOwnEntry',
+        'rejected scoring.flagOwnEntry',
+        'rejected results.eventNotFound',
+      ]);
+      expect(body.state.flags).toEqual([]);
+    });
+
+    it('is only for a match that two teams record, and not for a phone that has both sides', async () => {
+      const alone = await mkMatch();
+      const entry = awayGoal(alone);
+      expect(outcomes(await sync(alone, [entry, flag(entry.opId)]))).toEqual([
+        'applied',
+        'rejected scoring.flagNotTwoTeam',
+      ]);
+      const m = await mkMatch();
+      await link(homeScorer, m.homeId);
+      const covered = awayGoal(m);
+      const body = await ours(m, [goal(m), covered, flag(covered.opId), missing()], {
+        cover: ['away'],
+      });
+      expect(outcomes(body)).toEqual([
+        'applied',
+        'applied',
+        'rejected scoring.flagSamePhone',
+        'rejected scoring.flagSamePhone',
+      ]);
+      expect(body.state.flags).toEqual([]);
+    });
+
+    it('needs the seat of its side, as an action does', async () => {
+      const { m, entry } = await flagged();
+      const ops = [flag(entry.opId), missing()];
+      const refused = 'forbidden home scoring.teamForbidden';
+      expect(outcomes(await theirs(m, ops))).toEqual([refused, refused]);
+      await ours(m, [goal(m)]);
+      expect(outcomes(await sync(m, ops))).toEqual(['taken home', 'taken home']);
+      expect((await getPack(m)).state.flags).toEqual([]);
+      // A neutral phone that has the side may flag too.
+      expect(outcomes(await sync(m, ops, { take: ['home'] }))).toEqual(['applied', 'applied']);
+    });
+
+    it('what is missing has to be an action of the sport, in a period it has', async () => {
+      const { m } = await flagged();
+      const wrong = (fields: object) =>
+        missing({ missing: { type: 'goal', period: 1, clockMs: 0, ...fields } });
+      expect(outcomes(await ours(m, [wrong({ type: 'try' }), wrong({ period: 99 })]))).toEqual([
+        'rejected results.unknownAction',
+        'rejected results.invalidPeriod',
+      ]);
+    });
+
+    it('correcting or voiding the entry settles it as corrected', async () => {
+      const { m, entry } = await flagged();
+      const second = awayGoal(m);
+      const third = awayGoal(m);
+      await theirs(m, [second, third]);
+      await ours(m, [flag(entry.opId), flag(second.opId), flag(third.opId), missing()]);
+      const fixed = await theirs(m, [
+        op('void', { eventOpId: entry.opId }),
+        awayGoal(m, { clockMs: 1, replaces: { eventOpId: entry.opId } }),
+        op('void', { eventOpId: second.opId }),
+      ]);
+      expect(said(fixed.state)).toEqual(['corrected', 'corrected', 'open', 'open']);
+      expect(fixed.state.flags[0]).toMatchObject({
+        decidedBy: 'Away Zhou',
+        decidedAt: expect.any(String),
+      });
+      // On the web as well.
+      const last = fixed.state.events.find((e) => e.clientId === third.opId);
+      await http()
+        .post(`/v1/orgs/${orgId}/fixtures/${m.fixtureId}/events/${last?.id}/void`)
+        .set(...as(owner))
+        .expect((res) => expect(res.status).toBeLessThan(300));
+      const { state } = await getPack(m);
+      expect(said(state)).toEqual(['corrected', 'corrected', 'corrected', 'open']);
+      expect(state.flags[2]?.decidedBy).toBe('Owner Ncube');
+      // One that arrives only now was right, and is kept as settled.
+      const late = await ours(m, [flag(third.opId, { note: 'Late' })]);
+      expect(outcomes(late)).toEqual(['applied']);
+      expect(late.state.flags[4]).toMatchObject({ note: 'Late', outcome: 'corrected' });
+    });
+
+    it('adding the missing entry settles it', async () => {
+      const { m } = await flagged();
+      const asked = await ours(m, [missing()]);
+      const added = awayGoal(m, { clockMs: 90_000, answers: idOf(asked) });
+      const body = await theirs(m, [added]);
+      expect(outcomes(body)).toEqual(['applied']);
+      expect(body.state).toMatchObject({ awayScore: 2 });
+      expect(body.state.flags).toMatchObject([{ outcome: 'corrected', decidedBy: 'Away Zhou' }]);
+      // Removing it later does not open the flag again.
+      const gone = await theirs(m, [op('void', { eventOpId: added.opId })]);
+      expect(said(gone.state)).toEqual(['corrected']);
+    });
+
+    it('a goal counts whatever flag it answers', async () => {
+      const { m, entry } = await flagged();
+      const lost = missing();
+      const body = await ours(m, [flag(entry.opId), lost, withdraw(lost.opId), missing()]);
+      const [wrong, over, open] = [0, 1, 2].map((n) => idOf(body, n));
+      const goals = [
+        awayGoal(m, { answers: wrong }),
+        awayGoal(m, { answers: over }),
+        awayGoal(m, { answers: 'nothing' }),
+      ];
+      expect(outcomes(await theirs(m, goals))).toEqual(['applied', 'applied', 'applied']);
+      // Nor does a goal of the team that asked.
+      const own = await ours(m, [goal(m, { answers: open })]);
       expect(outcomes(own)).toEqual(['applied']);
-      expect(own.state.holder?.deviceId).toBe('phone-a');
+      expect(own.state).toMatchObject({ homeScore: 1, awayScore: 4 });
+      expect(said(own.state)).toEqual(['open', 'withdrawn', 'open']);
+    });
+
+    it('only the flagging side withdraws', async () => {
+      const { m, entry } = await flagged();
+      const wrong = flag(entry.opId);
+      await ours(m, [wrong]);
+      expect(outcomes(await theirs(m, [withdraw(wrong.opId)]))).toEqual([
+        'forbidden home scoring.teamForbidden',
+      ]);
+      expect(outcomes(await sync(m, [withdraw(wrong.opId)]))).toEqual(['taken home']);
+      const lost = missing();
+      const body = await ours(m, [
+        withdraw(wrong.opId),
+        withdraw(wrong.opId),
+        lost,
+        withdraw(lost.opId),
+        withdraw(randomUUID()),
+      ]);
+      expect(outcomes(body)).toEqual([
+        'applied',
+        'applied',
+        'applied',
+        'applied',
+        'rejected scoring.flagNotFound',
+      ]);
+      expect(body.state.flags).toMatchObject([
+        { outcome: 'withdrawn', decidedBy: 'Home Banda' },
+        { outcome: 'withdrawn', decidedBy: 'Home Banda' },
+      ]);
+    });
+
+    it('what is about a flag that was not taken gets the same answer', async () => {
+      const { m, entry } = await flagged();
+      await ours(m, [goal(m)]);
+      const wrong = flag(entry.opId);
+      expect(outcomes(await sync(m, [wrong, withdraw(wrong.opId)]))).toEqual([
+        'taken home',
+        'taken home',
+      ]);
+      const own = flag(entry.opId, {}, 'away');
+      expect(outcomes(await theirs(m, [own, withdraw(own.opId)]))).toEqual([
+        'rejected scoring.flagOwnEntry',
+        'rejected scoring.flagNotFound',
+      ]);
+    });
+
+    it('a flag changes neither score nor notifications', async () => {
+      const { m, entry } = await flagged();
+      await ours(m, [lineup(m), goal(m)]);
+      await theirs(m, [
+        lineup(m, 'away'),
+        clock({ running: false, periodEnded: true, elapsedMs: HALF }),
+        clock({ period: 2, running: false, periodEnded: true, elapsedMs: HALF }),
+        op('finish'),
+      ]);
+      await theirs(m, [op('done', { side: 'away' })]);
+      const { state } = await ours(m, [op('done', { side: 'home' })]);
+      const { recordHash } = state as unknown as { recordHash: string };
+      await http()
+        .post(`/v1/orgs/${orgId}/scoring/fixtures/${m.fixtureId}/sign`)
+        .set(...as(homeScorer))
+        .send({ side: 'home', recordHash })
+        .expect(200);
+      const before = await footprint(m);
+      const announce = jest.spyOn(app.get(NotifyQueueService), 'announce');
+      const changed = jest.spyOn(app.get(LivePublisher), 'changed');
+      const wrong = flag(entry.opId);
+      // The match is over, and may be flagged all the same.
+      const body = await ours(m, [wrong, missing(), withdraw(wrong.opId)]);
+      expect(outcomes(body)).toEqual(['applied', 'applied', 'applied']);
+      expect(announce.mock.calls.flatMap(([jobs]) => jobs)).toEqual([]);
+      // An open match page shows no flags. The other phone sees a change each when it asks.
+      expect(changed.mock.calls).toEqual([]);
+      const after = await footprint(m);
+      expect(after.state).toMatchObject({
+        homeScore: 1,
+        awayScore: 1,
+        revision: (before.state?.revision ?? 0) + 3,
+      });
+      const { status, homeResult, version, divisionUpdatedAt, events, stats, jobs } = before;
+      expect(after).toMatchObject({
+        status,
+        homeResult,
+        version,
+        divisionUpdatedAt,
+        events,
+        stats,
+        jobs,
+      });
+      expect(body.state.signOffs).toHaveLength(1);
+    });
+
+    it('waits while the match is called off, and goes on when it is abandoned', async () => {
+      const { m, entry } = await flagged();
+      const lost = missing();
+      const ops = [flag(entry.opId), lost, withdraw(lost.opId)];
+      // A match in play can only be abandoned, and is called off after that.
+      await setStatus(m, 'ABANDONED');
+      for (const status of ['POSTPONED', 'CANCELLED'] as const) {
+        await setStatus(m, 'SCHEDULED');
+        await setStatus(m, status);
+        expect(outcomes(await ours(m, ops))).toEqual(['held', 'held', 'held']);
+      }
+      expect(await stored(m)).toEqual([]);
+      await setStatus(m, 'SCHEDULED');
+      await setStatus(m, 'ABANDONED');
+      expect(outcomes(await ours(m, ops))).toEqual(['applied', 'applied', 'applied']);
+    });
+
+    it('refuses a flag whose form is wrong, and leaves an empty note out', async () => {
+      const { m, entry } = await flagged();
+      const about = { eventOpId: entry.opId };
+      const lost = { type: 'goal', period: 1, clockMs: 0 };
+      for (const fields of [
+        { side: 'home' },
+        { side: 'home', about, missing: lost },
+        { side: 'home', about: {} },
+        { side: 'home', about: { ...about, eventId: 'x' } },
+        { about },
+        { side: 'both', about },
+        { side: 'home', about, note: 'x'.repeat(201) },
+        { side: 'home', about, note: 'a\nb' },
+        { side: 'home', missing: { ...lost, clockMs: -1 } },
+        { side: 'home', about, extra: 1 },
+      ]) {
+        const res = await send(m, [op('flag', fields)], HOME, homeScorer).expect(400);
+        expect(res.body).toMatchObject({ message: 'scoring.invalid' });
+      }
+      const body = await ours(m, [
+        flag(entry.opId, { note: '  ' }),
+        missing({ note: 'x'.repeat(200) }),
+      ]);
+      expect(outcomes(body)).toEqual(['applied', 'applied']);
+      expect(body.state.flags.map((f) => f.note?.length ?? null)).toEqual([null, 200]);
+    });
+
+    describe('the decision', () => {
+      it('a scorer or team manager gets 403 on a decision', async () => {
+        const { m, entry } = await flagged();
+        await linkManager(m.homeId);
+        const id = idOf(await ours(m, [flag(entry.opId)]));
+        for (const u of [scorer, manager, homeScorer, fan]) {
+          const res = await decide(m, id, DISMISSED, u).expect(403);
+          expect(res.body).toEqual({ message: 'orgs.forbidden' });
+        }
+        expect(said((await getPack(m)).state)).toEqual(['open']);
+      });
+
+      it('upholding voids the goal and the live score follows', async () => {
+        const { m, entry, eventId } = await flagged();
+        const id = idOf(await ours(m, [flag(entry.opId)]));
+        const changed = jest.spyOn(app.get(LivePublisher), 'changed');
+        const res = await decide(m, id, UPHELD).expect(200);
+        expect(res.body).toMatchObject({
+          id,
+          about: eventId,
+          outcome: 'upheld',
+          decidedBy: 'Owner Ncube',
+        });
+        expect(changed.mock.calls).toEqual([[orgId, m.fixtureId]]);
+        const { state } = await getPack(m);
+        expect(state).toMatchObject({ homeScore: 0, awayScore: 0 });
+        expect(state.events.map((e) => e.voided)).toEqual([true]);
+        expect(state.flags).toEqual([res.body]);
+        // A correction that the team made before it heard of this must not bring the goal back.
+        const late = await theirs(m, [
+          op('void', { eventOpId: entry.opId }),
+          awayGoal(m, { replaces: { eventOpId: entry.opId } }),
+        ]);
+        expect(outcomes(late)).toEqual(['applied', 'rejected scoring.eventRemoved']);
+        expect(said(late.state)).toEqual(['upheld']);
+      });
+
+      it('a dismissed flag leaves the entry, and it cannot be flagged again', async () => {
+        const { m, entry } = await flagged();
+        const wrong = flag(entry.opId);
+        const id = idOf(await ours(m, [wrong]));
+        await decide(m, id, DISMISSED).expect(200);
+        const before = await footprint(m);
+        for (const body of [UPHELD, DISMISSED]) {
+          expect((await decide(m, id, body).expect(409)).body).toEqual({
+            message: 'scoring.flagDecided',
+          });
+        }
+        expect(await footprint(m)).toEqual(before);
+        // Taking it back changes nothing any more.
+        const body = await ours(m, [withdraw(wrong.opId), flag(entry.opId), missing()]);
+        expect(outcomes(body)).toEqual(['applied', 'rejected scoring.flagDecided', 'applied']);
+        expect(said(body.state)).toEqual(['dismissed', 'open']);
+        expect(body.state.awayScore).toBe(1);
+      });
+
+      it('upholding what is missing logs the entry, for the other side', async () => {
+        const { m, entry } = await flagged();
+        const id = idOf(await ours(m, [missing(), flag(entry.opId)]));
+        const event = {
+          type: 'goal',
+          teamId: m.awayId,
+          playerId: m.q1,
+          period: 1,
+          clockMs: 90_000,
+        };
+        const refused = async (body: object, message: string) =>
+          expect((await decide(m, id, body).expect(400)).body).toEqual({ message });
+        await refused(UPHELD, 'scoring.flagNeedsEvent');
+        await refused(
+          { ...UPHELD, event: { ...event, teamId: m.homeId } },
+          'scoring.flagOtherTeam',
+        );
+        await refused({ ...UPHELD, event: { ...event, type: 'nope' } }, 'results.unknownAction');
+        await decide(m, id, { ...UPHELD, event: { ...event, clockMs: -1 } }).expect(400);
+        await decide(m, id, { outcome: 'corrected' }).expect(400);
+        expect(said((await getPack(m)).state)).toEqual(['open', 'open']);
+        const res = await decide(m, id, { ...UPHELD, event }).expect(200);
+        expect(res.body).toMatchObject({ outcome: 'upheld', decidedBy: 'Owner Ncube' });
+        const { state } = await getPack(m);
+        expect(state).toMatchObject({ awayScore: 2 });
+        expect(said(state)).toEqual(['upheld', 'open']);
+        // It says which entry the admin added.
+        expect(state.flags[0]).toMatchObject({
+          about: state.events.at(-1)?.id,
+          missing: { type: 'goal' },
+        });
+      });
+
+      it('an admin may add another action at another time than the flag says', async () => {
+        const { m } = await flagged();
+        const id = idOf(await ours(m, [missing()]));
+        const event = { type: 'yellowCard', playerId: m.q1, period: 2, clockMs: 50 * 60_000 };
+        const wrongSide = { ...event, teamId: m.homeId };
+        await decide(m, id, { ...UPHELD, event: wrongSide }).expect(400);
+        await decide(m, id, { ...UPHELD, event: { ...event, teamId: m.awayId } }).expect(200);
+        const { state } = await getPack(m);
+        expect(state.events.at(-1)).toMatchObject({ ...event, teamId: m.awayId });
+        expect(said(state)).toEqual(['upheld']);
+      });
+
+      it('a flag of another match or organisation is not found', async () => {
+        const { m, entry } = await flagged();
+        const other = await mkMatch();
+        const id = idOf(await ours(m, [flag(entry.opId)]));
+        for (const res of [
+          await decide(other, id, UPHELD),
+          await decide(m, 'missing', UPHELD),
+          await decide(m, id, UPHELD, otherOwner, otherOrgId),
+        ]) {
+          expect(res.status).toBe(404);
+        }
+        expect(said((await getPack(m)).state)).toEqual(['open']);
+      });
+
+      it('two decisions at the same moment: one counts', async () => {
+        const { m, entry } = await flagged();
+        const id = idOf(await ours(m, [flag(entry.opId)]));
+        const answers = await Promise.all([UPHELD, DISMISSED].map((body) => decide(m, id, body)));
+        expect(answers.map((r) => r.status).sort()).toEqual([200, 409]);
+      });
+    });
+
+    it('no public answer, socket message, log or audit row holds a note', async () => {
+      const NOTE = 'Zqflagnote';
+      const { m, entry } = await flagged();
+      const written: string[] = [];
+      for (const stream of [process.stdout, process.stderr]) {
+        jest.spyOn(stream, 'write').mockImplementation((text) => {
+          written.push(String(text));
+          return true;
+        });
+      }
+      const listener = new Redis(loadConfig().REDIS_URL, { maxRetriesPerRequest: null });
+      const heard: string[] = [];
+      listener.on('pmessage', (_pattern, _channel, text: string) => heard.push(text));
+      const flags: FlagBody[] = [];
+      try {
+        await listener.psubscribe('*');
+        const { state } = await ours(m, [
+          flag(entry.opId, { note: NOTE }),
+          missing({ note: NOTE }),
+          // Refused ones too.
+          flag(randomUUID(), { note: NOTE }),
+        ]);
+        flags.push(...state.flags);
+        const long = missing({ note: `${NOTE}\n${'x'.repeat(300)}` });
+        await send(m, [long], HOME, homeScorer).expect(400);
+        await decide(m, flags[0]?.id ?? '', UPHELD).expect(200);
+        await decide(m, flags[1]?.id ?? '', DISMISSED).expect(200);
+        await sleep(200);
+      } finally {
+        listener.disconnect();
+        jest.restoreAllMocks();
+      }
+      expect(JSON.stringify((await getPack(m)).state)).toContain(NOTE);
+      expect(heard.some((text) => text.includes(m.fixtureId))).toBe(true);
+      const rows = [
+        await db.auditLog.findMany({ where: { organisationId: orgId } }),
+        await db.scoringOp.findMany({ where: { fixtureId: m.fixtureId } }),
+        await news.getJobs(),
+        await queue.getJobs(),
+      ];
+      expect(JSON.stringify([heard, written, rows])).not.toContain(NOTE);
+      const audits = await db.auditLog.findMany({ where: { entity: 'MatchFlag' } });
+      expect(audits.filter((a) => a.entityId === flags[0]?.id)).toMatchObject([
+        { action: 'flag.decide', data: { fixtureId: m.fixtureId, outcome: 'upheld' } },
+      ]);
+    });
+  });
+
+  describe('the state on its own', () => {
+    const get = (m: Match, query = '', u = scorer) =>
+      http()
+        .get(`/v1/orgs/${orgId}/scoring/fixtures/${m.fixtureId}/state${query}`)
+        .set(...as(u));
+    const stateOf = async (m: Match, query = '', u = scorer) =>
+      ((await get(m, query, u).expect(200)).body as { state: StateBody | null }).state;
+
+    it('is null for a known revision, until a side or the clock changes hands', async () => {
+      const m = await mkMatch();
+      expect(await stateOf(m, '?revision=0')).toBeNull();
+      expect(await stateOf(m)).toMatchObject({ revision: 0, seats: [] });
+      const { state } = await sync(m, [goal(m)]);
+      const now = await stateOf(m, '?revision=0');
+      expect(now).toEqual({ ...state, serverNow: now?.serverNow, anchorAt: expect.any(String) });
+      let { revision } = state;
+      for (const take of ['home', 'away', 'clock']) {
+        expect(await stateOf(m, `?revision=${revision}`)).toBeNull();
+        await sync(m, [], { deviceId: 'phone-b', take: [take] }, owner);
+        const next = await stateOf(m, `?revision=${revision}`);
+        expect(next?.revision).toBe(revision + 1);
+        revision += 1;
+      }
+      // A revision that the match never had is not a known one.
+      expect(await stateOf(m, '?revision=999')).toMatchObject({ revision });
+    });
+
+    it('refuses a revision that is none, a missing match, and who may not score', async () => {
+      const m = await mkMatch();
+      for (const revision of ['', 'x', '-1', '1.5', '1e3']) {
+        await get(m, `?revision=${revision}`).expect(400);
+      }
+      await get({ ...m, fixtureId: 'missing' }).expect(404);
+      await get(m, '', fan).expect(403);
+      await link(homeScorer, m.homeId);
+      expect(await stateOf(m, '', homeScorer)).toMatchObject({ revision: 0 });
     });
   });
 
@@ -890,7 +2130,11 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       const before = await footprint(m);
       const body = await sync(m, [op('finish')]);
       expect(outcomes(body)).toEqual(['held']);
-      expect(body.state).toMatchObject({ status: 'ABANDONED', resultSource: null, holder: null });
+      expect(body.state).toMatchObject({
+        status: 'ABANDONED',
+        resultSource: null,
+        clockPhone: null,
+      });
       expect(await footprint(m)).toMatchObject({
         status: 'ABANDONED',
         homeResult: null,
@@ -981,7 +2225,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         period: 2,
         running: false,
         elapsedMs: HALF,
-        holder: null,
+        clockPhone: null,
       });
       expect(state.events.map((e) => e.voided)).toEqual([false, true]);
       expect(state.signOffs.map((s) => s.name)).toEqual(['H Dube', 'A Phiri', 'R Moyo']);
@@ -1011,7 +2255,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         for (let i = 0; i < 2; i++) {
           const body = await sync(m, ops);
           expect(body.results).toEqual(ops.map(({ opId }) => ({ opId, outcome: 'held' })));
-          expect(body.state).toMatchObject({ status, holder: null });
+          expect(body.state).toMatchObject({ status, clockPhone: null, seats: [] });
         }
         expect(await footprint(m)).toEqual(before);
         expect(outcomes(await sync(m, [clock(), lineup(m), goal(m)]))).toEqual([
@@ -1106,25 +2350,56 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       const [a, b] = [goal(m), goal(m)];
       expect(outcomes(await sync(m, [a]))).toEqual(['held']);
       const other = { deviceId: 'phone-b' };
-      expect(outcomes(await sync(m, [b], { ...other, takeOver: true }))).toEqual(['held']);
-      expect((await getPack(m)).state.holder).toBeNull();
+      expect(outcomes(await sync(m, [b], { ...other, ...TAKE_ALL }))).toEqual(['held']);
+      expect((await getPack(m)).state).toMatchObject({ clockPhone: null, seats: [] });
       await setStatus(m, 'SCHEDULED');
-      // Now the first to send has the match, and the other asks, as always.
+      // Now the first to send has the side, and the other asks, as always.
       expect(outcomes(await sync(m, [b], other))).toEqual(['applied']);
-      expect(await refused(m, [a])).toBe('Scorer Sibanda');
-      const body = await sync(m, [a], { takeOver: true });
+      expect(outcomes(await sync(m, [a]))).toEqual(['taken home']);
+      const body = await sync(m, [a], { take: ['home'] });
       expect(outcomes(body)).toEqual(['applied']);
       expect(body.state.homeScore).toBe(2);
     });
 
-    it('an abandoned match is taken by a phone with actions, not by one with only its end', async () => {
+    it('on an abandoned match an action takes its side, and nothing takes the clock', async () => {
       const m = await mkMatch();
       await setStatus(m, 'ABANDONED');
       const end = [clock(), op('finish')];
-      expect((await sync(m, end)).state.holder).toBeNull();
+      expect((await sync(m, end)).state).toMatchObject({ clockPhone: null, seats: [] });
       const { state } = await sync(m, [...end, goal(m)]);
-      expect(state.holder?.deviceId).toBe('phone-a');
-      expect(await refused(m, end, { deviceId: 'phone-b' })).toBe('Scorer Sibanda');
+      expect(state.clockPhone).toBeNull();
+      expect(seatsOf(state)).toEqual(['home phone-a neutral']);
+      expect(outcomes(await sync(m, end, { deviceId: 'phone-b' }))).toEqual(held(2));
+    });
+
+    it('keeps the order of each side, and gives both their answers once it is reinstated', async () => {
+      const m = await mkMatch();
+      await link(homeScorer, m.homeId);
+      await link(awayScorer, m.awayId);
+      await setStatus(m, 'POSTPONED');
+      const mistake = goal(m);
+      const ours = [clock(), mistake, op('void', { eventOpId: mistake.opId }), goal(m)];
+      const theirs = [1, 2, 3].map((n) =>
+        goal(m, { teamId: m.awayId, playerId: m.q1, clockMs: n }),
+      );
+      const both = () =>
+        Promise.all([
+          sync(m, ours, { deviceId: 'home' }, homeScorer),
+          sync(m, theirs, { deviceId: 'away' }, awayScorer),
+        ]);
+      expect((await both()).map(outcomes)).toEqual([held(4), held(3)]);
+      expect((await footprint(m)).ops).toBe(0);
+      await setStatus(m, 'SCHEDULED');
+      expect((await both()).map(outcomes)).toEqual([applied(4), applied(3)]);
+      // The answers are lost.
+      expect((await both()).flatMap(outcomes)).toEqual(Array(7).fill('duplicate'));
+      const { state } = await getPack(m);
+      expect(state).toMatchObject({ homeScore: 1, awayScore: 3 });
+      const order = state.events.map((e) => e.clientId);
+      for (const sent of [[mistake, ours[3]], theirs]) {
+        const ids = sent.map((o) => o?.opId);
+        expect(order.filter((id) => ids.includes(id ?? ''))).toEqual(ids);
+      }
     });
 
     it('announces what was applied, and nothing for what was held', async () => {
@@ -1148,7 +2423,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       expect((await sync(m, ops.slice(0, 4))).state.officialScore).toBeNull();
       expect((await sync(m, ops.slice(4))).state.officialScore).toEqual({ home: 1, away: 0 });
       // An action that arrives later is in the match, but not in the result.
-      const late = await sync(m, [goal(m)], { deviceId: 'phone-b' }, owner);
+      const late = await sync(m, [goal(m)], { deviceId: 'phone-b', take: ['home'] }, owner);
       expect(late.state).toMatchObject({ homeScore: 2, officialScore: { home: 1, away: 0 } });
       expect(await official(m)).toEqual({ home: 1, away: 0 });
       const again = await sync(m, [op('finish')], { deviceId: 'phone-b' }, owner);
@@ -1233,9 +2508,9 @@ describe('Scoring: fixtures, offline pack and sync', () => {
 
     it('nor when another phone removed or corrected it', async () => {
       const { m, first, eventId } = await started();
-      const other = { deviceId: 'phone-b', takeOver: true };
+      const other = { deviceId: 'phone-b', ...TAKE_ALL };
       await sync(m, correction(m, { eventId }), other, owner);
-      const body = await sync(m, correction(m, { eventOpId: first.opId }), { takeOver: true });
+      const body = await sync(m, correction(m, { eventOpId: first.opId }), TAKE_ALL);
       expect(outcomes(body)).toEqual(['applied', REMOVED]);
       expect(body.state.homeScore).toBe(1);
     });
@@ -1282,7 +2557,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         const { m, first, eventId } = await started();
         if (homeScore === 0) await voidOnWeb(m, eventId);
         else {
-          const other = { deviceId: 'phone-b', takeOver: true };
+          const other = { deviceId: 'phone-b', ...TAKE_ALL };
           await sync(m, correction(m, { eventId }), other, owner);
         }
         const ops: Op[] = [];
@@ -1293,7 +2568,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
           ops.push(removal, again);
           last = again;
         }
-        const taken = { takeOver: true };
+        const taken = TAKE_ALL;
         const answers = outcomes(await sync(m, ops.slice(0, cut), taken));
         if (cut < ops.length) answers.push(...outcomes(await sync(m, ops.slice(cut), taken)));
         const missing = ['rejected results.eventNotFound', REMOVED];
@@ -1677,7 +2952,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         }),
         signOff('COACH'),
         signOff('REFEREE', '   '),
-        signOff('REFEREE', 'x'.repeat(81)),
+        signOff('REFEREE', 'x'.repeat(121)),
         signOff('REFEREE', 'a\u0000b'),
         op('signOff', { role: 'REFEREE', name: 'R Moyo' }),
         signOff('REFEREE', 'R Moyo', [-1, 0]),
@@ -1695,7 +2970,12 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         { deviceId: 'a\u0000b' },
         { deviceId: 'x'.repeat(65) },
         { sentAt: undefined },
-        { takeOver: 'yes' },
+        { take: 'home' },
+        { take: ['both'] },
+        { take: ['home', 'away', 'clock', 'home'] },
+        { cover: 'home' },
+        { cover: ['clock'] },
+        { cover: ['home', 'away', 'home'] },
         { ops: undefined },
         { other: 1 },
       ]) {
@@ -1707,6 +2987,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
 
     it('takes the largest batch there can be, but only on this route', async () => {
       const m = await mkMatch();
+      await linkManager(m.homeId);
       const entries = Array.from({ length: 60 }, (_, i) => ({
         playerId: `${'x'.repeat(30)}${i}`,
         starter: true,
@@ -1737,7 +3018,9 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         ],
       });
       await db.player.update({ where: { id: gone }, data: { archivedAt: new Date() } });
+      await linkManager(m.homeId, m.awayId);
       const pack = await getPack(m, manager);
+      expect(pack).toMatchObject({ mySides: ['home', 'away'], teamSides: ['home', 'away'] });
       expect(pack.timezone).toBe('Africa/Harare');
       const competition = await db.competition.findUniqueOrThrow({
         where: { id: m.competitionId },
@@ -1768,7 +3051,9 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         running: false,
         elapsedMs: 0,
         homeScore: 0,
-        holder: null,
+        clockPhone: null,
+        seats: [],
+        twoTeam: false,
         resultSource: null,
         events: [],
         signOffs: [],
@@ -1803,12 +3088,48 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       // As a match scored before match states existed.
       await db.matchState.delete({ where: { fixtureId: m.fixtureId } });
       const score = { homeScore: 2, awayScore: 0 };
-      expect((await getPack(m)).state).toMatchObject({ ...score, revision: 0, holder: null });
+      expect((await getPack(m)).state).toMatchObject({ ...score, revision: 0 });
       expect((await sync(m, [])).state).toMatchObject(score);
       expect(await db.matchState.count({ where: { fixtureId: m.fixtureId } })).toBe(0);
-      // Taking the match saves a state, with the right score even if nothing is applied.
-      const held = await sync(m, [goal(m, { type: 'nope' })]);
-      expect(held.state).toMatchObject({ ...score, holder: { deviceId: 'phone-a' } });
+      // A refused action takes nothing.
+      await sync(m, [goal(m, { type: 'nope' })]);
+      expect(await db.matchState.count({ where: { fixtureId: m.fixtureId } })).toBe(0);
+      // Taking the clock saves a state, with the right score even if nothing is applied.
+      const held = await sync(m, [], { take: ['clock'] });
+      expect(held.state).toMatchObject({ ...score, clockPhone: { deviceId: 'phone-a' } });
+    });
+
+    it('the pack of a team scorer names no player of the other team outside its lineup', async () => {
+      const m = await mkMatch();
+      await link(homeScorer, m.homeId);
+      await link(awayScorer, m.awayId);
+      const [bench, scored, mine] = [await mkPlayer(), await mkPlayer(), await mkPlayer()];
+      const squad = (teamId: string, members: object[]) =>
+        put(`/seasons/${m.seasonId}/teams/${teamId}/squad`, { members });
+      await squad(m.homeId, [{ playerId: m.p1 }, { playerId: mine }]);
+      await squad(m.awayId, [
+        { playerId: m.q1, shirtNumber: 4 },
+        { playerId: bench, shirtNumber: 5 },
+        { playerId: scored, shirtNumber: 6 },
+      ]);
+      const before = await getPack(m, homeScorer);
+      expect(before).toMatchObject({ mySides: ['home'], teamSides: ['home'] });
+      expect(before.squads.home.map((p) => p.playerId).sort()).toEqual([m.p1, mine].sort());
+      expect(before.squads.away).toEqual([]);
+
+      const theirs = [lineup(m, 'away'), goal(m, { teamId: m.awayId, playerId: scored })];
+      await sync(m, theirs, { deviceId: 'away' }, awayScorer);
+      const after = await getPack(m, homeScorer);
+      expect(after.squads.away.map((p) => [p.playerId, p.shirtNumber])).toEqual([
+        [m.q1, 4],
+        [scored, 6],
+      ]);
+      const hidden = await db.player.findUniqueOrThrow({ where: { id: bench } });
+      expect(JSON.stringify([before, after])).not.toContain(bench);
+      expect(JSON.stringify([before, after])).not.toContain(hidden.lastName);
+      expect((await getPack(m)).squads.away).toHaveLength(3);
+      // The league's scorer belongs to neither team.
+      expect(await getPack(m)).toMatchObject({ mySides: ['home', 'away'], teamSides: [] });
     });
 
     it('the pack holds no date of birth', async () => {
@@ -1875,6 +3196,21 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       await list('?from=tomorrow').expect(400);
       await list('', manager).expect(200);
       await list('', fan).expect(403);
+    });
+
+    it('shows a team scorer only the matches of linked teams', async () => {
+      const [home, away, other] = [
+        await mkMatch('2028-07-01'),
+        await mkMatch('2028-07-01'),
+        await mkMatch('2028-07-01'),
+      ];
+      const day = '?from=2028-07-01&to=2028-07-01';
+      expect(ids(await list(day, homeScorer).expect(200))).toEqual([]);
+      await link(homeScorer, home.homeId, away.awayId);
+      expect(ids(await list(day, homeScorer).expect(200)).sort()).toEqual(
+        [home.fixtureId, away.fixtureId].sort(),
+      );
+      expect(ids(await list(day).expect(200))).toContain(other.fixtureId);
     });
   });
 });

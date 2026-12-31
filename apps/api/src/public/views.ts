@@ -1,4 +1,11 @@
-import type { FixtureStatus, OrgType, Prisma, TeamGender } from '@ss/db';
+import {
+  publicVerification,
+  type FixtureStatus,
+  type OrgType,
+  type Prisma,
+  type PublicVerification,
+  type TeamGender,
+} from '@ss/db';
 import { matchMinute } from '@ss/sport-engine';
 import type {
   SideResult,
@@ -113,6 +120,8 @@ export interface PublicFixture {
   status: FixtureStatus;
   homeResult: SideResult | null;
   awayResult: SideResult | null;
+  /** Null for a result that nobody has to confirm, and without a result. */
+  verification: PublicVerification | null;
   /** Only while `status` is LIVE. */
   live: PublicLive | null;
   /** Rises when the match is scored; 0 before that. */
@@ -162,6 +171,8 @@ export interface PublicStandings {
   columns: PublicColumn[];
   tables: StandingsTables | null;
   computedAt: string | null;
+  /** A provisional result counts in it. */
+  includesProvisional: boolean;
   teams: PublicTeamRef[];
   adjustments: { teamId: string; column: string; delta: number }[];
 }
@@ -318,6 +329,7 @@ export const PUBLIC_FIXTURE_SELECT = {
   status: true,
   homeResult: true,
   awayResult: true,
+  verification: true,
   division: { select: PUBLIC_DIVISION_SELECT },
   homeTeam: { select: PUBLIC_TEAM_SELECT },
   awayTeam: { select: PUBLIC_TEAM_SELECT },
@@ -490,6 +502,7 @@ export function toPublicFixture(
     status: fixture.status,
     homeResult: toPublicResult(fixture.homeResult),
     awayResult: toPublicResult(fixture.awayResult),
+    verification: publicVerification(fixture),
     live:
       fixture.status === 'LIVE' ? toPublicLive(matchState, () => scoreOfEvents(fixture.id)) : null,
     revision: matchState?.revision ?? 0,

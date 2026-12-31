@@ -1,3 +1,4 @@
+import { verificationOf } from '@ss/sdk';
 import { useRouter } from 'expo-router';
 import { Pressable, View } from 'react-native';
 import { useI18n } from '@/i18n';
@@ -29,7 +30,9 @@ export function MatchCard({ slug, timezone, match, now, org }: MatchCardProps) {
   const { id, home, away, kickoffAt, venue, competitionName, divisionName, status } = fixture;
   const live = status === 'LIVE';
   const score = scoreOf(fixture);
-  const statusText = statusWords(t, fixture, now);
+  // That a result is confirmed is for the page of the match: a list says what may still change.
+  const open = verificationOf(fixture) === 'provisional';
+  const statusText = open ? t('public.provisional') : statusWords(t, fixture, now);
   const period = periodWords(t, match);
   const { text: time, zone } = when(kickoffAt, timezone, now);
   const place = [org, competitionName, divisionName, venue?.name].filter(Boolean);
@@ -37,6 +40,7 @@ export function MatchCard({ slug, timezone, match, now, org }: MatchCardProps) {
   const label = [
     versus(t, fixture),
     score && t('fixtures.score', score),
+    open && t('public.fullTime'),
     statusText,
     period,
     time,

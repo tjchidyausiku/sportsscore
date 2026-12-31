@@ -11,6 +11,7 @@ import {
 import { EventsService } from './events.service';
 import { LineupsService } from './lineups.service';
 import { MatchStateService } from './match-state.service';
+import { ResultRenewalService } from './result-renewal.service';
 import { ResultsService } from './results.service';
 import { StandingsQueueService } from './standings-queue.service';
 import { StandingsService } from './standings.service';
@@ -22,6 +23,7 @@ import { StandingsService } from './standings.service';
     LineupsService,
     EventsService,
     ResultsService,
+    ResultRenewalService,
     StandingsService,
     StandingsQueueService,
     MatchStateService,
@@ -35,6 +37,7 @@ import { StandingsService } from './standings.service';
     EventsService,
     LineupsService,
     ResultsService,
+    ResultRenewalService,
   ],
 })
 export class MatchesModule {}

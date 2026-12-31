@@ -30,7 +30,7 @@ export function MatchQuestion({
   sides: readonly ResultSide[];
   t: Translator;
 }) {
-  const { scorer, changed, confirm, home, away, loses } = question;
+  const { scorers, changed, confirm, home, away, loses, openFlags } = question;
   // The button that was pressed is gone, and the focus with it.
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => ref.current?.focus(), [question]);
@@ -50,8 +50,8 @@ export function MatchQuestion({
   const shown = home && away && (changed || change === 'clear');
   return (
     <div ref={ref} tabIndex={-1} role="alert" className="alert flex max-w-2xl flex-col gap-1">
-      {scorer !== null && <p className="font-semibold">{scorerText(scorer, t)}</p>}
-      {scorer !== null && change === 'save' && <p>{t('fixtures.scoringWarning')}</p>}
+      {scorers.length > 0 && <p className="font-semibold">{scorerText(scorers, t)}</p>}
+      {scorers.length > 0 && change === 'save' && <p>{t('fixtures.scoringWarning')}</p>}
       {change === 'abandon' && <p>{t('fixtures.abandonWarning')}</p>}
       {changed && (
         <p className="font-semibold">
@@ -72,6 +72,17 @@ export function MatchQuestion({
                 ? 'fixtures.losesStats'
                 : 'fixtures.losesSignOffs',
           )}
+        </p>
+      )}
+      {loses.referee && <p>{t('fixtures.losesReferee')}</p>}
+      {loses.agreement && (
+        <p>{t(loses.agreement === 'league' ? 'fixtures.losesLeague' : 'fixtures.losesTeams')}</p>
+      )}
+      {openFlags > 0 && (
+        <p>
+          {t(openFlags === 1 ? 'fixtures.openFlags.one' : 'fixtures.openFlags.many', {
+            count: openFlags,
+          })}
         </p>
       )}
       <input type="hidden" name="confirm" value={confirm} />

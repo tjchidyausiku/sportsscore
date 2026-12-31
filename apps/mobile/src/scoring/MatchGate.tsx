@@ -1,8 +1,8 @@
-import { useLocalSearchParams } from 'expo-router';
+import { actsForAll, recordsHere } from '@ss/scoring';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   useEffect,
   useMemo,
-  useRef,
   useSyncExternalStore,
   type ComponentType,
   type ReactNode,
@@ -12,11 +12,19 @@ import { useOpenMatches, useSession } from '@/AppProvider';
 import { useI18n } from '@/i18n';
 import { SignInPrompt } from '@/session/SignInPrompt';
 import { usePalette } from '@/theme';
-import { Banner, Empty, Screen } from '@/ui';
+import { Banner, Button, Empty, Screen } from '@/ui';
 import { useOnline } from '@/useOnline';
-import { heldBy, lastAction, mayScoreIn, type OpenMatch, type OpenMatchState } from './openMatch';
-import { closureOf } from './rules';
-import { MatchContext, type MatchView, type SyncView } from './useMatch';
+import {
+  countsOf,
+  heldBy,
+  isDenied,
+  lastAction,
+  type OpenMatch,
+  type OpenMatchState,
+} from './openMatch';
+import { closureOf, findEvent, isSettled, type Side } from './rules';
+import { isClockHere, otherClockPhone } from './seating';
+import { MatchContext, type MatchView, type SeatView, type SyncView } from './useMatch';
 
 /** One attempt may fail for any reason. Only then is it worth a word. */
 const MANY = 2;
@@ -47,62 +55,88 @@ function Gate(props: { userId: string; orgId: string; fixtureId: string; childre
   );
   const state = useSyncExternalStore(open.subscribe, open.state);
   const online = useOnline();
-  const was = useRef(online);
-  useEffect(() => {
-    if (online && !was.current) open.online();
-    was.current = online;
-  }, [online, open]);
-
-  const { orgs } = useSession();
-  const mayScore = mayScoreIn(orgs, orgId);
+  useEffect(() => open.connection(online), [online, open]);
   const view = useMemo(
-    () => viewOf(open, state, mayScore, online),
-    [open, state, mayScore, online],
+    () => viewOf(open, state, { online, userId }),
+    [open, state, online, userId],
   );
 
   if (!view) return <NoMatch state={state} onRetry={() => void open.load()} />;
   return <MatchContext.Provider value={view}>{props.children}</MatchContext.Provider>;
 }
 
+function seatView(state: OpenMatchState): SeatView | null {
+  const { pack, match, phone, stranded, localClock, clockLost, heardAt } = state;
+  if (!pack || !match || !phone) return null;
+  const { deviceId, sides } = phone;
+  const denied = isDenied(state);
+  const settled = isSettled(match, actsForAll(pack));
+  const records = (side: Side) =>
+    sides !== null && !denied && !settled && recordsHere(pack, phone, side);
+  return {
+    ...{ deviceId, sides, records, clockLost, denied, heardAt },
+    chosen: (state.chosen ?? []).length > 0,
+    setsLineup: (side) => !settled && (pack.mySides.includes(side) || records(side)),
+    clock: !denied && sides !== null && isClockHere({ pack, phone }, state.clockWanted),
+    clockHolder: otherClockPhone(pack, deviceId)?.name ?? null,
+    alone: localClock !== null && match.clock === localClock,
+    isTheirs: (event) =>
+      findEvent(match, event)?.mine === false ||
+      stranded.some(({ opIds }) => opIds.some((id) => id === event.opId)),
+    strandedOf: (what) => stranded.find((s) => s.of === what)?.opIds.length ?? 0,
+  };
+}
+
 function viewOf(
   open: OpenMatch,
   state: OpenMatchState,
-  mayScore: boolean,
-  online: boolean,
+  { online, userId }: { online: boolean; userId: string },
 ): MatchView | null {
   const { pack, def, match, own, mine } = state;
-  if (!pack || !def || !match || !own) return null;
-  const waiting = mine.length;
+  const seat = seatView(state);
+  if (!pack || !def || !match || !own || !seat) return null;
+  const waiting = seat.denied ? 0 : countsOf(state).length;
+  const blocked = state.blocked === 'signedOut' ? state.blocked : null;
   const held = heldBy(state);
   let trouble: SyncView['trouble'] = null;
-  if (held !== null) trouble = state.blocked;
+  if (held !== null) trouble = blocked;
   else if (waiting > 0) {
     if (!online) trouble = 'offline';
     else if (state.unanswered >= MANY) trouble = 'unreachable';
-    else trouble = state.blocked;
+    else trouble = blocked;
   }
+  const mayRecord = pack.mySides.length > 0 || (seat.sides ?? []).length > 0;
   return {
     match,
     own,
     pack,
     def,
-    closure: closureOf(match, mayScore),
+    seat,
+    userId,
+    closure: closureOf(match, mayRecord, actsForAll(pack)),
+    choose: open.choose,
+    runClock: open.runClock,
+    goAlone: open.goAlone,
+    discard: open.discard,
+    clockLostSeen: open.clockLostSeen,
+    record: open.record,
     act: open.act,
     correct: open.correct,
     undo: open.undo,
+    sign: open.sign,
+    refereeSign: open.refereeSign,
     last: lastAction(match, mine),
     undone: state.undone,
     unsaved: state.unsaved,
     broken: state.broken || state.failure === 'storage',
     mine,
     sync: {
+      online,
       waiting,
       others: state.others,
       problems: state.problems,
       trouble,
       held,
-      takenOverBy: waiting > 0 ? state.takenOverBy : null,
-      takeOver: open.takeOver,
       dismiss: open.dismiss,
     },
     old: state.failure === 'offline' || state.failure === 'forbidden' ? state.failure : null,
@@ -114,6 +148,7 @@ function viewOf(
 function NoMatch({ state, onRetry }: { state: OpenMatchState; onRetry: () => void }) {
   const { t } = useI18n();
   const c = usePalette();
+  const router = useRouter();
   const { failure, pack } = state;
   const retry = { label: t('mobile.tryAgain'), onPress: onRetry };
   return (
@@ -128,7 +163,14 @@ function NoMatch({ state, onRetry }: { state: OpenMatchState; onRetry: () => voi
           style={{ padding: 48 }}
         />
       ) : failure === 'forbidden' ? (
-        <Banner tone="error" text={t('mobile.match.forbidden')} />
+        <>
+          <Banner tone="error" text={t('mobile.match.forbidden')} />
+          <Button
+            kind="secondary"
+            label={t('mobile.join.title')}
+            onPress={() => router.navigate('/join')}
+          />
+        </>
       ) : failure === 'storage' ? (
         <Banner tone="error" text={t('mobile.storageFailed')} action={retry} />
       ) : (

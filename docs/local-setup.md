@@ -209,6 +209,7 @@ The app uses the libraries' `dist/` folders, so run `pnpm build` after changing 
 | Variable               | Default                 | Meaning                                                                                                                                                    |
 | ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `EXPO_PUBLIC_API_URL`  | `http://localhost:4000` | The API's address, fixed when the app is built. Everyone who has the app can read it                                                                       |
+| `EXPO_PUBLIC_WEB_URL`  | `http://localhost:3000` | The website's address, for "No account yet?". Set it for a release: whoever gets a match code needs an account. In production it must start with `https`   |
 | `APP_ENV`              | unset                   | `production` makes the build fail unless `EXPO_PUBLIC_API_URL` is set and starts `https`                                                                   |
 | `EXPO_PROJECT_ID`      | unset                   | The id of our project at Expo. Without it the app cannot receive notifications                                                                             |
 | `GOOGLE_SERVICES_FILE` | unset                   | The Firebase file for notifications on Android, seen from `apps/mobile`                                                                                    |
@@ -319,11 +320,13 @@ emails from Mailpit, so Mailpit must be running.
 
 ### The app on a simulator
 
-Two flows play the real app with [Maestro](https://docs.maestro.dev). They are not part of
+Three flows play the real app with [Maestro](https://docs.maestro.dev). They are not part of
 `pnpm test:e2e`:
 
 - `score-offline`: a scorer loses the API in the middle of a match, the app is closed by force,
   and everything still arrives once when the API is back.
+- `two-teams`: each team records its own side, and both sign the match. The app is the home team's
+  phone. A script plays the away team's, which has no signal in the second half.
 - `fan-live`: a fan follows a team and sees a goal within 5 seconds.
 
 ```bash
@@ -333,7 +336,8 @@ pnpm --filter @ss/mobile e2e:android        # an emulator that is running, with 
 ```
 
 If you already have Java, add `--ignore-dependencies` to the `brew` command so that it does not
-upgrade it. PostgreSQL and Redis must be running. After the command you can name one flow, and:
+upgrade it. PostgreSQL, Redis and Mailpit must be running: `two-teams` reads its invitations from
+Mailpit. After the command you can name one flow, such as `e2e:ios two-teams`, and:
 
 | Option                            | Effect                                                                     |
 | --------------------------------- | -------------------------------------------------------------------------- |
@@ -346,14 +350,27 @@ Each run builds the app, starts its **own** API (:4300) and worker (health :4310
 prefix `ss-e2e-mobile`, and stops them at the end. It uses the **dev** database like the web e2e:
 it applies migrations and the seed, never resets it, and makes a new league each time. It
 installs the app and clears its data on that simulator. Logs and Maestro's screenshots are in
-`.data/e2e-mobile/logs`.
+`.data/e2e-mobile/logs`. `play.log` there has every step as it happens, so it also shows how far a run
+came that was stopped. The flows are played one after another, also after one that failed.
+
+**Two teams without a simulator.** This plays the match of `two-teams` with a second script in
+place of the app, against the same API and worker. It needs neither Maestro nor a build of the app,
+and takes about a minute. It proves all but the screens, so run it before the flow:
+
+```bash
+pnpm --filter @ss/mobile e2e:dry-run
+```
+
+A step that fails says which one it was, and how the match stood for the server and for the phones.
+The scripts are in `apps/mobile/e2e`: `away-phone.mjs` is a phone without a screen, which stores and
+sends with `@ss/scoring` as the app does, and `seed.mjs` has what the match must have become.
 
 An Android run keeps its app as `.data/e2e-mobile/app-release.apk` and deletes the generated
 folder `apps/mobile/android`, also when it fails or is stopped: that project allows
 `http://localhost`, which no other app may take over. If a run was killed, the next one deletes
 it. The next `pnpm --filter @ss/mobile android` generates the folder again.
 
-**The APK from GitHub.** The workflow `mobile.yml` plays both flows on an emulator and keeps the
+**The APK from GitHub.** The workflow `mobile.yml` plays all three flows on an emulator and keeps the
 APK for 7 days (`sportsscore-test-apk`). It is for trying out, not for publishing: it is signed
 with the public debug key. It runs on nearly every phone (`arm64-v8a`) and on emulators on a PC
 (`x86_64`). It only talks to `http://localhost:4300`, which on a phone is the phone itself, so

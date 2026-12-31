@@ -17,7 +17,7 @@ import { keys, MANY } from './keys';
 import { plan, targetsBySite, type Targets } from './plan';
 import { steadyNow } from './steady';
 import { useFollows } from './useFollows';
-import { dueOf, useWatched } from './useLive';
+import { dueOf, isProvisional, useWatched } from './useLive';
 import { useNow } from './useNow';
 import { useRetry } from './useRetry';
 
@@ -110,6 +110,8 @@ export function useHome(): HomeView {
         );
         if (gone()) return;
         const more = unseen(data, slug, targets, Date.now());
+        const known = (id: string) => data.entry<PublicMatch>(keys.match(slug, id));
+        const isOver = (id: string) => known(id).data?.status === 'COMPLETED';
         await Promise.all([
           ...more.filters.map((filter) =>
             data.load(
@@ -120,11 +122,14 @@ export function useHome(): HomeView {
           ),
           ...more.matches
             .filter((id) => {
-              const { data: match, failure } = data.entry<PublicMatch>(keys.match(slug, id));
-              // One that is over, or gone, stays that.
+              const { data: match, failure } = known(id);
+              // One that is over, or gone, stays that, unless its result is to be confirmed.
               if (how === 'pull') return true;
-              return failure !== 'missing' && match?.status !== 'COMPLETED';
+              if (failure === 'missing') return false;
+              return match?.status !== 'COMPLETED' || isProvisional(match);
             })
+            // Those that are not over first: results that nobody confirms must not take their places.
+            .sort((a, b) => Number(isOver(a)) - Number(isOver(b)))
             .slice(0, MOST_SINGLE)
             .map((id) => data.load(keys.match(slug, id), () => api.fixture(id), how)),
         ]);

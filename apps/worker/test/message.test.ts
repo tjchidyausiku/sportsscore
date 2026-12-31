@@ -8,6 +8,7 @@ const match: MessageMatch = {
   score: { home: 2, away: 1 },
   period: 1,
   periodCount: 2,
+  provisional: false,
   scored: { labelKey: 'sports.rugby.action.try', minute: { minute: 40, added: 3 } },
 };
 const title = (period: number, periodCount: number) =>
@@ -32,6 +33,22 @@ describe('buildMessage', () => {
     expect(title(4, 4)).toBe('End of quarter 4');
     expect(title(6, 4)).toBe('End of extra time 2');
     expect(title(2, 3)).toBe('End of period 2');
+  });
+
+  it('the full-time message says provisional', () => {
+    const body = 'Dynamos 2–1 CAPS {home}';
+    expect(buildMessage('fullTime', match, 'en')).toEqual({ title: 'Full time', body });
+    const provisional = { ...match, provisional: true };
+    expect(buildMessage('fullTime', provisional, 'en')).toEqual({
+      title: 'Full time (provisional)',
+      body,
+    });
+    for (const locale of SUPPORTED_LOCALES) {
+      const { title } = buildMessage('fullTime', provisional, locale);
+      expect(title).toMatch(/\S/);
+      expect(title).not.toMatch(/notifications\.|[{}]/);
+      expect(title).not.toBe(buildMessage('fullTime', match, locale).title);
+    }
   });
 
   it('is short and complete in every language', () => {

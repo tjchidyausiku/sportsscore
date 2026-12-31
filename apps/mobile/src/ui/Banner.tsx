@@ -8,7 +8,14 @@ export interface BannerProps {
   /** An `error` is read out at once by a screen reader. */
   tone: 'info' | 'warning' | 'error';
   text: string;
-  action?: { label: string; onPress: () => void };
+  action?: BannerAction;
+  /** More than one thing that can be done about it. */
+  actions?: readonly BannerAction[];
+}
+
+export interface BannerAction {
+  label: string;
+  onPress: () => void;
 }
 
 /** The colours and the sign of a tone: ground, ink, icon. */
@@ -21,7 +28,7 @@ export function useTone(tone: BannerProps['tone']): [string, string, IconName] {
   }[tone] as [string, string, IconName];
 }
 
-export function Banner({ tone, text, action }: BannerProps) {
+export function Banner({ tone, text, action, actions = action ? [action] : [] }: BannerProps) {
   const [ground, ink, icon] = useTone(tone);
   return (
     <View style={{ gap: 12, padding: 12, borderRadius: 10, backgroundColor: ground }}>
@@ -36,7 +43,9 @@ export function Banner({ tone, text, action }: BannerProps) {
           {text}
         </Text>
       </View>
-      {action && <Button kind="secondary" label={action.label} onPress={action.onPress} />}
+      {actions.map(({ label, onPress }) => (
+        <Button key={label} kind="secondary" label={label} onPress={onPress} />
+      ))}
     </View>
   );
 }

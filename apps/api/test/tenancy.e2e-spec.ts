@@ -7,7 +7,14 @@ import request from 'supertest';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
 import { solid } from '../src/media/test-images';
-import { bearer, registerUser, uniqueEmail, uniqueSlug, type RegisteredUser } from './helpers';
+import {
+  bearer,
+  listRoutes,
+  registerUser,
+  uniqueEmail,
+  uniqueSlug,
+  type RegisteredUser,
+} from './helpers';
 
 /**
  * Review Focus #2: a member of org A asking for /orgs/{B}/... gets 404, the
@@ -34,8 +41,16 @@ describe('Tenancy (OrgAccessGuard)', () => {
   let squadPlayerA: string;
   let footballTeamsA: string[];
   let eventA: string;
+  let flagA: string;
+  /** Two matches that wait for signatures, and what there is to sign. */
+  let signA: { id: string; recordHash: string };
+  let refereeA: { id: string; recordHash: string };
+  let officialA: string;
+  let confirmA: { id: string; recordHash: string };
   let postA: string;
   let postToDeleteA: string;
+  // A member of orgA whose teams are set and whose role is removed.
+  let memberA: string;
   // Uploads go to a directory of their own, removed afterwards.
   let mediaDir: string;
   let png: Buffer;
@@ -72,6 +87,31 @@ describe('Tenancy (OrgAccessGuard)', () => {
           .post(`/v1/orgs/${orgId}/invitations`)
           .set(...bearer(token))
           .send({ email: uniqueEmail('ten'), role: 'FAN' }),
+    ],
+    [
+      'GET /v1/orgs/:orgId/members',
+      200,
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/members`)
+          .set(...bearer(token)),
+    ],
+    [
+      'PUT /v1/orgs/:orgId/members/:userId/teams',
+      200,
+      (orgId, token) =>
+        http()
+          .put(`/v1/orgs/${orgId}/members/${memberA}/teams`)
+          .set(...bearer(token))
+          .send({ teamIds: [teamA] }),
+    ],
+    [
+      'DELETE /v1/orgs/:orgId/members/:userId/roles/:role',
+      204,
+      (orgId, token) =>
+        http()
+          .delete(`/v1/orgs/${orgId}/members/${memberA}/roles/TEAM_SCORER`)
+          .set(...bearer(token)),
     ],
     [
       'GET /v1/orgs/:orgId/site',
@@ -519,6 +559,11 @@ describe('Tenancy (OrgAccessGuard)', () => {
         get(() => `/scoring/fixtures/${fixtureA}`),
       ],
       [
+        'GET /v1/orgs/:orgId/scoring/fixtures/:fixtureId/state',
+        200,
+        get(() => `/scoring/fixtures/${fixtureA}/state`),
+      ],
+      [
         'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/sync',
         200,
         send(
@@ -527,6 +572,109 @@ describe('Tenancy (OrgAccessGuard)', () => {
           () => ({ deviceId: 'phone', sentAt: Date.now(), ops: [] }),
         ),
       ],
+      [
+        'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/flags/:flagId/decision',
+        200,
+        send(
+          'post',
+          () => `/scoring/fixtures/${fixtureA}/flags/${flagA}/decision`,
+          () => ({ outcome: 'dismissed' }),
+        ),
+      ],
+      [
+        'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/sign',
+        200,
+        send(
+          'post',
+          () => `/scoring/fixtures/${signA.id}/sign`,
+          () => ({ side: 'home', recordHash: signA.recordHash }),
+        ),
+      ],
+      [
+        'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/confirm',
+        200,
+        send(
+          'post',
+          () => `/scoring/fixtures/${confirmA.id}/confirm`,
+          () => ({ reason: 'Tenancy check', recordHash: confirmA.recordHash }),
+        ),
+      ],
+      [
+        'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/referee-sign',
+        200,
+        send(
+          'post',
+          () => `/scoring/fixtures/${refereeA.id}/referee-sign`,
+          () => ({ name: 'T Moyo', recordHash: refereeA.recordHash }),
+        ),
+      ],
+      ['GET /v1/orgs/:orgId/officials', 200, get(() => '/officials')],
+      [
+        'POST /v1/orgs/:orgId/officials',
+        201,
+        send(
+          'post',
+          () => '/officials',
+          () => ({ fullName: 'Tenancy' }),
+        ),
+      ],
+      [
+        'PATCH /v1/orgs/:orgId/officials/:officialId',
+        200,
+        send(
+          'patch',
+          () => `/officials/${officialA}`,
+          () => ({ fullName: 'Tenancy' }),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/fixtures/:fixtureId/officials',
+        200,
+        get(() => `/fixtures/${fixtureA}/officials`),
+      ],
+      [
+        'PUT /v1/orgs/:orgId/fixtures/:fixtureId/officials',
+        200,
+        send(
+          'put',
+          () => `/fixtures/${fixtureA}/officials`,
+          () => [{ role: 'REFEREE', officialId: officialA }],
+        ),
+      ],
+      [
+        'PATCH /v1/orgs/:orgId/competitions/:competitionId',
+        200,
+        send(
+          'patch',
+          () => `/competitions/${competitionA}`,
+          () => ({ refereeMustSign: false }),
+        ),
+      ],
+      [
+        'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/codes',
+        201,
+        send(
+          'post',
+          () => `/scoring/fixtures/${fixtureA}/codes`,
+          () => ({ teamId: footballTeamsA[0] }),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/scoring/fixtures/:fixtureId/codes',
+        200,
+        get(() => `/scoring/fixtures/${fixtureA}/codes`),
+      ],
+      [
+        'DELETE /v1/orgs/:orgId/scoring/fixtures/:fixtureId/codes/:teamId',
+        204,
+        (orgId, token) =>
+          http()
+            .delete(
+              `/v1/orgs/${orgId}/scoring/fixtures/${fixtureA}/codes/${footballTeamsA[0] ?? ''}`,
+            )
+            .set(...bearer(token)),
+      ],
+      ['GET /v1/orgs/:orgId/scoring/waiting', 200, get(() => '/scoring/waiting')],
       [
         'PATCH /v1/orgs/:orgId/fixtures/:fixtureId',
         200,
@@ -571,6 +719,10 @@ describe('Tenancy (OrgAccessGuard)', () => {
     teamA = await post('teams', { name: 'Fixture team', sport: 'netball', gender: 'WOMEN' });
     playerA = await post('players', { firstName: 'Fix', lastName: 'Ture', gender: 'FEMALE' });
     postA = await post('news', { title: 'Fixture news', body: 'Body' });
+    memberA = (await registerUser(app)).user.id;
+    await db.membership.create({
+      data: { userId: memberA, organisationId: orgA, role: 'TEAM_SCORER' },
+    });
     postToDeleteA = await post('news', { title: 'Doomed news', body: 'Body' });
     const put = async (path: string, body: object): Promise<void> => {
       await http()
@@ -613,6 +765,52 @@ describe('Tenancy (OrgAccessGuard)', () => {
       .send({ type: 'goal', teamId: footballTeamsA[0], playerId: squadPlayerA, clockMs: 500 })
       .expect(201);
     eventA = (logged.body as { id: string }).id;
+    const flag = await db.matchFlag.create({
+      data: { organisationId: orgA, fixtureId: fixtureA, opId: 'flag', bySide: 'home' },
+    });
+    flagA = flag.id;
+    const [home = '', away = ''] = footballTeamsA;
+    // An owner signs only for a team of their own: a link and a role for it.
+    await db.membership.create({
+      data: { organisationId: orgA, userId: ownerA.user.id, role: 'TEAM_MANAGER' },
+    });
+    await db.teamAssignment.create({
+      data: { organisationId: orgA, teamId: home, userId: ownerA.user.id },
+    });
+    const signable = async () => {
+      const { id } = await db.fixture.create({
+        data: {
+          organisationId: orgA,
+          divisionId: divisionA,
+          round: 9,
+          homeTeamId: home,
+          awayTeamId: away,
+          kickoffAt: new Date(),
+          status: 'COMPLETED',
+          homeResult: { score: 0 },
+          awayResult: { score: 0 },
+          resultSource: 'EVENTS',
+          verification: 'provisional',
+        },
+      });
+      const scored = { organisationId: orgA, fixtureId: id };
+      await db.matchState.create({ data: { ...scored, twoTeam: true } });
+      await db.matchSeat.createMany({
+        data: (['home', 'away'] as const).map((side) => ({
+          ...{ ...scored, side, deviceId: side, kind: 'team' as const, doneAt: new Date() },
+        })),
+      });
+      const res = await http()
+        .get(`/v1/orgs/${orgA}/scoring/fixtures/${id}/state`)
+        .set(...bearer(ownerA.accessToken))
+        .expect(200);
+      const { state } = res.body as { state: { recordHash: string } };
+      return { id, recordHash: state.recordHash };
+    };
+    signA = await signable();
+    confirmA = await signable();
+    refereeA = await signable();
+    officialA = await post('officials', { fullName: 'Tenancy' });
   });
 
   afterAll(async () => {
@@ -646,6 +844,64 @@ describe('Tenancy (OrgAccessGuard)', () => {
     });
   });
 
+  describe('somebody who joined a match with a code', () => {
+    /** All that `MatchAccessGuard` opens. */
+    const OPEN = [
+      'GET /v1/orgs/:orgId/scoring/fixtures/:fixtureId',
+      'GET /v1/orgs/:orgId/scoring/fixtures/:fixtureId/state',
+      'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/sync',
+      'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/sign',
+      'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/referee-sign',
+    ];
+    let standIn: RegisteredUser;
+
+    beforeAll(async () => {
+      standIn = await registerUser(app);
+      const userId = standIn.user.id;
+      await db.matchGrant.createMany({
+        data: [fixtureA, signA.id, refereeA.id, confirmA.id].map((fixtureId) => ({
+          ...{ organisationId: orgA, fixtureId, teamId: footballTeamsA[0] ?? '', userId },
+        })),
+      });
+      await db.fixture.update({ where: { id: fixtureA }, data: { kickoffAt: new Date() } });
+    });
+
+    it.each(routes)('%s: only what recording that match needs', async (name, _status, call) => {
+      const res = await call(orgA, standIn.accessToken);
+      if (OPEN.includes(name)) {
+        expect(res.status).not.toBe(404);
+      } else {
+        expect(res.status).toBe(404);
+        expect(res.body).toEqual({ message: 'orgs.notFound' });
+      }
+      // The match is not in this one.
+      const elsewhere = await call(orgB, standIn.accessToken).expect(404);
+      expect(elsewhere.body).toEqual({ message: 'orgs.notFound' });
+    });
+
+    // Those that somebody forgot to add to `routes` as well.
+    it('no other route of the API takes a code for a membership', async () => {
+      const ids: Record<string, string> = {
+        ...{ orgId: orgA, fixtureId: fixtureA, teamId: footballTeamsA[0] ?? '' },
+        ...{ divisionId: divisionA, seasonId: seasonA, competitionId: competitionA },
+      };
+      const ofOrgs = listRoutes(app).filter(({ path }) => path.startsWith('/v1/orgs/:orgId'));
+      expect(ofOrgs.length).toBeGreaterThanOrEqual(routes.length);
+      for (const { method, path } of ofOrgs) {
+        if (OPEN.includes(`${method} ${path}`)) continue;
+        const url = path.replace(/:(\w+)/g, (_all, param: string) => ids[param] ?? 'x');
+        const verb = method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
+        const agent = http();
+        const res = await agent[verb](url).set(...bearer(standIn.accessToken));
+        expect([`${method} ${path}`, res.status, res.body]).toEqual([
+          `${method} ${path}`,
+          404,
+          { message: 'orgs.notFound' },
+        ]);
+      }
+    });
+  });
+
   it('gives a non-member 404 (not 403) even on a role-restricted route', async () => {
     const outsider = await registerUser(app);
     await http()
@@ -655,7 +911,7 @@ describe('Tenancy (OrgAccessGuard)', () => {
       .expect(404);
   });
 
-  it.each<Role>(['TEAM_MANAGER', 'SCORER', 'REFEREE', 'PLAYER', 'FAN'])(
+  it.each<Role>(['TEAM_MANAGER', 'TEAM_SCORER', 'SCORER', 'REFEREE', 'PLAYER', 'FAN'])(
     'lets a %s member read the org but not invite (403)',
     async (role) => {
       const member = await registerUser(app);

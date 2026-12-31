@@ -276,6 +276,8 @@ export function createFanData({ cache, onGone, onSeen }: FanDataOptions) {
       own.running = ask(key, question);
       return own.running;
     },
+    /** What is known of a match by its id, if anything. */
+    known: (id: string): Known | undefined => book.get(id),
     /** The match as last known: newer than the list or page it is in, maybe. */
     newest: (fixture: PublicFixture): Known =>
       book.get(fixture.id) ?? { fixture, order: 0, clock: null },

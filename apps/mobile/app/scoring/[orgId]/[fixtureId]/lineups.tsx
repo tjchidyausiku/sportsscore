@@ -59,7 +59,7 @@ function Lineups({ fixtureId }: { fixtureId: string }) {
   /** Only the teams that were changed here: the others follow what the server has. */
   const [edits, setEdits] = useState<Partial<Draft>>({});
   const draft: Draft = { ...saved, ...edits };
-  const [side, setSide] = useState<Side>('home');
+  const [side, setSide] = useState<Side>(() => SIDES.find(view.seat.setsLineup) ?? 'home');
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Positions nobody plays: the question before saving without them. */
@@ -69,7 +69,7 @@ function Lineups({ fixtureId }: { fixtureId: string }) {
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   const [left, setLeft] = useState(false);
 
-  const changed = changedSides(saved, draft);
+  const changed = changedSides(saved, draft).filter(view.seat.setsLineup);
   usePreventRemove(changed.length > 0 && !left, ({ repeat }) => setLeaving(() => repeat));
 
   const nameOf = (p: DraftPlayer) => p.name || t('mobile.player.unnamed');
@@ -143,7 +143,9 @@ function Lineups({ fixtureId }: { fixtureId: string }) {
     if (done === true) setEdits({});
   }
 
-  const players = draft[side];
+  const editable = view.seat.setsLineup(side);
+  const players = editable ? draft[side] : saved[side].filter((p) => p.part !== 'out');
+  const anyEditable = SIDES.some(view.seat.setsLineup);
   const edited = players.find((p) => p.playerId === editing);
   return (
     <Screen>
@@ -161,9 +163,17 @@ function Lineups({ fixtureId }: { fixtureId: string }) {
           />
         ))}
       </View>
-      <Text muted>{t('mobile.lineups.help')}</Text>
+      <Text muted>
+        {editable
+          ? t('mobile.lineups.help')
+          : t('mobile.lineups.readOnly', { team: words.team(side) })}
+      </Text>
       {players.length === 0 && (
-        <Text>{t('mobile.lineups.noSquad', { team: words.team(side) })}</Text>
+        <Text>
+          {t(editable ? 'mobile.lineups.noSquad' : 'mobile.match.lineupNone', {
+            team: words.team(side),
+          })}
+        </Text>
       )}
       <View>
         {players.map((p) => {
@@ -178,40 +188,52 @@ function Lineups({ fixtureId }: { fixtureId: string }) {
                   subtitle={[t(text), position].filter(Boolean).join(' · ')}
                   accessibilityLabel={[numbered(p), position, t(text)].filter(Boolean).join(', ')}
                   accessibilityHint={t('mobile.lineups.tapHint')}
-                  onPress={() => change(p.playerId, { part: nextPart[p.part] })}
+                  onPress={
+                    editable ? () => change(p.playerId, { part: nextPart[p.part] }) : undefined
+                  }
                 />
               </View>
-              <Button
-                kind="secondary"
-                label={t('common.edit')}
-                accessibilityLabel={t('mobile.lineups.edit', { player: numbered(p) })}
-                onPress={() => setEditing(p.playerId)}
-              />
+              {editable && (
+                <Button
+                  kind="secondary"
+                  label={t('common.edit')}
+                  accessibilityLabel={t('mobile.lineups.edit', { player: numbered(p) })}
+                  onPress={() => setEditing(p.playerId)}
+                />
+              )}
             </View>
           );
         })}
       </View>
-      {players.some((p) => p.part === 'out') && players.some((p) => p.part === 'starting') && (
-        <Button
-          kind="secondary"
-          label={t('mobile.lineups.restToBench')}
-          onPress={() => {
-            setError(null);
-            setEdits({
-              ...edits,
-              [side]: players.map((p) => (p.part === 'out' ? { ...p, part: 'bench' } : p)),
-            });
-          }}
-        />
-      )}
+      {editable &&
+        players.some((p) => p.part === 'out') &&
+        players.some((p) => p.part === 'starting') && (
+          <Button
+            kind="secondary"
+            label={t('mobile.lineups.restToBench')}
+            onPress={() => {
+              setError(null);
+              setEdits({
+                ...edits,
+                [side]: players.map((p) => (p.part === 'out' ? { ...p, part: 'bench' } : p)),
+              });
+            }}
+          />
+        )}
       {error && <Banner tone="error" text={error} />}
-      <Text muted>{t(changed.length > 0 ? 'mobile.lineups.unsaved' : 'mobile.lineups.saved')}</Text>
-      <Button
-        label={t('mobile.lineups.save')}
-        disabled={changed.length === 0}
-        onPress={() => void save()}
-      />
-      {edited && (
+      {anyEditable && (
+        <>
+          <Text muted>
+            {t(changed.length > 0 ? 'mobile.lineups.unsaved' : 'mobile.lineups.saved')}
+          </Text>
+          <Button
+            label={t('mobile.lineups.save')}
+            disabled={changed.length === 0}
+            onPress={() => void save()}
+          />
+        </>
+      )}
+      {edited && editable && (
         <Sheet title={edited.name || t('mobile.player.unnamed')} onClose={() => setEditing(null)}>
           <TextField
             label={t('mobile.lineups.shirt')}

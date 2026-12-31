@@ -11,6 +11,7 @@ import { markIfAgeGroup } from '../club/age-group';
 import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, invalid, lockFixture, PLAYER_NOT_FOUND } from '../competitions/common';
 import { LivePublisher } from '../live/live-publisher.service';
+import { teamAccessOf } from '../orgs/team-access';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import {
   assertPlayable,
@@ -19,7 +20,10 @@ import {
   TEAM_NOT_IN_FIXTURE,
 } from './common';
 import type { LogEventDto } from './dto';
-import { clearSignOffs, MatchStateService } from './match-state.service';
+import { settleFlagsAbout } from './flags';
+import { MatchStateService } from './match-state.service';
+import { ResultRenewalService } from './result-renewal.service';
+import { assertNotSettled, recordChanged } from './verification';
 
 export interface EventView {
   id: string;
@@ -107,6 +111,7 @@ export class EventsService {
     @Inject(SPORT_REGISTRY) private readonly registry: SportRegistry,
     private readonly states: MatchStateService,
     private readonly live: LivePublisher,
+    private readonly renewal: ResultRenewalService,
   ) {}
 
   /** Every event of the fixture, voided ones included, in seq order. */
@@ -125,9 +130,17 @@ export class EventsService {
   }
 
   async log(ctx: ClubCtx, fixtureId: string, dto: LogEventDto): Promise<EventView> {
-    const event = await ctx.db.$transaction((tx) => this.logEventIn(tx, ctx, fixtureId, dto));
-    this.live.changed(ctx.orgId, fixtureId);
+    const event = await ctx.db.$transaction(async (tx) => {
+      await this.assertOpen(tx, ctx, fixtureId);
+      return this.logEventIn(tx, ctx, fixtureId, dto);
+    });
+    if (!(await this.renewal.renew(ctx, fixtureId))) this.live.changed(ctx.orgId, fixtureId);
     return event;
+  }
+
+  private async assertOpen(tx: TenantTx, ctx: ClubCtx, fixtureId: string): Promise<void> {
+    await lockFixture(tx, fixtureId);
+    await assertNotSettled(tx, fixtureId, await teamAccessOf(tx, ctx.userId, ctx.roles));
   }
 
   /**
@@ -207,7 +220,7 @@ export class EventsService {
     if (fixture.status === 'SCHEDULED') {
       await tx.fixture.update({ where: { id: fixtureId }, data: { status: 'LIVE' } });
     }
-    await clearSignOffs(tx, fixtureId);
+    await recordChanged(tx, fixtureId);
     await this.states.touchState(tx, ctx, fixtureId);
     await audit(tx, ctx, 'event.create', 'MatchEvent', created.id, {
       fixtureId,
@@ -219,8 +232,11 @@ export class EventsService {
 
   /** Marks an event voided. Idempotent: the first voidedAt is kept and only the first call is audited. */
   async void(ctx: ClubCtx, fixtureId: string, eventId: string): Promise<EventView> {
-    const event = await ctx.db.$transaction((tx) => this.voidEventIn(tx, ctx, fixtureId, eventId));
-    this.live.changed(ctx.orgId, fixtureId);
+    const event = await ctx.db.$transaction(async (tx) => {
+      await this.assertOpen(tx, ctx, fixtureId);
+      return this.voidEventIn(tx, ctx, fixtureId, eventId);
+    });
+    if (!(await this.renewal.renew(ctx, fixtureId))) this.live.changed(ctx.orgId, fixtureId);
     return event;
   }
 
@@ -259,7 +275,8 @@ export class EventsService {
       where: { id: eventId },
       data: { voidedAt: new Date(), data: dataVoidedBy(event, deviceId) },
     });
-    await clearSignOffs(tx, fixtureId);
+    await settleFlagsAbout(tx, ctx, eventId);
+    await recordChanged(tx, fixtureId);
     await this.states.touchState(tx, ctx, fixtureId);
     await audit(tx, ctx, 'event.void', 'MatchEvent', eventId, { fixtureId, seq: event.seq });
     return toEventView(voided);

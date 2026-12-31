@@ -3,6 +3,7 @@ import { PrismaClient, type OrgType, type Role } from '@ss/db';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { loadConfig, type AppConfig } from '../src/config';
+import { MailService } from '../src/mail/mail.service';
 import {
   bearer,
   clearMailpit,
@@ -59,11 +60,12 @@ describe('Organisations & invitations', () => {
     email: string,
     role: Role,
     expected = 201,
+    teamIds?: string[],
   ) {
     return http()
       .post(`/v1/orgs/${orgId}/invitations`)
       .set(...bearer(inviter.accessToken))
-      .send({ email, role })
+      .send({ email, role, teamIds })
       .expect(expected);
   }
 
@@ -588,6 +590,425 @@ describe('Organisations & invitations', () => {
     });
   });
 
+  describe('members and team links', () => {
+    interface MemberBody {
+      userId: string;
+      displayName: string;
+      email: string;
+      roles: Role[];
+      teamIds: string[];
+    }
+    let owner: RegisteredUser;
+    let org: string;
+    let foreignTeam: string;
+
+    async function newTeam(orgId: string, u: RegisteredUser, name: string): Promise<string> {
+      const res = await http()
+        .post(`/v1/orgs/${orgId}/teams`)
+        .set(...bearer(u.accessToken))
+        .send({ name, sport: 'football', gender: 'MEN' })
+        .expect(201);
+      return (res.body as { id: string }).id;
+    }
+
+    /** A user who holds `roles` in `orgId`. */
+    async function member(orgId: string, ...roles: Role[]): Promise<RegisteredUser> {
+      const u = await registerUser(app);
+      for (const role of roles) await addMember(u.user.id, orgId, role);
+      return u;
+    }
+
+    const membersOf = async (u: RegisteredUser, orgId = org): Promise<MemberBody[]> =>
+      (
+        await http()
+          .get(`/v1/orgs/${orgId}/members`)
+          .set(...bearer(u.accessToken))
+          .expect(200)
+      ).body as MemberBody[];
+
+    const setTeams = (u: RegisteredUser, userId: string, teamIds: unknown, orgId = org) =>
+      http()
+        .put(`/v1/orgs/${orgId}/members/${userId}/teams`)
+        .set(...bearer(u.accessToken))
+        .send({ teamIds });
+
+    const removeRole = (u: RegisteredUser, userId: string, role: string, orgId = org) =>
+      http()
+        .delete(`/v1/orgs/${orgId}/members/${userId}/roles/${role}`)
+        .set(...bearer(u.accessToken));
+
+    const linksOf = async (userId: string, organisationId = org): Promise<string[]> =>
+      (await db.teamAssignment.findMany({ where: { userId, organisationId } }))
+        .map((l) => l.teamId)
+        .sort();
+
+    const audits = (action: string, entityId: string, organisationId = org) =>
+      db.auditLog.findMany({ where: { organisationId, action, entityId } });
+
+    beforeAll(async () => {
+      owner = await registerUser(app);
+      org = (await createOrg(owner)).id;
+      const stranger = await registerUser(app);
+      foreignTeam = await newTeam((await createOrg(stranger)).id, stranger, 'Foreign FC');
+    });
+
+    it('lists each member once, with roles, teams and email, to those who invite', async () => {
+      const league = (await createOrg(owner)).id;
+      const team = await newTeam(league, owner, 'Listed FC');
+      const both = await member(league, 'TEAM_MANAGER', 'TEAM_SCORER');
+      await setTeams(owner, both.user.id, [team], league).expect(200);
+
+      const list = await membersOf(owner, league);
+      expect(list).toHaveLength(2);
+      expect(list.find((m) => m.userId === owner.user.id)).toEqual({
+        userId: owner.user.id,
+        displayName: 'Test User',
+        email: owner.user.email,
+        roles: ['OWNER'],
+        teamIds: [],
+      });
+      const listed = list.find((m) => m.userId === both.user.id);
+      expect(listed).toEqual({
+        userId: both.user.id,
+        displayName: 'Test User',
+        email: both.user.email,
+        roles: ['TEAM_MANAGER', 'TEAM_SCORER'],
+        teamIds: [team],
+      });
+
+      for (const role of ['TEAM_MANAGER', 'TEAM_SCORER', 'SCORER', 'FAN'] as const) {
+        const u = await member(league, role);
+        const res = await http()
+          .get(`/v1/orgs/${league}/members`)
+          .set(...bearer(u.accessToken))
+          .expect(403);
+        expect(JSON.stringify(res.body)).not.toContain('@');
+        await setTeams(u, u.user.id, [team], league).expect(403);
+        await removeRole(u, u.user.id, role, league).expect(403);
+      }
+    });
+
+    it("replaces a member's teams, and tells the member which they are", async () => {
+      const [a, b] = [await newTeam(org, owner, 'Link A'), await newTeam(org, owner, 'Link B')];
+      const u = await member(org, 'TEAM_SCORER');
+      const set = await setTeams(owner, u.user.id, [a, a]).expect(200);
+      expect(set.body).toMatchObject({ userId: u.user.id, teamIds: [a] });
+      await setTeams(owner, u.user.id, [b]).expect(200);
+      expect(await linksOf(u.user.id)).toEqual([b]);
+
+      const orgs = await http()
+        .get('/v1/orgs')
+        .set(...bearer(u.accessToken))
+        .expect(200);
+      expect(orgs.body).toMatchObject([{ id: org, roles: ['TEAM_SCORER'], teamIds: [b] }]);
+
+      await setTeams(owner, u.user.id, []).expect(200);
+      expect(await linksOf(u.user.id)).toEqual([]);
+      expect((await audits('member.teams', u.user.id)).length).toBe(3);
+    });
+
+    it('a team of another organisation is refused', async () => {
+      const u = await member(org, 'TEAM_SCORER');
+      const own = await newTeam(org, owner, 'Own FC');
+      for (const id of [foreignTeam, 'missing', "' OR 1=1 --"]) {
+        const res = await setTeams(owner, u.user.id, [own, id]).expect(404);
+        expect(res.body).toEqual({ message: 'teams.notFound' });
+        const invited = await invite(owner, org, uniqueEmail(), 'TEAM_SCORER', 404, [id]);
+        expect(invited.body).toEqual({ message: 'teams.notFound' });
+      }
+      expect(await linksOf(u.user.id)).toEqual([]);
+    });
+
+    it('an archived team stays linked but cannot be newly linked', async () => {
+      const old = await newTeam(org, owner, 'Old FC');
+      const linked = await member(org, 'TEAM_MANAGER');
+      const late = await member(org, 'TEAM_MANAGER');
+      await setTeams(owner, linked.user.id, [old]).expect(200);
+      await http()
+        .post(`/v1/orgs/${org}/teams/${old}/archive`)
+        .set(...bearer(owner.accessToken))
+        .expect(200);
+      await setTeams(owner, linked.user.id, [old]).expect(200);
+      expect(await linksOf(linked.user.id)).toEqual([old]);
+      const res = await setTeams(owner, late.user.id, [old]).expect(400);
+      expect(res.body).toEqual({ message: 'teams.archived' });
+      const invited = await invite(owner, org, uniqueEmail(), 'TEAM_MANAGER', 400, [old]);
+      expect(invited.body).toEqual({ message: 'teams.archived' });
+    });
+
+    it('links only members with a team role; anyone else is not found', async () => {
+      const team = await newTeam(org, owner, 'Role FC');
+      const fan = await member(org, 'FAN', 'SCORER');
+      const res = await setTeams(owner, fan.user.id, [team]).expect(400);
+      expect(res.body).toEqual({ message: 'members.noTeamRole' });
+      const outsider = await registerUser(app);
+      for (const id of [outsider.user.id, 'missing', "' OR 1=1 --"]) {
+        const missing = await setTeams(owner, encodeURIComponent(id), [team]).expect(404);
+        expect(missing.body).toEqual({ message: 'members.notFound' });
+      }
+      for (const bad of [undefined, null, 'x', [5], Array.from({ length: 65 }, () => team)]) {
+        await setTeams(owner, fan.user.id, bad).expect(400);
+      }
+    });
+
+    it('an invitation with teams links them on acceptance', async () => {
+      const [a, b] = [await newTeam(org, owner, 'Inv A'), await newTeam(org, owner, 'Inv B')];
+      const closing = await newTeam(org, owner, 'Inv closing');
+      const email = uniqueEmail('teams');
+      await invite(owner, org, email, 'TEAM_SCORER', 201, [a, b, b, closing]);
+      const token = await inviteTokenFor(email, config.WEB_ORIGIN);
+      const invitee = await registerUser(app, email);
+      expect(await linksOf(invitee.user.id)).toEqual([]);
+      // Archived while the invitation was on its way: not linked any more.
+      await http()
+        .post(`/v1/orgs/${org}/teams/${closing}/archive`)
+        .set(...bearer(owner.accessToken))
+        .expect(200);
+      await accept(token, invitee).expect(200);
+      expect(await linksOf(invitee.user.id)).toEqual([a, b].sort());
+      const me = (await membersOf(owner)).find((m) => m.userId === invitee.user.id);
+      expect(me).toMatchObject({ roles: ['TEAM_SCORER'], email });
+      expect([...(me?.teamIds ?? [])].sort()).toEqual([a, b].sort());
+      await accept(token, invitee).expect(410);
+
+      // A second invitation adds to the links that are there.
+      const c = await newTeam(org, owner, 'Inv C');
+      await invite(owner, org, email, 'TEAM_SCORER', 201, [a, c]);
+      await accept(await inviteTokenFor(email, config.WEB_ORIGIN), invitee).expect(200);
+      expect(await linksOf(invitee.user.id)).toEqual([a, b, c].sort());
+    });
+
+    it('teams on an invitation for any other role are refused', async () => {
+      const team = await newTeam(org, owner, 'Other role FC');
+      for (const role of ['LEAGUE_ADMIN', 'SCORER', 'REFEREE', 'PLAYER', 'FAN'] as const) {
+        const res = await invite(owner, org, uniqueEmail(), role, 400, [team]);
+        expect(res.body).toEqual({ message: 'orgs.teamsNotForRole' });
+      }
+      await invite(owner, org, uniqueEmail(), 'FAN', 201, []);
+      await invite(owner, org, uniqueEmail(), 'TEAM_MANAGER', 201);
+    });
+
+    it('removing the last team role also removes the links', async () => {
+      const team = await newTeam(org, owner, 'Leaving FC');
+      const u = await member(org, 'TEAM_MANAGER', 'TEAM_SCORER', 'FAN');
+      await setTeams(owner, u.user.id, [team]).expect(200);
+      await removeRole(owner, u.user.id, 'TEAM_MANAGER').expect(204);
+      expect(await linksOf(u.user.id)).toEqual([team]);
+      await removeRole(owner, u.user.id, 'TEAM_SCORER').expect(204);
+      expect(await linksOf(u.user.id)).toEqual([]);
+      expect((await membersOf(owner)).find((m) => m.userId === u.user.id)?.roles).toEqual(['FAN']);
+      expect((await audits('member.removeRole', u.user.id)).map((a) => a.data)).toEqual(
+        expect.arrayContaining([
+          { role: 'TEAM_MANAGER', invitationsCancelled: 0 },
+          { role: 'TEAM_SCORER', invitationsCancelled: 0 },
+        ]),
+      );
+
+      // Gone already, never held, not a role, not a member.
+      for (const role of ['TEAM_SCORER', 'SCORER', 'GOD']) {
+        const res = await removeRole(owner, u.user.id, role).expect(404);
+        expect(res.body).toEqual({ message: 'members.roleNotFound' });
+      }
+      const outsider = await registerUser(app);
+      const res = await removeRole(owner, outsider.user.id, 'FAN').expect(404);
+      expect(res.body).toEqual({ message: 'members.notFound' });
+    });
+
+    it('the last role takes the member out of the organisation', async () => {
+      const u = await member(org, 'FAN');
+      await removeRole(owner, u.user.id, 'FAN').expect(204);
+      await http()
+        .get(`/v1/orgs/${org}`)
+        .set(...bearer(u.accessToken))
+        .expect(404);
+    });
+
+    it('the last owner cannot lose the role', async () => {
+      const league = (await createOrg(owner)).id;
+      const res = await removeRole(owner, owner.user.id, 'OWNER', league).expect(409);
+      expect(res.body).toEqual({ message: 'members.lastOwner' });
+      // Two owners who remove each other at once: one of them stays.
+      for (let round = 0; round < 5; round++) {
+        const other = await member(league, 'OWNER');
+        const [mine, theirs] = await Promise.all([
+          removeRole(owner, other.user.id, 'OWNER', league),
+          removeRole(other, owner.user.id, 'OWNER', league),
+        ]);
+        const owners = await db.membership.findMany({
+          where: { organisationId: league, role: 'OWNER' },
+        });
+        expect(owners).toHaveLength(1);
+        expect([mine.status, theirs.status]).toContain(204);
+        await db.membership.deleteMany({ where: { organisationId: league } });
+        await addMember(owner.user.id, league, 'OWNER');
+      }
+    });
+
+    it('nobody removes a role above their own', async () => {
+      const admin = await member(org, 'LEAGUE_ADMIN');
+      const peer = await member(org, 'LEAGUE_ADMIN');
+      const res = await removeRole(admin, owner.user.id, 'OWNER').expect(403);
+      expect(res.body).toEqual({ message: 'members.roleAboveYours' });
+      await removeRole(admin, peer.user.id, 'LEAGUE_ADMIN').expect(204);
+      expect((await membersOf(owner)).find((m) => m.userId === owner.user.id)?.roles).toEqual([
+        'OWNER',
+      ]);
+    });
+
+    describe('invitations that were never used', () => {
+      /** Invites and gives the token of this invitation, not of an earlier one. */
+      async function sendInvite(
+        email: string,
+        role: Role,
+        { teamIds, orgId = org, by = owner }: Partial<SendOptions> = {},
+      ): Promise<string> {
+        await clearMailpit();
+        await invite(by, orgId, email, role, 201, teamIds);
+        return inviteTokenFor(email, config.WEB_ORIGIN);
+      }
+      interface SendOptions {
+        teamIds: string[];
+        orgId: string;
+        by: RegisteredUser;
+      }
+
+      const rolesOf = async (userId: string, organisationId = org): Promise<Role[]> =>
+        (await db.membership.findMany({ where: { userId, organisationId } }))
+          .map((m) => m.role)
+          .sort();
+
+      const refused = async (token: string, u: RegisteredUser) => {
+        const res = await accept(token, u).expect(404);
+        expect(res.body).toEqual({ message: 'invitations.notFound' });
+      };
+
+      it('a second invitation does not bring back a role that was removed', async () => {
+        const team = await newTeam(org, owner, 'Twice FC');
+        const u = await registerUser(app);
+        const used = await sendInvite(u.user.email, 'TEAM_SCORER', { teamIds: [team] });
+        const spare = await sendInvite(u.user.email, 'TEAM_SCORER', { teamIds: [team] });
+        await accept(used, u).expect(200);
+        await removeRole(owner, u.user.id, 'TEAM_SCORER').expect(204);
+
+        await refused(spare, u);
+        expect(await rolesOf(u.user.id)).toEqual([]);
+        expect(await linksOf(u.user.id)).toEqual([]);
+        // The one that was used is still on record.
+        await accept(used, u).expect(410);
+        const [entry] = await audits('member.removeRole', u.user.id);
+        expect(entry?.data).toEqual({ role: 'TEAM_SCORER', invitationsCancelled: 1 });
+
+        // Whoever is invited anew can come back.
+        await accept(await sendInvite(u.user.email, 'FAN'), u).expect(200);
+        expect(await rolesOf(u.user.id)).toEqual(['FAN']);
+      });
+
+      it('an admin who invited their own address stays out once removed', async () => {
+        const admin = await member(org, 'LEAGUE_ADMIN');
+        const same = await sendInvite(admin.user.email, 'LEAGUE_ADMIN', { by: admin });
+        const other = await sendInvite(admin.user.email.toUpperCase(), 'SCORER', { by: admin });
+        await removeRole(owner, admin.user.id, 'LEAGUE_ADMIN').expect(204);
+        await refused(same, admin);
+        await refused(other, admin);
+        expect(await rolesOf(admin.user.id)).toEqual([]);
+        const [entry] = await audits('member.removeRole', admin.user.id);
+        expect(entry?.data).toEqual({ role: 'LEAGUE_ADMIN', invitationsCancelled: 2 });
+      });
+
+      it('an older invitation does not bring back a team that was unlinked', async () => {
+        const kept = await newTeam(org, owner, 'Kept FC');
+        const gone = await newTeam(org, owner, 'Gone FC');
+        const u = await member(org, 'TEAM_SCORER');
+        const older = await sendInvite(u.user.email, 'TEAM_MANAGER', { teamIds: [gone, kept] });
+        await setTeams(owner, u.user.id, [gone, kept]).expect(200);
+        await setTeams(owner, u.user.id, [kept]).expect(200);
+        await setTeams(owner, u.user.id, []).expect(200);
+        await setTeams(owner, u.user.id, [kept]).expect(200);
+
+        await accept(older, u).expect(200);
+        expect(await rolesOf(u.user.id)).toEqual(['TEAM_MANAGER', 'TEAM_SCORER']);
+        expect(await linksOf(u.user.id)).toEqual([kept]);
+        const changed = (await audits('member.teams', u.user.id)).map(
+          (a) => (a.data as { invitationsChanged: number }).invitationsChanged,
+        );
+        expect(changed.sort()).toEqual([0, 0, 1, 1]);
+      });
+
+      it("leaves another person's invitation and another organisation's alone", async () => {
+        const team = await newTeam(org, owner, 'Bystander FC');
+        const league = (await createOrg(owner)).id;
+        const elsewhere = await newTeam(league, owner, 'Elsewhere FC');
+        const u = await member(org, 'TEAM_SCORER');
+        const other = await registerUser(app);
+        const others = await sendInvite(other.user.email, 'TEAM_SCORER', { teamIds: [team] });
+        const foreign = await sendInvite(u.user.email, 'TEAM_SCORER', {
+          teamIds: [elsewhere],
+          orgId: league,
+        });
+        await setTeams(owner, u.user.id, []).expect(200);
+        await removeRole(owner, u.user.id, 'TEAM_SCORER').expect(204);
+        await accept(others, other).expect(200);
+        expect(await linksOf(other.user.id)).toEqual([team]);
+        await accept(foreign, u).expect(200);
+        expect(await linksOf(u.user.id, league)).toEqual([elsewhere]);
+      });
+
+      it('accepting while a role is removed ends as one of the two orders', async () => {
+        const team = await newTeam(org, owner, 'Race FC');
+        for (let round = 0; round < 8; round++) {
+          const u = await member(org, 'FAN');
+          const token = await sendInvite(u.user.email, 'TEAM_SCORER', { teamIds: [team] });
+          const [accepted, removed] = await Promise.all([
+            accept(token, u),
+            removeRole(owner, u.user.id, 'FAN'),
+          ]);
+          expect(removed.status).toBe(204);
+          expect([200, 404]).toContain(accepted.status);
+          const came = accepted.status === 200;
+          expect(await rolesOf(u.user.id)).toEqual(came ? ['TEAM_SCORER'] : []);
+          expect(await linksOf(u.user.id)).toEqual(came ? [team] : []);
+        }
+      });
+
+      it('accepting waits for a change to the members, and goes by what it left', async () => {
+        const team = await newTeam(org, owner, 'Waiting FC');
+        /** Accepts while another transaction holds the members' lock and changes the invitation. */
+        async function acceptDuring(change: 'delete' | 'unlink') {
+          const u = await registerUser(app);
+          const token = await sendInvite(u.user.email, 'TEAM_SCORER', { teamIds: [team] });
+          const where = { organisationId: org, email: u.user.email };
+          let answer: Promise<request.Response> | undefined;
+          await db.$transaction(async (tx) => {
+            await tx.organisation.update({ where: { id: org }, data: { updatedAt: new Date() } });
+            answer = accept(token, u).then((res) => res);
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            if (change === 'delete') await tx.invitation.deleteMany({ where });
+            else await tx.invitation.updateMany({ where, data: { teamIds: [] } });
+          });
+          return { u, res: await answer! };
+        }
+
+        const deleted = await acceptDuring('delete');
+        expect(deleted.res.status).toBe(404);
+        expect(deleted.res.body).toEqual({ message: 'invitations.notFound' });
+        expect(await rolesOf(deleted.u.user.id)).toEqual([]);
+
+        const unlinked = await acceptDuring('unlink');
+        expect(unlinked.res.status).toBe(200);
+        expect(await rolesOf(unlinked.u.user.id)).toEqual(['TEAM_SCORER']);
+        expect(await linksOf(unlinked.u.user.id)).toEqual([]);
+      });
+    });
+
+    it('a team that is deleted takes its links with it', async () => {
+      const team = await newTeam(org, owner, 'Deleted FC');
+      const u = await member(org, 'TEAM_SCORER');
+      await setTeams(owner, u.user.id, [team]).expect(200);
+      await db.team.delete({ where: { id: team } });
+      expect(await linksOf(u.user.id)).toEqual([]);
+    });
+  });
+
   describe('invitation email failure', () => {
     let brokenApp: INestApplication;
 
@@ -619,6 +1040,22 @@ describe('Organisations & invitations', () => {
       expect(
         await db.auditLog.count({ where: { organisationId: org.id, action: 'invitation.create' } }),
       ).toBe(0);
+    });
+
+    it('returns 502 too when the invitation was cancelled while it was being sent', async () => {
+      const owner = await registerUser(app);
+      const org = await createOrg(owner);
+      const email = uniqueEmail();
+      jest.spyOn(brokenApp.get(MailService), 'send').mockImplementationOnce(async () => {
+        await db.invitation.deleteMany({ where: { organisationId: org.id, email } });
+        throw new Error('no answer');
+      });
+      const res = await request(brokenApp.getHttpServer())
+        .post(`/v1/orgs/${org.id}/invitations`)
+        .set(...bearer(owner.accessToken))
+        .send({ email, role: 'FAN' })
+        .expect(502);
+      expect(res.body).toEqual({ message: 'orgs.inviteEmailFailed' });
     });
   });
 });

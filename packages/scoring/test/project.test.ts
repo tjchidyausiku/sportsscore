@@ -480,7 +480,7 @@ describe('project: the finish', () => {
   it('a sign-off that the server would refuse is not shown', () => {
     const odd = [
       { role: 'REFEREE', name: '  ' },
-      { role: 'REFEREE', name: 'x'.repeat(81) },
+      { role: 'REFEREE', name: 'x'.repeat(121) },
       { role: 'REFEREE' },
       { role: 'COACH', name: 'C One' },
       { role: 'REFEREE', name: 'R\u0000One' },
@@ -538,8 +538,8 @@ describe('project: the finish', () => {
 });
 
 it('a name to sign with is what the server takes', () => {
-  for (const name of ['Tariro', ' Rudo Moyo ', 'x'.repeat(80)])
+  for (const name of ['Tariro', ' Rudo Moyo ', 'x'.repeat(120)])
     expect(isSignOffName(name)).toBe(true);
-  for (const name of ['', '   ', 'x'.repeat(81), 'A\u0007B'])
+  for (const name of ['', '   ', 'x'.repeat(121), 'A\u0007B'])
     expect(isSignOffName(name)).toBe(false);
 });

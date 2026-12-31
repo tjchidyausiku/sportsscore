@@ -73,8 +73,8 @@ export class MatchStateService {
   }
 
   /**
-   * Stops the clock, keeping the time it ran, and releases the phone that holds
-   * the match. Call it after `touchState`, which makes sure there is a row.
+   * Stops the clock, keeping the time it ran, and releases the phone that runs
+   * it. The sides keep theirs. Call it after `touchState`, which makes sure there is a row.
    * `stoppedAt` is for a stop that is reported late; one in the future counts as now.
    */
   async stopClock(tx: TenantTx, fixtureId: string, stoppedAt = new Date()): Promise<void> {
@@ -98,6 +98,40 @@ export class MatchStateService {
     });
   }
 
+  /** Nobody runs the clock of a match that is over. Its time stays as it is. */
+  async releaseClock(tx: TenantTx, ctx: ClubCtx, fixtureId: string): Promise<void> {
+    const { count } = await tx.matchState.updateMany({
+      where: { fixtureId, deviceId: { not: null } },
+      data: { deviceId: null, scorerUserId: null },
+    });
+    if (count > 0) await this.touchState(tx, ctx, fixtureId);
+  }
+
+  /**
+   * The result is what it should be, or is gone: nothing is left to be made again. `same`: it has
+   * the score that it had, so a change of it is still to be told. See `tellsCorrection`.
+   */
+  async settleResult(tx: TenantTx, fixtureId: string, { same = false } = {}): Promise<void> {
+    await tx.matchState.update({
+      where: { fixtureId },
+      data: {
+        ...{ resultStale: false, resultProblem: null },
+        ...(same ? {} : { tellCorrection: false }),
+      },
+    });
+  }
+
+  /**
+   * The match goes on, so no team has entered everything any more. With `since`, only what was
+   * said before that: a phone may report late that a period began.
+   */
+  async goesOn(tx: TenantTx, fixtureId: string, since?: Date): Promise<void> {
+    await tx.matchSeat.updateMany({
+      where: { fixtureId, ...(since ? { doneAt: { lt: since } } : {}) },
+      data: { doneAt: null },
+    });
+  }
+
   /** Puts the match back to not started, unless it has events that give its time a meaning. */
   async resetClockIfNoEvents(tx: TenantTx, fixtureId: string): Promise<void> {
     const events = await tx.matchEvent.count({ where: { fixtureId, voidedAt: null } });
@@ -109,7 +143,12 @@ export class MatchStateService {
   }
 }
 
-/** A sign-off agrees to the match as it was, so whatever changes the match removes them. */
-export async function clearSignOffs(tx: TenantTx, fixtureId: string): Promise<void> {
-  await tx.matchSignOff.deleteMany({ where: { fixtureId } });
+/** The entries have changed since the result was made from them, and it may be made again. */
+export async function isStale(tx: TenantTx, fixtureId: string): Promise<boolean> {
+  const state = await tx.matchState.findUnique({
+    where: { fixtureId },
+    select: { resultStale: true, resultProblem: true },
+  });
+  // With a problem, only a change of the entries can help.
+  return state !== null && state.resultStale && state.resultProblem === null;
 }

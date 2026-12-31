@@ -55,6 +55,9 @@ test('an admin builds a workspace: venue, teams, player, search; a scorer sees i
     'Players',
     'Venues',
     'Competitions',
+    'Officials',
+    'Results to confirm',
+    'People',
     'Website',
   ]);
 

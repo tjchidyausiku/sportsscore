@@ -1,9 +1,12 @@
 import { readFileSync } from 'node:fs';
 import type {
+  EventRef,
   EventView,
+  MatchFlag,
   ScoringOp,
   ScoringPack,
   ScoringState,
+  SideKey,
   SideResult,
   SyncOpResult,
 } from '@ss/sdk';
@@ -31,7 +34,14 @@ export function stateOf(fields: Partial<ScoringState> = {}): ScoringState {
     awayScore: 0,
     resultSource: null,
     officialScore: null,
-    holder: null,
+    resultStale: false,
+    resultProblem: null,
+    recordHash: null,
+    verification: null,
+    refereeMustSign: false,
+    seats: [],
+    clockPhone: null,
+    twoTeam: false,
     lineups: {
       home: [
         { playerId: 'h1', starter: true, shirtNumber: 1, position: null },
@@ -42,6 +52,7 @@ export function stateOf(fields: Partial<ScoringState> = {}): ScoringState {
     },
     events: [],
     signOffs: [],
+    flags: [],
     ...fields,
   };
 }
@@ -72,6 +83,12 @@ export function packOf(
     },
     timezone: 'Africa/Harare',
     squads: { home: [], away: [] },
+    mySides: ['home', 'away'],
+    teamSides: [],
+    everyTeam: true,
+    byCode: false,
+    orgName: 'Harare League',
+    officials: [],
     state: stateOf(state),
   };
 }
@@ -105,6 +122,35 @@ export const goal = (minute = 1, fields: object = {}): NewOp => ({
   clockMs: minute * MINUTE,
   ...fields,
 });
+
+/** The home team disagrees with an entry, or misses one. */
+export const flag = (about: EventRef, fields: object = {}): NewOp => ({
+  kind: 'flag',
+  side: 'home',
+  about,
+  ...fields,
+});
+export const missing = (fields: object = {}): NewOp => ({
+  kind: 'flag',
+  side: 'home',
+  missing: { type: 'goal', period: 1, clockMs: 5 * MINUTE },
+  ...fields,
+});
+
+export function flagOf(n: number, fields: Partial<MatchFlag> = {}): MatchFlag {
+  return {
+    id: `flag-${n}`,
+    opId: `flag-op-${n}`,
+    bySide: 'home',
+    about: null,
+    missing: null,
+    note: null,
+    outcome: 'open',
+    decidedBy: null,
+    decidedAt: null,
+    ...fields,
+  };
+}
 
 export const clock = (fields: object = {}): NewOp => ({
   kind: 'clock',
@@ -150,19 +196,35 @@ export interface Recording {
     results: SyncOpResult[];
     state: ScoringState;
   }[];
-  result: {
-    home: SideResult;
-    away: SideResult;
-    players: {
-      playerId: string;
-      position: string | null;
-      minutesPlayed: number;
-      stats: Record<string, number>;
-    }[];
-  };
+  result: RecordedResult;
+}
+interface RecordedResult {
+  home: SideResult;
+  away: SideResult;
+  players: {
+    playerId: string;
+    position: string | null;
+    minutesPlayed: number;
+    stats: Record<string, number>;
+  }[];
 }
 
-export const readRecording = (sport: string): Recording =>
-  JSON.parse(
-    readFileSync(new URL(`./recordings/${sport}.json`, import.meta.url), 'utf8'),
-  ) as Recording;
+/** A match in which each team records its own side, as the server had it in two orders. */
+export interface TwoPhoneRecording {
+  sport: string;
+  phoneAheadMs: Record<SideKey, number>;
+  /** What each phone gets before the match. */
+  packs: Record<SideKey, ScoringPack>;
+  batches: { phone: SideKey; ops: ScoringOp[] }[];
+  orders: {
+    name: string;
+    /** `batch` is an index of `batches`. */
+    sent: { batch: number; sentAt: number; results: SyncOpResult[]; state: ScoringState }[];
+    result: RecordedResult;
+  }[];
+}
+
+const read = (name: string): unknown =>
+  JSON.parse(readFileSync(new URL(`./recordings/${name}.json`, import.meta.url), 'utf8'));
+export const readRecording = (sport: string) => read(sport) as Recording;
+export const readTwoPhones = (sport: string) => read(`${sport}-two-phones`) as TwoPhoneRecording;

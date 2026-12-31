@@ -100,6 +100,8 @@ export interface PublicLive {
   asOf: string;
 }
 
+export type PublicVerification = 'provisional' | 'confirmed';
+
 export interface PublicFixture {
   id: string;
   divisionId: string;
@@ -120,6 +122,12 @@ export interface PublicFixture {
   status: FixtureStatus;
   homeResult: SideResult | null;
   awayResult: SideResult | null;
+  /**
+   * `provisional`: the result still has to be confirmed. `confirmed`: it is. Null when nobody
+   * has to confirm it, and without a result. An answer from before this field was added does
+   * not have it, and a value may be added: read it with `verificationOf`.
+   */
+  verification: PublicVerification | null;
   /** Only while `status` is LIVE. */
   live: PublicLive | null;
   /**
@@ -127,6 +135,15 @@ export interface PublicFixture {
    * of a lower revision. A new kickoff or venue does not raise it.
    */
   revision: number;
+}
+
+/**
+ * What a match says of its result, also when the answer was stored before there was such a
+ * field, or comes from an API that has more values than this. Null means: say nothing.
+ */
+export function verificationOf(fixture: { verification?: unknown }): PublicVerification | null {
+  const { verification } = fixture;
+  return verification === 'provisional' || verification === 'confirmed' ? verification : null;
 }
 
 export interface PublicFixturesQuery {
@@ -186,6 +203,8 @@ export interface PublicStandings {
   /** null until the table has been computed once. */
   tables: StandingsTables | null;
   computedAt: string | null;
+  /** A provisional result counts in the table. An answer from before this was added has none. */
+  includesProvisional: boolean;
   teams: PublicTeamRef[];
   /** Point changes made by the organisers, already part of the overall table. */
   adjustments: { teamId: string; column: string; delta: number }[];

@@ -2,7 +2,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { WorkspaceNav, type NavItem } from '@/components/WorkspaceNav';
 import { localeParams } from '@/lib/i18n';
-import { loadOrg } from '@/lib/workspace';
+import { canManage, canSeePeople, loadOrg } from '@/lib/workspace';
 
 export default async function OrgWorkspaceLayout({
   children,
@@ -25,6 +25,13 @@ export default async function OrgWorkspaceLayout({
       // Seasons, divisions and fixtures are reached through a competition.
       also: [`${base}/seasons`, `${base}/divisions`, `${base}/fixtures`],
     },
+    ...(canManage(org.roles)
+      ? [
+          { key: 'officials', href: `${base}/officials` },
+          { key: 'waiting', href: `${base}/waiting` },
+        ]
+      : []),
+    ...(canSeePeople(org.roles) ? [{ key: 'people', href: `${base}/people` }] : []),
     { key: 'website', href: `${base}/site` },
   ].map((item) => ({ ...item, label: t(`workspace.nav.${item.key}`) }));
 

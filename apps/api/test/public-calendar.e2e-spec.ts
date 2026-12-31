@@ -182,6 +182,8 @@ describe('Public calendar feeds', () => {
     await add(5, 'POSTPONED');
     await add(6, 'CANCELLED');
     await add(7, 'ABANDONED');
+    await add(8, 'COMPLETED', { ...result, verification: 'provisional' });
+    await add(9, 'COMPLETED', { ...result, verification: 'league' });
     expect(events(await read()).map((e) => [e.SUMMARY, e.STATUS])).toEqual([
       ['Home FC v Away FC', 'CONFIRMED'],
       ['Home FC v Away FC', 'CONFIRMED'],
@@ -190,6 +192,8 @@ describe('Public calendar feeds', () => {
       ['Postponed: Home FC v Away FC', 'TENTATIVE'],
       ['Home FC v Away FC', 'CANCELLED'],
       ['Home FC v Away FC', 'CANCELLED'],
+      ['Home FC 2–1 Away FC (provisional)', 'CONFIRMED'],
+      ['Home FC 2–1 Away FC', 'CONFIRMED'],
     ]);
   });
 

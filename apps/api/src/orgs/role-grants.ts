@@ -16,13 +16,14 @@ const RANK: Record<Role, number> = {
   LEAGUE_ADMIN: 2,
   CLUB_ADMIN: 1,
   TEAM_MANAGER: 0,
+  TEAM_SCORER: 0,
   SCORER: 0,
   REFEREE: 0,
   PLAYER: 0,
   FAN: 0,
 };
 
-/** Whether someone holding `held` in an org may invite a user as `role`. */
+/** Whether someone holding `held` in an org may invite a user as `role`, or take that role away. */
 export function canGrantRole(held: readonly Role[], role: Role): boolean {
   if (!held.some((r) => (INVITER_ROLES as readonly Role[]).includes(r))) return false;
   const top = Math.max(...held.map((r) => RANK[r]));
@@ -57,3 +58,15 @@ export const LINEUP_ROLES = [
   'TEAM_MANAGER',
   'SCORER',
 ] as const satisfies readonly Role[];
+
+/** Roles that act only for the teams they are linked to: see `team-access.ts`. */
+export const TEAM_ROLES = ['TEAM_MANAGER', 'TEAM_SCORER'] as const satisfies readonly Role[];
+
+/**
+ * Roles that record a match, a team role for its own side only. TEAM_SCORER is not in
+ * LINEUP_ROLES: it edits no squads and sees no dates of birth.
+ */
+export const SCORING_ROLES = [...LINEUP_ROLES, 'TEAM_SCORER'] as const satisfies readonly Role[];
+
+/** Roles that may make match codes, a team manager for linked teams only: see `codeAccessOf`. */
+export const CODE_ROLES = [...ADMIN_ROLES, 'TEAM_MANAGER'] as const satisfies readonly Role[];

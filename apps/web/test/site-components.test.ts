@@ -1,10 +1,11 @@
 import { createTranslator } from '@ss/i18n';
-import type { PublicStandings, PublicTimelineEvent } from '@ss/sdk';
+import type { PublicFixture, PublicStandings, PublicTimelineEvent } from '@ss/sdk';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { FixtureList } from '../components/site/FixtureList';
 import { Lineups } from '../components/site/Lineups';
+import { MatchStatus } from '../components/site/MatchStatus';
 import { StandingsTable } from '../components/site/StandingsTable';
 import { Timeline } from '../components/site/Timeline';
 import { fixture, team } from './site-fixtures';
@@ -161,6 +162,48 @@ describe('FixtureList', () => {
     expect(done).not.toMatch(/Awaiting|Completed/);
   });
 
+  const done = {
+    ...{ status: 'COMPLETED' as const, homeResult: { score: 2 }, awayResult: { score: 0 } },
+  };
+
+  it('a list says "Provisional" in words, with the status for screen readers, and no other word', () => {
+    expect(show({ ...done, verification: 'provisional' })).toContain(
+      '· 00:30 Full time, Provisional D Dynamos 2',
+    );
+    for (const verification of ['confirmed', null] as const) {
+      expect(show({ ...done, verification })).toContain('· 00:30 D Dynamos 2');
+    }
+  });
+
+  it('an old cached match without the field shows no label', () => {
+    const old: Partial<PublicFixture> = fixture(done);
+    delete old.verification;
+    const later = { ...old, verification: 'appealed' };
+    for (const match of [old, later] as unknown as PublicFixture[]) {
+      for (const detailed of [true, false]) {
+        const props = { fixture: match, detailed, t };
+        expect(renderToStaticMarkup(createElement(MatchStatus, props))).toBe('');
+      }
+    }
+  });
+
+  it('the page of a match says both words next to "Full time", in one neutral look', () => {
+    const status = (verification: PublicFixture['verification']) =>
+      renderToStaticMarkup(
+        createElement(MatchStatus, {
+          fixture: fixture({ ...done, verification }),
+          detailed: true,
+          t,
+        }),
+      );
+    expect(text(status('provisional'))).toBe('Full time · Provisional');
+    expect(text(status('confirmed'))).toBe('Full time · Confirmed');
+    expect(status(null)).toBe('');
+    // Colour carries none of it.
+    const look = (html: string) => /class="([^"]*)"/.exec(html)?.[1];
+    expect(look(status('provisional'))).toBe(look(status('confirmed')));
+  });
+
   it.each(['CANCELLED', 'ABANDONED', 'POSTPONED'] as const)(
     'awaits no result of a match that is %s, even after kickoff',
     (status) => {
@@ -200,6 +243,7 @@ describe('StandingsTable', () => {
       columns: ['P', 'F', 'PTS'].map(column),
       tables: { overall: rows, home: rows, away: rows },
       computedAt: null,
+      includesProvisional: false,
       teams: [team('h', 'Dynamos'), team('a', 'Highlanders')],
       adjustments: [],
       ...change,
@@ -230,6 +274,19 @@ describe('StandingsTable', () => {
   it('does not mention changes that cancel out, nor any in the home and away tables', () => {
     expect(text(html(change('PTS', 2, -2)))).not.toMatch(/added|deducted/);
     expect(text(html(change('PTS', -3), { view: 'home' }))).not.toContain('deducted');
+  });
+
+  it('says below it when provisional results count, and only then', () => {
+    const NOTE = 'Includes provisional results';
+    for (const compact of [true, false]) {
+      expect(text(html({ includesProvisional: true }, { compact }))).toMatch(
+        new RegExp(`Highlanders .*${NOTE}`),
+      );
+      expect(text(html({}, { compact }))).not.toContain(NOTE);
+      // An answer that was kept from before.
+      expect(text(html({ includesProvisional: undefined }, { compact }))).not.toContain(NOTE);
+    }
+    expect(text(html({ includesProvisional: true, tables: null }))).not.toContain(NOTE);
   });
 
   it('says so when there is no table yet', () => {

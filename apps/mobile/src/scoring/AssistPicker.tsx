@@ -24,7 +24,9 @@ export function AssistPicker(props: {
   const [error, setError] = useState<string | null>(null);
   const goal = findEvent(match, props.goal);
   const action = def.actions.find((a) => a.key === goal?.type);
-  if (!goal || !action) return <EventGone onClose={onClose} />;
+  if (!goal?.mine || !action) {
+    return <EventGone taken={view.seat.isTheirs(props.goal)} onClose={onClose} />;
+  }
 
   async function pick(secondaryPlayerId: string): Promise<void> {
     setError(null);

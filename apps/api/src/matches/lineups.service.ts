@@ -5,10 +5,13 @@ import { markIfAgeGroup } from '../club/age-group';
 import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, invalid, lockFixture, PLAYER_NOT_FOUND } from '../competitions/common';
 import { LivePublisher } from '../live/live-publisher.service';
+import { requireTeamAccess, teamAccessOf } from '../orgs/team-access';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import { sportDefinitionOfDivision, TEAM_NOT_IN_FIXTURE } from './common';
 import type { SetLineupDto } from './dto';
-import { clearSignOffs, MatchStateService } from './match-state.service';
+import { MatchStateService } from './match-state.service';
+import { ResultRenewalService } from './result-renewal.service';
+import { assertNotSettled, recordChanged } from './verification';
 
 export interface LineupView {
   fixtureId: string;
@@ -31,6 +34,7 @@ export class LineupsService {
     @Inject(SPORT_REGISTRY) private readonly registry: SportRegistry,
     private readonly states: MatchStateService,
     private readonly live: LivePublisher,
+    private readonly renewal: ResultRenewalService,
   ) {}
 
   async get(ctx: ClubCtx, fixtureId: string, teamId: string): Promise<LineupView> {
@@ -69,21 +73,27 @@ export class LineupsService {
     };
   }
 
-  /** Replaces one team's lineup. Runs under the fixture's row lock. */
+  /** Replaces one team's lineup. 403 for a team the caller may not act for. */
   async replace(
     ctx: ClubCtx,
     fixtureId: string,
     teamId: string,
     dto: SetLineupDto,
   ): Promise<LineupView> {
-    const lineup = await ctx.db.$transaction((tx) =>
-      this.replaceLineupIn(tx, ctx, fixtureId, teamId, dto.entries),
-    );
-    this.live.changed(ctx.orgId, fixtureId);
+    const lineup = await ctx.db.$transaction(async (tx) => {
+      await lockFixture(tx, fixtureId);
+      await requireTeamAccess(tx, ctx, teamId);
+      await assertNotSettled(tx, fixtureId, await teamAccessOf(tx, ctx.userId, ctx.roles));
+      return this.replaceLineupIn(tx, ctx, fixtureId, teamId, dto.entries);
+    });
+    if (!(await this.renewal.renew(ctx, fixtureId))) this.live.changed(ctx.orgId, fixtureId);
     return lineup;
   }
 
-  /** `replace` inside the caller's transaction. */
+  /**
+   * `replace` inside the caller's transaction, which must have locked the fixture and then
+   * checked that the caller may act for the team. A scoring phone may also cover for it.
+   */
   async replaceLineupIn(
     tx: TenantTx,
     ctx: ClubCtx,
@@ -91,7 +101,6 @@ export class LineupsService {
     teamId: string,
     entries: SetLineupDto['entries'],
   ): Promise<LineupView> {
-    await lockFixture(tx, fixtureId);
     const fixture = await tx.fixture.findUnique({
       where: { id: fixtureId },
       select: { divisionId: true, homeTeamId: true, awayTeamId: true },
@@ -139,7 +148,7 @@ export class LineupsService {
       if (prismaCode(err) === 'P2003') throw notFound(PLAYER_NOT_FOUND);
       throw err;
     }
-    await clearSignOffs(tx, fixtureId);
+    await recordChanged(tx, fixtureId);
     await this.states.touchState(tx, ctx, fixtureId);
     await audit(tx, ctx, 'lineup.replace', 'Fixture', fixtureId, {
       teamId,

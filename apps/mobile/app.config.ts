@@ -2,6 +2,7 @@ import type { ExpoConfig } from 'expo/config';
 import { version } from './package.json';
 
 const LOCAL_API = 'http://localhost:4000';
+const LOCAL_WEB = 'http://localhost:3000';
 
 /**
  * The API the app talks to. It is fixed when the app is built, and a phone in someone's hand
@@ -13,6 +14,17 @@ function apiUrl(): string {
   if (!url) throw new Error('EXPO_PUBLIC_API_URL must be set for a production build');
   if (!/^https:\/\//i.test(url)) {
     throw new Error('EXPO_PUBLIC_API_URL must be an https:// address in a production build');
+  }
+  return url;
+}
+
+/** The website, where accounts are made. Without it a production build only says so. */
+function webUrl(): string | null {
+  const url = process.env.EXPO_PUBLIC_WEB_URL?.trim().replace(/\/+$/, '');
+  if (process.env.APP_ENV !== 'production') return url || LOCAL_WEB;
+  if (!url) return null;
+  if (!/^https:\/\//i.test(url)) {
+    throw new Error('EXPO_PUBLIC_WEB_URL must be an https:// address in a production build');
   }
   return url;
 }
@@ -41,6 +53,7 @@ function allowsLocalhostHttp(): boolean {
 
 export default (): ExpoConfig => {
   const project = projectId();
+  const web = webUrl();
   const services = process.env.GOOGLE_SERVICES_FILE?.trim();
   return {
     name: 'SportsScore',
@@ -93,6 +106,10 @@ export default (): ExpoConfig => {
       ],
       ...(allowsLocalhostHttp() ? ['./plugins/with-localhost-http'] : []),
     ],
-    extra: { apiUrl: apiUrl(), ...(project && { eas: { projectId: project } }) },
+    extra: {
+      apiUrl: apiUrl(),
+      ...(web && { webUrl: web }),
+      ...(project && { eas: { projectId: project } }),
+    },
   };
 };

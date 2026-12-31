@@ -202,7 +202,10 @@ describe('the score tab', () => {
     await phoneOf();
     await open('/score');
     expect(await screen.findByText("You can't score matches yet")).toBeOnTheScreen();
-    expect(screen.getByText(/Ask an admin of Harare League/)).toBeOnTheScreen();
+    const [why] = screen.getAllByText(/Ask an admin of Harare League/);
+    expect(why?.props.children).toBe(
+      'Scorers, team scorers, team managers and admins can. Ask an admin of Harare League to add you as a scorer for your team, or join one match with a code.',
+    );
     expect(network.sent('GET /orgs/*/scoring/fixtures')).toEqual([]);
   });
 
@@ -218,12 +221,12 @@ describe('the score tab', () => {
     await open('/score');
     await screen.findByText(/Ngezi/);
     await press(/^Ngezi v Herentals/);
-    expect(await screen.findByRole('button', { name: 'Score this match' })).toBeOnTheScreen();
+    expect(await screen.findByRole('button', { name: 'Both teams' })).toBeOnTheScreen();
     await screen.unmount();
 
     network.down = true;
     await renderRouter('./app', { initialUrl: `/scoring/o1/${LATER.id}` });
-    expect(await screen.findByRole('button', { name: 'Score this match' })).toBeOnTheScreen();
+    expect(await screen.findByRole('button', { name: 'Both teams' })).toBeOnTheScreen();
   });
 
   it('says so when a match was never opened and there is no connection', async () => {
@@ -345,7 +348,7 @@ describe('the score tab, when things go wrong', () => {
     await act(async () => answer());
     await act(() => jest.advanceTimersByTimeAsync(100));
     expect(screen.queryByText('Ngezi')).toBeNull();
-    expect(saved().lists).toEqual({});
+    expect(saved().lists).not.toHaveProperty(ORG.id);
     expect(await (await boot()).store.packs(ME.id)).toEqual([]);
   });
 
@@ -486,6 +489,8 @@ it('makes the tab bar higher for large text', async () => {
 
 describe('signing out', () => {
   it('can be cancelled while it is sending, which stops that', async () => {
+    // The app tries again after a pause that is partly random: here always the same.
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0.5);
     await phoneOf(2);
     const SYNC = 'POST /orgs/*/scoring/fixtures/*/sync';
     const normal = network.routes.get(SYNC);
@@ -512,6 +517,7 @@ describe('signing out', () => {
     expect(screen.getByRole('button', { name: 'Log out' })).toBeEnabled();
     // That one, and then the app's own again.
     expect(network.sent(SYNC)).toHaveLength(before + 2);
+    random.mockRestore();
   });
 
   it('says so when the phone cannot look for unsent actions', async () => {

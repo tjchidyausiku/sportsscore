@@ -33,6 +33,8 @@ export const TENANT_MODELS = [
   'LineupEntry',
   'MatchEvent',
   'MatchState',
+  'MatchSeat',
+  'MatchFlag',
   'ScoringOp',
   'MatchSignOff',
   'PlayerMatchStat',
@@ -41,6 +43,11 @@ export const TENANT_MODELS = [
   'SiteSettings',
   'NewsPost',
   'Follow',
+  'TeamAssignment',
+  'Official',
+  'MatchOfficial',
+  'MatchJoinCode',
+  'MatchGrant',
 ] as const;
 export type TenantModel = (typeof TENANT_MODELS)[number];
 

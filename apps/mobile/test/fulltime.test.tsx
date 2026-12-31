@@ -1,7 +1,7 @@
 import type { NewOp } from '@ss/scoring';
 import type { ScoringOp } from '@ss/sdk';
 import { render } from '@testing-library/react-native';
-import { act, fireEvent, screen, within } from 'expo-router/testing-library';
+import { act, fireEvent, renderRouter, screen, within } from 'expo-router/testing-library';
 import { PixelRatio, Platform } from 'react-native';
 import { boot } from '@/boot';
 import { I18nProvider } from '@/i18n';
@@ -414,7 +414,18 @@ describe('the report', () => {
     const server = finished(false);
     log(server, 'goal', 'a4', 2, 85);
     // What an older server left: signed before that goal.
-    server.state.signOffs = [{ role: 'REFEREE', name: 'Tariro', signedAt: NOW.toISOString() }];
+    server.state.signOffs = [
+      {
+        role: 'REFEREE',
+        method: 'typed',
+        name: 'Tariro',
+        userId: null,
+        reason: null,
+        appointedName: null,
+        side: null,
+        signedAt: NOW.toISOString(),
+      },
+    ];
     await start('/report');
     await press('Finish again');
     expect(text(/^Referee signed off already. That is cleared/)).toBeOnTheScreen();
@@ -553,11 +564,12 @@ describe('the report', () => {
     expect(shown).not.toMatch(/Not official/);
   });
 
-  it('someone who only sets lineups cannot finish again', async () => {
+  it('someone without a team in it cannot finish again', async () => {
     serve({ orgs: [org('o1', 'Harare League', ['TEAM_MANAGER'])], fixtures: [FOOTBALL] });
     const server = finished(false);
+    server.pack.mySides = [];
     log(server, 'goal', 'a4', 2, 85);
-    await start('/report');
+    await start('/report', FOOTBALL, null);
     expect(text(/Actions arrived later/)).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Finish again' })).toBeNull();
   });
@@ -673,9 +685,9 @@ describe('signing off', () => {
     await press('Sign off');
     expect(alerts()).toEqual(['Choose who is signing.']);
     await sign('Referee', '   ');
-    expect(alerts()).toEqual(['Enter your name, with at most 80 characters.']);
+    expect(alerts()).toEqual(['Enter your name, with at most 120 characters.']);
     await sign('Referee', 'A\u0007B');
-    expect(alerts()).toEqual(['Enter your name, with at most 80 characters.']);
+    expect(alerts()).toEqual(['Enter your name, with at most 120 characters.']);
     expect(await pending()).toEqual([]);
   });
 
@@ -688,7 +700,7 @@ describe('signing off', () => {
     expect(screen.getByLabelText('Name').props.value).toBe('Tariro');
   });
 
-  it('is not possible before the end, nor without the role for it', async () => {
+  it('is not possible before the end, nor without a team in the match', async () => {
     played();
     await start('/sign-off');
     expect(text(/^The match can be signed off once it is finished/)).toBeOnTheScreen();
@@ -696,9 +708,116 @@ describe('signing off', () => {
     await screen.unmount();
 
     serve({ orgs: [org('o1', 'Harare League', ['TEAM_MANAGER'])], fixtures: [FOOTBALL] });
-    finished();
-    await start('/sign-off');
+    finished().pack.mySides = [];
+    await start('/sign-off', FOOTBALL, null);
     expect(screen.queryByLabelText('Name')).toBeNull();
+  });
+});
+
+describe('a sign-off by somebody who may not give one', () => {
+  const REFUSED = /^1 sign-off on this phone doesn't count/;
+  const HOME_ONLY = { mySides: ['home' as const], teamSides: ['home' as const] };
+  const ONLY = /Only an admin or somebody with the scorer role can take sign-offs/;
+  const count = () => network.sent(SYNC).length;
+
+  /** A name typed without a signal, by a scorer who then has only one team left. */
+  async function lost(sides: object = HOME_ONLY): Promise<Server> {
+    const server = finished(false);
+    await start('/sign-off');
+    network.down = true;
+    await sign('Referee', 'Tariro');
+    await screen.unmount();
+    Object.assign(server.pack, sides);
+    network.down = false;
+    return server;
+  }
+
+  it('is not offered to a scorer of one team', async () => {
+    Object.assign(finished(false).pack, HOME_ONLY);
+    await start('/report', FOOTBALL, ['home']);
+    expect(text('This is the official result.')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Sign off' })).toBeNull();
+    await screen.unmount();
+    await open('/sign-off');
+    expect(text(ONLY)).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Name')).toBeNull();
+  });
+
+  it('is kept, does not look signed, and is not sent over and over', async () => {
+    const server = await lost();
+    await open('/report');
+    await advance(1000);
+    expect(text(REFUSED)).toBeOnTheScreen();
+    expect(text(ONLY)).toBeOnTheScreen();
+    expect(text('Nobody has signed off yet.')).toBeOnTheScreen();
+    expect(screen.queryByText(/Tariro/)).toBeNull();
+    expect(text('Up to date')).toBeOnTheScreen();
+    expect(text('This is the official result.')).toBeOnTheScreen();
+    const before = count();
+    expect(before).toBeGreaterThan(0);
+    await advance(2 * MINUTE);
+    expect(count()).toBe(before);
+    expect(kinds(await pending())).toEqual(['signOff']);
+    expect(server.state.signOffs).toEqual([]);
+  });
+
+  it('can be deleted, and nothing else is', async () => {
+    await lost();
+    await (await boot()).store.addAll('u2', FOOTBALL.id, [GOAL]);
+    await open('/report');
+    await advance(1000);
+    await press('Delete them');
+    expect(text('Delete 1 sign-off?')).toBeOnTheScreen();
+    await press('Yes, delete');
+    expect(kinds(await pending())).toEqual(['event']);
+    expect(screen.queryByText(REFUSED)).toBeNull();
+  });
+
+  it('is sent once the right to it is back', async () => {
+    const server = await lost();
+    await open('/report');
+    await advance(1000);
+    Object.assign(server.pack, { mySides: ['home', 'away'], teamSides: [] });
+    await act(async () => appState.change('background'));
+    await act(async () => appState.change('active'));
+    await advance(1000);
+    expect(server.state.signOffs).toMatchObject([{ name: 'Tariro' }]);
+    expect(screen.queryByText(REFUSED)).toBeNull();
+    expect(text(/^Tariro/)).toBeOnTheScreen();
+  });
+
+  it('says the same to somebody who is linked to both teams, once the server has', async () => {
+    await lost({ mySides: ['home', 'away'], teamSides: ['home', 'away'] });
+    await open('/sign-off');
+    await advance(1000);
+    expect(text(REFUSED)).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Name')).toBeNull();
+    const before = count();
+    await advance(2 * MINUTE);
+    expect(count()).toBe(before);
+  });
+
+  it('is not sent over and over from outside the match either', async () => {
+    await lost();
+    await renderRouter('./app', { initialUrl: '/settings' });
+    await advance(5000);
+    const before = count();
+    expect(before).toBeGreaterThan(0);
+    await advance(5 * MINUTE);
+    expect(count()).toBe(before);
+  });
+
+  it('is named with its reason when logging out', async () => {
+    await lost();
+    await renderRouter('./app', { initialUrl: '/settings' });
+    await advance(1000);
+    await press('Log out');
+    await press('Send now');
+    await advance(1000);
+    expect(alerts().join()).toMatch(/^Not everything could be sent, because you may not take/);
+    expect(alerts().join()).not.toMatch(/postponed/);
+    await press('Delete them');
+    expect(await pending()).toEqual([]);
   });
 });
 
@@ -732,7 +851,18 @@ describe('after full time', () => {
     await press(/^Edit: Goal, 9 Banda/);
     await press(/^Player: 9 Banda/);
     await press(/^1 Zuva/);
-    server.state.signOffs = [{ role: 'REFEREE', name: 'Tariro', signedAt: NOW.toISOString() }];
+    server.state.signOffs = [
+      {
+        role: 'REFEREE',
+        method: 'typed',
+        name: 'Tariro',
+        userId: null,
+        reason: null,
+        appointedName: null,
+        side: null,
+        signedAt: NOW.toISOString(),
+      },
+    ];
     server.state.revision += 1;
     await act(async () => appState.change('background'));
     await act(async () => appState.change('active'));
@@ -906,14 +1036,14 @@ describe('after full time', () => {
     expect(kinds(server.applied)).toEqual(['void', 'void', 'finish']);
   });
 
-  it('someone who may not finish cannot change the lineups either', async () => {
-    serve({ orgs: [org('o1', 'Harare League', ['TEAM_MANAGER'])], fixtures: [FOOTBALL] });
+  it('a lineup brings no finish where another phone runs the clock', async () => {
     const server = finished(false);
+    server.applied.length = 0;
+    server.give('Tendai', 'clock');
     await start('/lineups');
     await press(/Phiri.*On the bench/);
     await press('Save lineups');
-    expect(alerts().join()).toMatch(/^Nothing was changed/);
-    expect(server.applied).toEqual([]);
+    expect(kinds(server.applied)).toEqual(['lineup']);
   });
 
   it('a correction of a typed result brings no finish', async () => {
@@ -958,7 +1088,7 @@ const CARD: ResultCardData = {
 const card = (data: ResultCardData) =>
   render(
     <I18nProvider initial="en" onChoice={async () => {}}>
-      <ResultCard card={data} official />
+      <ResultCard card={data} note={null} />
     </I18nProvider>,
   );
 

@@ -13,6 +13,8 @@ export interface MessageMatch {
   period: number;
   /** How many periods the sport has without extra time. */
   periodCount: number;
+  /** Its result still has to be confirmed. */
+  provisional: boolean;
   /** The last action that scored: the i18n key of its name, and when it was. */
   scored: { labelKey: string; minute: { minute: number; added: number } } | null;
 }
@@ -56,7 +58,9 @@ export function buildMessage(
     }
     case 'periodEnd':
       return { title: periodEndTitle(t, match), body: t('notifications.result', result) };
-    case 'fullTime':
-      return { title: t('notifications.fullTime'), body: t('notifications.result', result) };
+    case 'fullTime': {
+      const title = t(`notifications.${match.provisional ? 'fullTimeProvisional' : 'fullTime'}`);
+      return { title, body: t('notifications.result', result) };
+    }
   }
 }

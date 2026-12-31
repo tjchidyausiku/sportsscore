@@ -319,6 +319,56 @@ describe('Live scores', () => {
       ]);
     });
 
+    it('signing reaches an open match page over the socket', async () => {
+      const id = await newFixture();
+      const phones = await Promise.all(
+        [seed.homeId, seed.awayId].map(async (teamId, i) => {
+          const u = await registerUser(app, undefined, `Zqsigner ${i}`);
+          const who = { organisationId: seed.orgId, userId: u.user.id };
+          await db.membership.create({ data: { ...who, role: 'TEAM_SCORER' } });
+          await db.teamAssignment.create({ data: { ...who, teamId } });
+          const post = async (path: string, body: object) => {
+            const res = await request(app.getHttpServer())
+              .post(`/v1/orgs/${seed.orgId}/scoring/fixtures/${id}${path}`)
+              .set(...bearer(u.accessToken))
+              .send(body);
+            if (res.status !== 200) throw new Error(`${path}: ${res.status} ${res.text}`);
+            return res.body as { state: { recordHash: string } };
+          };
+          return {
+            send: (ops: object[]) =>
+              post('/sync', { deviceId: `phone-${i}`, sentAt: Date.now(), ops }),
+            sign: (recordHash: string) =>
+              post('/sign', { side: i === 0 ? 'home' : 'away', recordHash }),
+          };
+        }),
+      );
+      const [ours, theirs] = phones as [(typeof phones)[0], (typeof phones)[0]];
+      const lineup = (teamId: string) =>
+        op('lineup', { teamId, entries: [{ playerId: seed.playerId, starter: true }] });
+      // The home phone had no signal while it played.
+      const at = Date.now() - 60_000;
+      const played = [lineup(seed.homeId), clock(), goal(), op('finish')].map((o) => ({
+        ...o,
+        at,
+      }));
+      await theirs.send([op('done', { side: 'away' })]);
+      await ours.send([...played, op('done', { side: 'home' })]);
+
+      // The page is opened after full time.
+      const w = await watching(id);
+      expect(w.last()?.fixture).toMatchObject({ status: 'COMPLETED', verification: 'provisional' });
+      const seen = w.last()?.fixture.revision ?? 0;
+      const { recordHash } = (await ours.send([])).state;
+      await ours.sign(recordHash);
+      await theirs.sign(recordHash);
+      const got = await until('the word', () =>
+        w.matches.find((m) => m.fixture.verification === 'confirmed'),
+      );
+      expect(got.fixture.revision).toBeGreaterThan(seen);
+      expect(JSON.stringify(w.matches)).not.toMatch(/Zqsigner|signOffs|recordHash/);
+    });
+
     it('a watcher on a second API process gets it too', async () => {
       const id = await newFixture();
       const w = await watching(id, second);

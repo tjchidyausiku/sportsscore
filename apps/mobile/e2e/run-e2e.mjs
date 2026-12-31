@@ -3,15 +3,18 @@
 // See docs/local-setup.md. The flows ask for what only the script can do, such as stopping the
 // API, through the small server in `listen`.
 import { spawn } from 'node:child_process';
-import { mkdirSync, openSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, openSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { parseArgs } from 'node:util';
+import { inspect, parseArgs } from 'node:util';
 import * as platforms from './platforms.mjs';
 
 const HELP = `node e2e/run-e2e.mjs ios|android [options] [flow...]
+node e2e/run-e2e.mjs dry-run
+  plays the match of two-teams without the app: no simulator, no Maestro
+options:
   --device <id>   the simulator or emulator to use (or E2E_DEVICE)
   --build-only    only build the app
   --skip-build    use what the last run built`;
@@ -21,10 +24,14 @@ const ROOT = resolve(APP, '../..');
 /** Git-ignored: logs, Maestro's screenshots, and what Xcode builds. */
 const OUT = join(ROOT, '.data/e2e-mobile');
 const LOGS = join(OUT, 'logs');
+/** What was played, step by step, written as it happens: a run that is killed leaves it too. */
+const PLAY = join(LOGS, 'play.log');
 
 const API_PORT = 4300;
 const WORKER_PORT = 4310;
 const API_URL = `http://localhost:${API_PORT}`;
+/** Catches the API's e-mails. As in seed.mjs, which is not loaded before the build. */
+const MAILPIT = 'http://localhost:8025';
 const SERVER_ENV = {
   PORT: String(API_PORT),
   API_URL,
@@ -125,6 +132,41 @@ async function checkPorts() {
   }
 }
 
+let isLogged = true;
+/**
+ * On the terminal and in the play log. That log is only for reading later: without it, the run
+ * goes on, and still puts everything back at its end.
+ */
+function show(text) {
+  process.stdout.write(text);
+  if (!isLogged) return;
+  try {
+    appendFileSync(PLAY, text);
+  } catch (err) {
+    isLogged = false;
+    console.error(`the play log ends here, as it could not be written: ${err.message}`);
+  }
+}
+/** A line of our own, with the time: Maestro's steps have none. */
+const mark = (text) => show(`[${new Date().toTimeString().slice(0, 8)}] ${text}\n`);
+
+/** Like `run`, and what the command says is in the play log too. */
+async function play(command, args) {
+  const child = start(command, args, { stdio: ['pipe', 'pipe'] });
+  for (const stream of [child.stdout, child.stderr]) stream?.setEncoding('utf8').on('data', show);
+  const problem = await child.ended;
+  if (problem) throw new Error(`${command}: ${problem}`);
+}
+
+/** How a match stands, for a failure. It never fails or hangs itself, which would hide that one. */
+async function standing(describe) {
+  const late = sleep(15_000, 'unknown: no answer in 15 s', { ref: false });
+  const told = Promise.resolve()
+    .then(describe)
+    .catch((why) => `unknown: ${why.message}`);
+  return Promise.race([told, late]);
+}
+
 /** One of our servers. It writes to a log file, and is ready when `/health` says so. */
 function server(name, port) {
   const log = openSync(join(LOGS, `${name}.log`), 'a');
@@ -169,7 +211,7 @@ async function listen(actions) {
     action().then(
       (said) => answer(200, said),
       (err) => {
-        console.error(err);
+        mark(`${req.url.slice(1)} failed: ${inspect(err)}`);
         answer(500, err.message);
       },
     );
@@ -182,13 +224,16 @@ async function listen(actions) {
   return `http://127.0.0.1:${http.address().port}`;
 }
 
-/** What each flow needs, what it may ask for, and what it must have asked for to count. */
+/**
+ * What each flow needs, what it may ask for, and what it must have asked for to count.
+ * `describe`: how its match stands, for a step that failed.
+ */
 const FLOWS = {
   async 'score-offline'({ matchToScore }, api) {
     const match = await matchToScore(API_URL);
     return {
-      env: { EMAIL: match.email, PASSWORD: match.password },
-      must: 'check-result',
+      env: { SCORE_EMAIL: match.email, SCORE_PASSWORD: match.password },
+      must: ['stop-api', 'start-api', 'check-result'],
       actions: {
         'stop-api': api.stop,
         'start-api': api.start,
@@ -196,12 +241,23 @@ const FLOWS = {
       },
     };
   },
+  async 'two-teams'({ matchForTwoTeams }) {
+    const match = await matchForTwoTeams(API_URL);
+    undo(match.close);
+    return {
+      match,
+      env: { TWO_EMAIL: match.email, TWO_PASSWORD: match.password },
+      must: Object.keys(match.actions),
+      describe: match.describe,
+      actions: match.actions,
+    };
+  },
   async 'fan-live'({ matchToWatch }) {
     const match = await matchToWatch(API_URL);
     let accepted = 0;
     return {
       env: { LEAGUE: match.league },
-      must: 'goal-seen',
+      must: ['log-goal', 'goal-seen'],
       actions: {
         async 'log-goal'() {
           await match.goal();
@@ -215,6 +271,19 @@ const FLOWS = {
   },
 };
 
+/** The invitations of `two-teams` go by e-mail. */
+async function checkMail() {
+  const answer = await fetch(`${MAILPIT}/readyz`).catch(() => null);
+  if (!answer?.ok)
+    throw new Error(`Mailpit does not answer on ${MAILPIT}: see docs/local-setup.md`);
+}
+
+/** Asks for an action as a flow does. */
+async function ask(url, action) {
+  const answer = await fetch(`${url}/${action}`, { method: 'POST' });
+  if (!answer.ok) throw new Error(`${action}: ${await answer.text()}`);
+}
+
 async function main() {
   const { values: options, positionals } = parseArgs({
     args: process.argv.slice(2).filter((arg) => arg !== '--'),
@@ -227,9 +296,11 @@ async function main() {
     },
   });
   const [name, ...chosen] = positionals;
-  const platform = platforms[name];
-  const flows = chosen.length > 0 ? chosen : Object.keys(FLOWS);
-  if (options.help || !platform || flows.some((flow) => !FLOWS[flow])) {
+  const isDry = name === 'dry-run';
+  const platform = isDry ? null : platforms[name];
+  const flows = isDry ? ['two-teams'] : chosen.length > 0 ? chosen : Object.keys(FLOWS);
+  const isKnown = platform || (isDry && chosen.length === 0);
+  if (options.help || !isKnown || flows.some((flow) => !FLOWS[flow])) {
     console.log(`${HELP}\nflows: ${Object.keys(FLOWS).join(', ')}`);
     process.exitCode = options.help ? 0 : 1;
     return;
@@ -254,17 +325,20 @@ async function main() {
       throw new Error('there is no .env: see docs/local-setup.md');
     }
     await checkPorts();
-    await read('maestro', ['--version']).catch(() => {
-      throw new Error('Maestro is missing: brew install mobile-dev-inc/tap/maestro');
-    });
-    device = await platform.device(sh, options.device);
+    if (flows.includes('two-teams')) await checkMail();
+    if (platform) {
+      await read('maestro', ['--version']).catch(() => {
+        throw new Error('Maestro is missing: brew install mobile-dev-inc/tap/maestro');
+      });
+      device = await platform.device(sh, options.device);
+    }
   }
 
   await run('pnpm', [
     ...['-w', 'exec', 'turbo', 'run', 'build'],
     ...['--filter=@ss/api', '--filter=@ss/worker', '--filter=@ss/mobile^...'],
   ]);
-  if (!options['skip-build']) await platform.build(sh, place);
+  if (platform && !options['skip-build']) await platform.build(sh, place);
   if (options['build-only']) return;
 
   rmSync(LOGS, { recursive: true, force: true });
@@ -281,30 +355,67 @@ async function main() {
   const env = {};
   const actions = new Map();
   const missing = new Set();
+  const games = new Map();
   for (const flow of flows) {
     const made = await FLOWS[flow](seed, api);
     Object.assign(env, made.env);
-    missing.add(made.must);
+    games.set(flow, made);
+    for (const action of made.must) missing.add(`${flow}/${action}`);
     for (const [action, task] of Object.entries(made.actions)) {
-      actions.set(action, async () => {
-        const said = (await task()) ?? 'done';
-        missing.delete(action);
-        console.log(`${action}: ${said}`);
+      actions.set(`${flow}/${action}`, async () => {
+        let said;
+        try {
+          said = (await task()) ?? 'done';
+        } catch (err) {
+          if (!made.describe) throw err;
+          throw new Error(`${err.message}\n${await standing(made.describe)}`, { cause: err });
+        }
+        missing.delete(`${flow}/${action}`);
+        mark(`${flow}/${action}: ${said}`);
         return said;
       });
     }
   }
   env.CONTROL_URL = await listen(actions);
+  const checkAsked = () => {
+    if (missing.size > 0) throw new Error(`nobody asked for ${[...missing].join(', ')}`);
+  };
+
+  if (isDry) {
+    const { playHome } = await import('./dry-run.mjs');
+    const tell = (action) => ask(env.CONTROL_URL, `two-teams/${action}`);
+    await playHome(games.get('two-teams').match, tell, (step) => mark(`home phone: ${step}`));
+    checkAsked();
+    console.log('The dry run passed');
+    return;
+  }
 
   await platform.install(sh, device, place);
-  console.log(`Playing ${flows.join(' and ')} on ${device.name}`);
-  await run('maestro', [
-    ...['--udid', device.id, 'test', '--no-ansi', '--flatten-debug-output'],
-    ...['--debug-output', join(LOGS, 'maestro')],
-    ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
-    ...flows.map((flow) => join(import.meta.dirname, 'flows', `${flow}.yaml`)),
-  ]);
-  if (missing.size > 0) throw new Error(`the flows never asked for ${[...missing].join(', ')}`);
+  // One at a time: of several at once Maestro says only at the end of each how it went, and not
+  // its steps. A flow that fails does not keep the others from being played.
+  const failed = [];
+  for (const flow of flows) {
+    // A flow that failed may have left it stopped.
+    await api.start();
+    mark(`Playing ${flow} on ${device.name}`);
+    try {
+      await play('maestro', [
+        ...['--udid', device.id, 'test', '--no-ansi', '--flatten-debug-output'],
+        ...['--debug-output', join(LOGS, 'maestro', flow)],
+        ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
+        join(import.meta.dirname, 'flows', `${flow}.yaml`),
+      ]);
+      mark(`${flow} passed`);
+    } catch (err) {
+      if (interrupted) throw err;
+      failed.push(flow);
+      mark(`${flow} failed: ${err.message}`);
+      const { describe } = games.get(flow);
+      if (describe) mark(await standing(describe));
+    }
+  }
+  if (failed.length > 0) throw new Error(`failed: ${failed.join(', ')}. The steps are in ${PLAY}`);
+  checkAsked();
   console.log('All flows passed');
 }
 

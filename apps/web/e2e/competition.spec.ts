@@ -508,7 +508,7 @@ test('a team manager edits a squad but has no admin controls; a fan only reads i
   page,
 }) => {
   const { owner, org } = await leagueWithOwner('manager');
-  const [team] = await createTeams(owner.api, org.id, ['Managed FC']);
+  const [team, other] = await createTeams(owner.api, org.id, ['Managed FC', 'Other FC']);
   const { competitionId, season, division } = await seasonWithDivision(owner.api, org.id);
   await owner.api.competitions.setEntries(org.id, division.id, [team!.id]);
   const player = await owner.api.players.create(org.id, {
@@ -520,7 +520,8 @@ test('a team manager edits a squad but has no admin controls; a fan only reads i
   const squadUrl = `${base}/seasons/${season.id}/teams/${team!.id}`;
   const join = async (role: 'TEAM_MANAGER' | 'FAN') => {
     const member = await makeUser('cp', role.toLowerCase().replace('_', '-'));
-    const link = await inviteAndReadLink(owner.api, org.id, member.email, role);
+    const teams = role === 'TEAM_MANAGER' ? [team!.id] : undefined;
+    const link = await inviteAndReadLink(owner.api, org.id, member.email, role, teams);
     await page.context().clearCookies();
     await login(page, member.email);
     await page.goto(link);
@@ -543,6 +544,12 @@ test('a team manager edits a squad but has no admin controls; a fan only reads i
   await expect
     .poll(async () => (await owner.api.competitions.squad(org.id, season.id, team!.id)).members)
     .toMatchObject([{ playerId: player.id, shirtNumber: 10, position: 'MID' }]);
+
+  // Any other team's squad is only shown: the manager is not linked to it.
+  await page.goto(`${base}/seasons/${season.id}/teams/${other!.id}?q=moyo`);
+  await expect(page.getByRole('heading', { name: 'Other FC squad' })).toBeVisible();
+  await expect(form(page, 'Squad')).toHaveCount(0);
+  await expect(page.getByRole('searchbox', { name: 'Search players' })).toHaveCount(0);
 
   await page.goto(`${base}/competitions`);
   await expect(page.getByRole('link', { name: 'Premier League' })).toBeVisible();

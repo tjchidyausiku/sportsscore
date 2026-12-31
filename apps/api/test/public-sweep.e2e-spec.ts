@@ -54,6 +54,15 @@ const SENTINELS = {
   'a scoring phone': 'Zqdeviceid',
   'a scorer’s id': 'Zqscorerid',
   'a sign-off name': 'Zqsignoffname',
+  'the note of a flag': 'Zqflagnote',
+  'why a result was confirmed': 'Zqconfirmedas',
+  'the hash of a record': 'Zqrecordhash',
+  'an official': 'Zqofficialname',
+  'the phone number of an official': '0775550188',
+  'the email of an official': uniqueEmail('zqofficial'),
+  'the referee who was appointed': 'Zqappointedname',
+  'who signed for a team': 'Zqteamsigner',
+  'the hash of a match code': 'Zqcodehash',
 };
 
 /** The title of the published post: news routes must give it, or they were read empty. */
@@ -64,6 +73,13 @@ const ADULT_NAME = 'Zqopenfirst Zqopenlast';
 
 /** Field names that are never public, whatever they hold. */
 const PRIVATE_FIELDS = [
+  'officials',
+  'refereeMustSign',
+  'appointedName',
+  'signOffs',
+  'recordHash',
+  'resultStale',
+  'resultProblem',
   'dateOfBirth',
   'photoUrl',
   'hiddenFromPublic',
@@ -78,6 +94,15 @@ const PRIVATE_FIELDS = [
   'clientId',
   'deviceId',
   'scorerUserId',
+  'seats',
+  'seatKind',
+  'flags',
+  'note',
+  'joinCodes',
+  'codeHash',
+  'grants',
+  'clockPhone',
+  'twoTeam',
   'passwordHash',
   'email',
   'reason',
@@ -117,6 +142,8 @@ describe('Privacy sweep of the public API', () => {
   let postSlug: string;
   /** Ids of the players who may not be named: not even those are public. */
   let unnamedIds: string[];
+  /** Ids of the accounts behind the match: who signed, recorded, flagged or joined with a code. */
+  let accountIds: string[];
   const slug = uniqueSlug('sweep');
 
   /** Every public route as registered, with a request for the seeded organisation. */
@@ -316,14 +343,85 @@ describe('Privacy sweep of the public API', () => {
         scorerUserId: SENTINELS['a scorer’s id'],
       },
     });
+    await db.matchSeat.create({
+      data: {
+        ...scored,
+        side: 'home',
+        deviceId: SENTINELS['a scoring phone'],
+        userId: owner.user.id,
+        kind: 'team',
+      },
+    });
+    await db.matchFlag.create({
+      data: {
+        ...scored,
+        opId: 'flag',
+        bySide: 'away',
+        aboutId: first.id,
+        note: SENTINELS['the note of a flag'],
+        raisedById: owner.user.id,
+      },
+    });
     await db.matchSignOff.create({
       data: {
         ...scored,
         role: 'REFEREE',
         name: SENTINELS['a sign-off name'],
+        appointedName: SENTINELS['the referee who was appointed'],
+        side: 'home',
+        deviceId: SENTINELS['a scoring phone'],
         signedAt: new Date(),
       },
     });
+    const guest = await registerUser(app, undefined, SENTINELS['who signed for a team']);
+    accountIds = [owner.user.id, guest.user.id];
+    for (const [i, role] of (['HOME_TEAM', 'AWAY_TEAM'] as const).entries()) {
+      await db.matchSignOff.create({
+        data: {
+          ...scored,
+          role,
+          method: 'account',
+          userId: accountIds[i],
+          name: SENTINELS['who signed for a team'],
+          recordHash: SENTINELS['the hash of a record'],
+          signedAt: new Date(),
+        },
+      });
+    }
+    await db.matchJoinCode.create({
+      data: {
+        ...scored,
+        teamId: away,
+        codeHash: SENTINELS['the hash of a match code'],
+        createdById: owner.user.id,
+      },
+    });
+    await db.matchGrant.create({ data: { ...scored, teamId: away, userId: guest.user.id } });
+    await db.matchSignOff.create({
+      data: {
+        ...scored,
+        role: 'LEAGUE',
+        method: 'league',
+        userId: owner.user.id,
+        name: SENTINELS['a sign-off name'],
+        reason: SENTINELS['why a result was confirmed'],
+        recordHash: SENTINELS['the hash of a record'],
+        signedAt: new Date(),
+      },
+    });
+    await db.matchState.update({
+      where: { fixtureId },
+      data: { twoTeam: true, resultStale: true, resultProblem: 'results.drawNotAllowed' },
+    });
+    await db.fixture.update({ where: { id: fixtureId }, data: { verification: 'league' } });
+    const officialId = await add(`/${orgId}/officials`, {
+      fullName: SENTINELS['an official'],
+      phone: SENTINELS['the phone number of an official'],
+      email: SENTINELS['the email of an official'],
+    });
+    await send('put', `/${orgId}/fixtures/${fixtureId}/officials`, [
+      { role: 'REFEREE', officialId },
+    ]);
     await add(`/${orgId}/divisions/${divisionId}/adjustments`, {
       teamId: away,
       column: 'PTS',
@@ -378,6 +476,7 @@ describe('Privacy sweep of the public API', () => {
       `/v1/orgs/${orgId}/divisions/${divisionId}/adjustments`,
       `/v1/orgs/${foreignOrgId}/teams`,
       `/v1/orgs/${orgId}/news`,
+      `/v1/orgs/${orgId}/officials`,
     ];
     const pages = await Promise.all(paths.map((p) => raw(p, owner.accessToken)));
     expect(pages.map((p) => p.status)).toEqual(paths.map(() => 200));
@@ -389,9 +488,16 @@ describe('Privacy sweep of the public API', () => {
       await db.matchEvent.findMany(all),
       await db.matchState.findMany(all),
       await db.matchSignOff.findMany(all),
+      await db.matchFlag.findMany(all),
+      await db.matchJoinCode.findMany(all),
+      await db.matchGrant.findMany(all),
+      await db.matchSeat.findMany(all),
     ];
     const found = leaks(pages.map((p) => p.text).join('\n') + JSON.stringify(stored));
     expect(found).toEqual(expect.arrayContaining(Object.keys(SENTINELS)));
+    for (const id of accountIds) expect(JSON.stringify(stored)).toContain(id);
+    const roles = await db.matchSignOff.findMany({ where: { fixtureId }, select: { role: true } });
+    expect(roles).toHaveLength(4);
     expect(leaks(rawText({ 'x-name': 'zqchildfirst' }, ''))).toEqual(['a child’s first name']);
     expect(leaks('SUMMARY:Zqchild\r\n first')).toEqual(['a child’s first name']);
   });
@@ -402,7 +508,7 @@ describe('Privacy sweep of the public API', () => {
       expect(res.status).toBe(200);
       expect(res.body.length).toBeGreaterThan(0);
       expect(leaks(res.text, route.includes('/news') ? ['publishedAt'] : [])).toEqual([]);
-      expect(unnamedIds.filter((id) => res.text.includes(id))).toEqual([]);
+      expect([...unnamedIds, ...accountIds].filter((id) => res.text.includes(id))).toEqual([]);
       expect(res.headers['cache-control']).toMatch(/^public, max-age=\d+/);
       expect(res.headers['set-cookie']).toBeUndefined();
     });
@@ -433,7 +539,7 @@ describe('Privacy sweep of the public API', () => {
       const text = `${frames.join('\n')}\n${JSON.stringify(match)}`;
       expect(frames.join()).toContain('timeline');
       expect(leaks(text)).toEqual([]);
-      expect(unnamedIds.filter((id) => text.includes(id))).toEqual([]);
+      expect([...unnamedIds, ...accountIds].filter((id) => text.includes(id))).toEqual([]);
       // It is the full match, with the one player who may be named.
       expect(match.fixture.id).toBe(fixtureId);
       expect(match.lineups.home.map((e) => e.player?.name ?? null).sort()).toEqual(
@@ -481,7 +587,10 @@ describe('Privacy sweep of the public API', () => {
         secondaryPlayer: { name: string } | null;
       }[];
       pastMeetings: unknown[];
+      verification: string | null;
     };
+    // The word, and not that it was the league that confirmed it.
+    expect(match.verification).toBe('confirmed');
     const names = (list: ({ name: string } | null)[]) => list.map((p) => p?.name ?? null);
     expect(names(match.lineups.home.map((e) => e.player)).sort()).toEqual(
       [ADULT_NAME, null, null, null].sort(),

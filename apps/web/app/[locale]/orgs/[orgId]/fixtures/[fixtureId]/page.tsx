@@ -4,6 +4,10 @@ import { ActionButton } from '@/components/ActionButton';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { FieldsForm } from '@/components/FieldsForm';
 import { MatchActionButton } from '@/components/MatchActionButton';
+import { MatchCode } from '@/components/MatchCode';
+import { MatchFlags } from '@/components/MatchFlags';
+import { MatchOfficials } from '@/components/MatchOfficials';
+import { MatchSignatures } from '@/components/MatchSignatures';
 import { ResultForm } from '@/components/ResultForm';
 import { Timeline } from '@/components/site/Timeline';
 import { serverApi } from '@/lib/api';
@@ -12,11 +16,23 @@ import { acceptsResult, statusActions } from '@/lib/fixture-controls';
 import { orLogin, orMissing } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
 import { matchEvents } from '@/lib/match-events';
+import { matchFlags } from '@/lib/match-flags';
+import { recordersOf } from '@/lib/match-guard';
 import { scorerText } from '@/lib/scorer-text';
 import { seenResult } from '@/lib/seen-result';
 import { teamLabels } from '@/lib/team-names';
-import { canEnterResults, canManage, canSeeScoring, loadOrg } from '@/lib/workspace';
-import { abandonMatch, changeStatus, clearResult, rescheduleFixture, saveResult } from '../actions';
+import { canEnterResults, canGiveCodes, canManage, canSeeScoring, loadOrg } from '@/lib/workspace';
+import {
+  abandonMatch,
+  appointOfficials,
+  changeMatchCode,
+  changeStatus,
+  clearResult,
+  confirmResult,
+  decideFlag,
+  rescheduleFixture,
+  saveResult,
+} from '../actions';
 
 export default async function FixturePage({
   params,
@@ -40,17 +56,25 @@ export default async function FixturePage({
     fixture.divisionId,
   );
   const manage = canManage(org.roles);
-  const [sports, venues, entries] = await orLogin(locale, () =>
+  const [sports, venues, entries, appointed, officials] = await orLogin(locale, () =>
     Promise.all([
       api.sports.list(),
       manage ? api.venues.list(org.id) : Promise.resolve([]),
       api.competitions.entries(org.id, division.id),
+      api.officials.ofFixture(org.id, fixture.id),
+      manage ? api.officials.list(org.id) : Promise.resolve([]),
     ]),
   );
   // Who scores and who signed off are people's names, which not every member may see.
-  const scoring = canSeeScoring(org.roles)
+  const scoring = canSeeScoring(org, [fixture.home.id, fixture.away.id])
     ? await orMissing(locale, () => api.scoring.pack(org.id, fixture.id))
     : null;
+  const codes = canGiveCodes(org, [fixture.home.id, fixture.away.id])
+    ? await orMissing(locale, () => api.scoring.codes(org.id, fixture.id))
+    : [];
+  // Moving the match may give it codes again.
+  const codesOver = codes.every(({ expiresAt }) => new Date(expiresAt).getTime() <= Date.now());
+  const recorders = scoring ? recordersOf('save', scoring.state) : [];
   const labels = teamLabels(entries, t);
   const home = labels.get(fixture.home.id) ?? fixture.home.name;
   const away = labels.get(fixture.away.id) ?? fixture.away.name;
@@ -111,8 +135,13 @@ export default async function FixturePage({
         >
           {t('fixtures.viewStandings')}
         </Link>
-        {scoring?.state.status === 'LIVE' && scoring.state.holder && (
-          <p className="text-sm font-medium">{scorerText(scoring.state.holder.name, t)}</p>
+        {recorders.length > 0 && (
+          <p className="text-sm font-medium">
+            {scorerText(
+              recorders.map((r) => r.name),
+              t,
+            )}
+          </p>
         )}
       </div>
 
@@ -169,6 +198,37 @@ export default async function FixturePage({
         )}
       </div>
 
+      <MatchOfficials
+        locale={locale}
+        appointed={appointed}
+        register={officials}
+        registerHref={`${base}/officials`}
+        save={manage ? appointOfficials.bind(null, locale, org.id, fixture.id) : null}
+        t={t}
+      />
+      {codes.length > 0 && (
+        <section aria-labelledby="match-codes" className="flex max-w-2xl flex-col gap-3">
+          <h3 id="match-codes" className="font-medium">
+            {t('matchCode.title')}
+          </h3>
+          <p className="text-sm text-slate-600">
+            {t(codesOver ? 'scoring.codeTooLate' : 'matchCode.hint')}
+          </p>
+          {!codesOver &&
+            codes.map(({ teamId, hasCode, joined, expiresAt }) => (
+              <MatchCode
+                key={teamId}
+                locale={locale}
+                action={changeMatchCode.bind(null, locale, org.id, fixture.id, teamId)}
+                team={teamId === fixture.home.id ? home : away}
+                match={versus}
+                until={formatInZone(new Date(expiresAt), org.timezone)}
+                hasCode={hasCode}
+                joined={joined}
+              />
+            ))}
+        </section>
+      )}
       {scoring && (
         <section aria-labelledby="match-events" className="flex max-w-2xl flex-col gap-3">
           <h3 id="match-events" className="font-medium">
@@ -181,32 +241,25 @@ export default async function FixturePage({
           )}
         </section>
       )}
+      {scoring && scoring.state.flags.length > 0 && (
+        <MatchFlags
+          locale={locale}
+          flags={matchFlags(scoring, { home, away }, org.timezone, t)}
+          decide={
+            manage ? (flagId) => decideFlag.bind(null, locale, org.id, fixture.id, flagId) : null
+          }
+          t={t}
+        />
+      )}
       {scoring && (
-        <section aria-labelledby="sign-offs" className="flex max-w-2xl flex-col gap-3">
-          <h3 id="sign-offs" className="font-medium">
-            {t('mobile.signOff.list')}
-          </h3>
-          {scoring.state.signOffs.length > 0 ? (
-            <ul className="flex flex-col gap-1 text-sm">
-              {scoring.state.signOffs.map(({ role, name, signedAt }) => (
-                <li key={role} className="[overflow-wrap:anywhere]">
-                  {t('fixtures.signed', {
-                    role:
-                      role === 'REFEREE'
-                        ? t('mobile.signOff.referee')
-                        : t('mobile.signOff.captain', {
-                            team: role === 'HOME_CAPTAIN' ? home : away,
-                          }),
-                    name,
-                    time: formatInZone(new Date(signedAt), org.timezone),
-                  })}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-slate-600">{t('mobile.signOff.none')}</p>
-          )}
-        </section>
+        <MatchSignatures
+          locale={locale}
+          state={scoring.state}
+          teams={{ home, away }}
+          timezone={org.timezone}
+          confirm={manage ? confirmResult.bind(null, locale, org.id, fixture.id) : null}
+          t={t}
+        />
       )}
 
       {manage && (

@@ -14,6 +14,7 @@ import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '
 import { toTeamView, type TeamView } from '../club/teams.service';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
 import { StandingsQueueService } from '../matches/standings-queue.service';
+import { requireTeamAccess } from '../orgs/team-access';
 import { requireSport, SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import {
   COMPETITION_NOT_FOUND,
@@ -29,13 +30,21 @@ import {
   TEAM_NOT_FOUND,
   toDateOnly,
 } from './common';
-import type { CreateCompetitionDto, CreateDivisionDto, CreateSeasonDto, SetSquadDto } from './dto';
+import type {
+  CreateCompetitionDto,
+  CreateDivisionDto,
+  CreateSeasonDto,
+  SetSquadDto,
+  UpdateCompetitionDto,
+} from './dto';
 import { isRealDate } from './fixture-time';
 
 export interface CompetitionView {
   id: string;
   name: string;
   sport: string;
+  /** For matches that get their result from now on: the others keep what they had. */
+  refereeMustSign: boolean;
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -87,6 +96,7 @@ const competitionView = (c: Prisma.CompetitionGetPayload<object>): CompetitionVi
   id: c.id,
   name: c.name,
   sport: c.sport,
+  refereeMustSign: c.refereeMustSign,
   archivedAt: c.archivedAt,
   createdAt: c.createdAt,
   updatedAt: c.updatedAt,
@@ -124,7 +134,12 @@ export class CompetitionsService {
     const sport = requireSport(this.registry, dto.sport);
     const row = await ctx.db.$transaction(async (tx) => {
       const created = await tx.competition.create({
-        data: { organisationId: ctx.orgId, name: dto.name, sport: sport.key },
+        data: {
+          organisationId: ctx.orgId,
+          name: dto.name,
+          sport: sport.key,
+          refereeMustSign: dto.refereeMustSign ?? false,
+        },
       });
       await audit(tx, ctx, 'competition.create', 'Competition', created.id, {
         name: created.name,
@@ -145,6 +160,29 @@ export class CompetitionsService {
   async getCompetition(ctx: ClubCtx, id: string): Promise<CompetitionView> {
     if (!isId(id)) throw notFound(COMPETITION_NOT_FOUND);
     const row = await ctx.db.competition.findUnique({ where: { id } });
+    if (!row) throw notFound(COMPETITION_NOT_FOUND);
+    return competitionView(row);
+  }
+
+  /** Touches no match: each has kept the setting that it got its result with. */
+  async updateCompetition(
+    ctx: ClubCtx,
+    id: string,
+    { refereeMustSign }: UpdateCompetitionDto,
+  ): Promise<CompetitionView> {
+    if (!isId(id)) throw notFound(COMPETITION_NOT_FOUND);
+    const row = await ctx.db.$transaction(async (tx) => {
+      const changed =
+        refereeMustSign !== undefined &&
+        (await tx.competition.updateMany({
+          where: { id, refereeMustSign: !refereeMustSign },
+          data: { refereeMustSign },
+        }));
+      if (changed && changed.count > 0) {
+        await audit(tx, ctx, 'competition.update', 'Competition', id, { refereeMustSign });
+      }
+      return tx.competition.findUnique({ where: { id } });
+    });
     if (!row) throw notFound(COMPETITION_NOT_FOUND);
     return competitionView(row);
   }
@@ -423,7 +461,10 @@ export class CompetitionsService {
     };
   }
 
-  /** Replaces a team's squad for a season; members already present keep their rows. */
+  /**
+   * Replaces a team's squad for a season; members already present keep their rows. 403 for a
+   * team the caller may not act for.
+   */
   async setSquad(
     ctx: ClubCtx,
     seasonId: string,
@@ -432,6 +473,7 @@ export class CompetitionsService {
   ): Promise<SquadView> {
     return ctx.db.$transaction(async (tx) => {
       await lockSeason(tx, seasonId);
+      await requireTeamAccess(tx, ctx, teamId);
       const sportKey = await sportOfSeason(tx, seasonId);
       const sport = requireSport(this.registry, sportKey);
       if (!isId(teamId)) throw notFound(TEAM_NOT_FOUND);

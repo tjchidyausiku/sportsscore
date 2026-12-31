@@ -59,6 +59,7 @@ export function match(
     status: 'SCHEDULED',
     homeResult: null,
     awayResult: null,
+    verification: null,
     live: null,
     revision: 0,
     ...over,
@@ -97,6 +98,18 @@ export const ended = (of: PublicFixture, score: [number, number], revision = 9):
   awayResult: { score: score[1] },
   live: null,
 });
+
+/** The result of a match that two teams recorded. */
+export const provisional = (
+  of: PublicFixture,
+  score: [number, number],
+  revision?: number,
+): PublicFixture => ({ ...ended(of, score, revision), verification: 'provisional' });
+export const confirmed = (
+  of: PublicFixture,
+  score: [number, number],
+  revision?: number,
+): PublicFixture => ({ ...ended(of, score, revision), verification: 'confirmed' });
 
 export const goal = (
   minute: number,
@@ -171,6 +184,7 @@ export const standings = (names: string[]): PublicStandings => ({
     away: [],
   },
   computedAt: '2026-12-23T08:00:00.000Z',
+  includesProvisional: false,
   teams: names.map(team),
   adjustments: [],
 });

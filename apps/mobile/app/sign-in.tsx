@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 import { useSession } from '@/AppProvider';
 import { useI18n } from '@/i18n';
+import { NoAccount } from '@/session/NoAccount';
 import { ExpiredNotice } from '@/session/SignInPrompt';
 import { Banner, Button, Screen, Text, TextField, type Field } from '@/ui';
 
@@ -72,6 +73,7 @@ export default function SignIn() {
         onPress={() => setVisible(!visible)}
       />
       <Button label={t('auth.login')} busy={busy} onPress={() => void submit()} />
+      <NoAccount />
     </Screen>
   );
 }

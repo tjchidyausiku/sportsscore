@@ -6,7 +6,9 @@ import { AccessibilityInfo, View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { matchScreen } from '@/scoring/MatchGate';
 import { MatchNotices } from '@/scoring/MatchNotices';
-import { canSign, standingOf } from '@/scoring/report';
+import { canSign, maySign, standingOf } from '@/scoring/report';
+import { appointedReferee } from '@/scoring/RefereeStep';
+import { ReviewPage } from '@/scoring/ReviewPage';
 import { useMatch, type MatchView } from '@/scoring/useMatch';
 import { useOnce } from '@/scoring/useOnce';
 import { useWords, type Words } from '@/scoring/words';
@@ -15,13 +17,17 @@ import { Banner, Button, Icon, ListRow, Screen, Text, TextField } from '@/ui';
 
 export default matchScreen(SignOff);
 
-/** Where the captains and the referee confirm the result, one after the other. */
+/**
+ * Where the captains and the referee confirm the result, one after the other, on the one phone
+ * that recorded the match. Two teams check and sign it with their accounts instead.
+ */
 function SignOff({ fixtureId }: { fixtureId: string }) {
   const { t } = useI18n();
   const router = useRouter();
   const view = useMatch(fixtureId);
   const words = useWords(view);
-  const { match, closure, pack } = view;
+  const { match, closure, pack, seat } = view;
+  if (match.twoTeam) return <ReviewPage view={view} words={words} />;
   return (
     <Screen>
       <MatchNotices view={view} closed={closure === 'role'} />
@@ -29,8 +35,13 @@ function SignOff({ fixtureId }: { fixtureId: string }) {
         <Banner tone="warning" text={t('mobile.signOff.notYet')} />
       ) : closure === 'role' ? null : canSign(standingOf(view), view) ? (
         <Form view={view} words={words} />
-      ) : (
+      ) : maySign(view) ? (
         <Banner tone="warning" text={t('mobile.signOff.notOfficial')} />
+      ) : (
+        // With names of theirs on this phone, the notice above says it.
+        seat.strandedOf('signOffs') === 0 && (
+          <Banner tone="info" text={t('mobile.signOff.notYou')} />
+        )
       )}
       <Button
         kind="secondary"
@@ -49,9 +60,22 @@ function Form({ view, words }: { view: MatchView; words: Words }) {
   const { t } = useI18n();
   const c = usePalette();
   const once = useOnce();
-  const { match, act } = view;
+  const { match, act, pack } = view;
   const [role, setRole] = useState<SignOffRole | null>(null);
-  const [name, setName] = useState('');
+  /** What was typed for each role, so that nobody signs with the name of another one. */
+  const [typed, setTyped] = useState<Partial<Record<SignOffRole | 'none', string>>>({});
+  const own = typed[role ?? 'none'];
+  const name = own ?? (role === 'REFEREE' ? appointedReferee(view) : null) ?? '';
+  const setName = (text: string | undefined) =>
+    setTyped((all) => ({ ...all, [role ?? 'none']: text }));
+
+  function choose(of: SignOffRole): void {
+    // A name that was typed before anybody was chosen is for this one.
+    if (role === null) {
+      setTyped(({ none, ...all }) => (none ? { ...all, [of]: none } : all));
+    }
+    setRole(of);
+  }
   const [error, setError] = useState<string | null>(null);
 
   async function sign(): Promise<void> {
@@ -70,10 +94,12 @@ function Form({ view, words }: { view: MatchView; words: Words }) {
       t('mobile.signOff.done', { role: words.role(role), name: name.trim() }),
     );
     // For the next one.
+    setName(undefined);
     setRole(null);
-    setName('');
   }
 
+  const needed = (of: SignOffRole) =>
+    of === 'REFEREE' && pack.state.refereeMustSign ? t('mobile.signOff.mustSign') : undefined;
   return (
     <>
       <Text>{t('mobile.signOff.intro')}</Text>
@@ -84,9 +110,9 @@ function Form({ view, words }: { view: MatchView; words: Words }) {
             <ListRow
               key={of}
               title={words.role(of)}
-              subtitle={signed && t('mobile.signOff.signed', { name: signed.name })}
+              subtitle={signed ? t('mobile.signOff.signed', { name: signed.name }) : needed(of)}
               checked={role === of}
-              onPress={() => setRole(of)}
+              onPress={() => choose(of)}
               trailing={role === of && <Icon name="checkmark" color={c.link} />}
             />
           );
@@ -96,7 +122,7 @@ function Form({ view, words }: { view: MatchView; words: Words }) {
         label={t('mobile.signOff.name')}
         value={name}
         onChangeText={setName}
-        maxLength={80}
+        maxLength={120}
         autoCapitalize="words"
         autoComplete="off"
         autoCorrect={false}

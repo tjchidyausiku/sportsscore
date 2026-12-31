@@ -4,8 +4,9 @@ import { FieldsForm } from '@/components/FieldsForm';
 import { serverApi } from '@/lib/api';
 import { orLogin, orMissing } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
+import { refereeField } from '@/lib/referee-field';
 import { canManage, loadOrg } from '@/lib/workspace';
-import { createSeason } from '../actions';
+import { createSeason, updateCompetition } from '../actions';
 
 export default async function CompetitionPage({
   params,
@@ -81,6 +82,19 @@ export default async function CompetitionPage({
               { kind: 'date', name: 'startsOn', label: t('seasons.startsOn') },
               { kind: 'date', name: 'endsOn', label: t('seasons.endsOn') },
             ]}
+          />
+        </div>
+      )}
+      {canManage(org.roles) && (
+        <div className="max-w-md">
+          <h3 className="mb-3 font-medium">{t('competitions.signatures')}</h3>
+          <FieldsForm
+            locale={locale}
+            action={updateCompetition.bind(null, locale, org.id, competition.id)}
+            label={t('competitions.signatures')}
+            submitLabel={t('common.save')}
+            hint={t('competitions.signaturesHint')}
+            fields={[refereeField(t, competition.refereeMustSign)]}
           />
         </div>
       )}

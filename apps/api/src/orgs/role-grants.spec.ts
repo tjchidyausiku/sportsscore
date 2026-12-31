@@ -1,8 +1,11 @@
-import type { OrgType, Role } from '@ss/db';
+import { OrgType, Role } from '@ss/db';
 import {
   ADMIN_ROLES,
+  INVITER_ROLES,
   LINEUP_ROLES,
   RESULT_ROLES,
+  SCORING_ROLES,
+  TEAM_ROLES,
   canGrantRole,
   roleFitsOrgType,
 } from './role-grants';
@@ -70,12 +73,40 @@ describe('role sets', () => {
     expect([...LINEUP_ROLES].sort()).toEqual([...ADMIN_ROLES, 'SCORER', 'TEAM_MANAGER'].sort());
   });
 
+  it('SCORING_ROLES = LINEUP_ROLES + TEAM_SCORER, who is in no other set but TEAM_ROLES', () => {
+    expect([...SCORING_ROLES].sort()).toEqual([...LINEUP_ROLES, 'TEAM_SCORER'].sort());
+    expect([...TEAM_ROLES].sort()).toEqual(['TEAM_MANAGER', 'TEAM_SCORER']);
+    // LINEUP_ROLES see dates of birth and edit squads.
+    for (const roles of [ADMIN_ROLES, RESULT_ROLES, LINEUP_ROLES]) {
+      expect(roles).not.toContain('TEAM_SCORER');
+    }
+  });
+
   // The web shows controls by the SDK's copies, so they must not drift from the API's.
   it.each([
     ['ADMIN_ROLES', sdk.ADMIN_ROLES, ADMIN_ROLES],
     ['RESULT_ROLES', sdk.RESULT_ROLES, RESULT_ROLES],
     ['LINEUP_ROLES', sdk.LINEUP_ROLES, LINEUP_ROLES],
+    ['SCORING_ROLES', sdk.SCORING_ROLES, SCORING_ROLES],
+    ['TEAM_ROLES', sdk.TEAM_ROLES, TEAM_ROLES],
+    ['INVITER_ROLES', sdk.INVITER_ROLES, INVITER_ROLES],
+    ['ROLES', sdk.ROLES, Object.values(Role)],
   ] as const)('%s is the same in @ss/sdk', (_name, inSdk, inApi) => {
     expect([...inSdk].sort()).toEqual([...inApi].sort());
+  });
+
+  it('canGrantRole and roleFitsOrgType answer the same in @ss/sdk', () => {
+    const roles = Object.values(Role);
+    for (const role of roles) {
+      for (const type of Object.values(OrgType)) {
+        expect(sdk.roleFitsOrgType(role, type)).toBe(roleFitsOrgType(role, type));
+      }
+      for (const a of roles) {
+        for (const b of roles) {
+          expect(sdk.canGrantRole([a, b], role)).toBe(canGrantRole([a, b], role));
+        }
+      }
+      expect(sdk.canGrantRole([], role)).toBe(false);
+    }
   });
 });

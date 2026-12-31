@@ -13,12 +13,15 @@ import type {
   AdjustmentInput,
   AdjustmentView,
   AuthResult,
+  AppointmentInput,
+  AppointmentView,
   CompetitionView,
   CreateCompetitionInput,
   CreateDivisionInput,
   CreateFixtureInput,
   CreateInvitationInput,
   CreateNewsPostInput,
+  CreateOfficialInput,
   CreateOrgInput,
   CreatePlayerInput,
   CreateSeasonInput,
@@ -40,12 +43,14 @@ import type {
   LoginInput,
   LogoResult,
   Me,
+  Member,
   NewsPostView,
   Org,
   OrgWithRoles,
   PlayerPage,
   PlayerView,
   RegisterInput,
+  Role,
   SeasonView,
   SetResultInput,
   SiteSettingsView,
@@ -56,8 +61,11 @@ import type {
   TableConfig,
   TeamView,
   TokenPair,
+  OfficialView,
+  UpdateCompetitionInput,
   UpdateFixtureInput,
   UpdateNewsPostInput,
+  UpdateOfficialInput,
   UpdatePlayerInput,
   UpdateSiteSettingsInput,
   UpdateTeamInput,
@@ -66,11 +74,22 @@ import type {
 } from './types';
 
 import type {
+  ConfirmInput,
+  FlagDecisionInput,
+  JoinedMatch,
+  JoinResult,
+  MatchCode,
+  MatchCodeStatus,
+  MatchFlag,
+  RefereeSignInput,
   ScoringFixture,
   ScoringFixturesQuery,
   ScoringPack,
+  ScoringState,
+  SignInput,
   SyncInput,
   SyncResult,
+  WaitingMatches,
 } from './scoring';
 
 export { ApiError, type FetchInit, type FetchLike, type FetchResponseLike } from './http';
@@ -162,7 +181,7 @@ export function createApiClient(options: ApiClientOptions) {
   }
 
   const conditions = (expected?: ExpectedMatch) =>
-    qs(expected && { ifRevision: expected.revision, ifHolder: expected.holder ?? '' });
+    qs(expected && { ifRevision: expected.revision });
 
   const org = (orgId: string) => `/orgs/${seg(orgId)}`;
 
@@ -192,6 +211,15 @@ export function createApiClient(options: ApiClientOptions) {
       create: (input: CreateOrgInput) => request<Org>('/orgs', { method: 'POST', body: input }),
       invite: (orgId: string, input: CreateInvitationInput) =>
         request<Invitation>(`/orgs/${seg(orgId)}/invitations`, { method: 'POST', body: input }),
+      members: (orgId: string) => request<Member[]>(`${org(orgId)}/members`),
+      /** Replaces the teams the member is linked to. */
+      setMemberTeams: (orgId: string, userId: string, teamIds: string[]) =>
+        request<Member>(`${org(orgId)}/members/${seg(userId)}/teams`, {
+          method: 'PUT',
+          body: { teamIds },
+        }),
+      removeMemberRole: (orgId: string, userId: string, role: Role) =>
+        request<void>(`${org(orgId)}/members/${seg(userId)}/roles/${role}`, { method: 'DELETE' }),
       acceptInvite: (token: string) =>
         request<AcceptInvitationResult>(`/invitations/${seg(token)}/accept`, { method: 'POST' }),
     },
@@ -267,12 +295,39 @@ export function createApiClient(options: ApiClientOptions) {
       archive: (orgId: string, playerId: string) =>
         request<PlayerView>(`${org(orgId)}/players/${seg(playerId)}/archive`, { method: 'POST' }),
     },
+    /** For admins: referees and other match officials, with their contact details. */
+    officials: {
+      /** By name. Archived ones only when asked for, and last. */
+      list: (orgId: string, query?: { includeArchived?: boolean }) =>
+        request<OfficialView[]>(`${org(orgId)}/officials${qs(query)}`),
+      create: (orgId: string, input: CreateOfficialInput) =>
+        request<OfficialView>(`${org(orgId)}/officials`, { method: 'POST', body: input }),
+      update: (orgId: string, officialId: string, input: UpdateOfficialInput) =>
+        request<OfficialView>(`${org(orgId)}/officials/${seg(officialId)}`, {
+          method: 'PATCH',
+          body: input,
+        }),
+      /** Who has which role in a match, the referee first. For every member. */
+      ofFixture: (orgId: string, fixtureId: string) =>
+        request<AppointmentView[]>(`${org(orgId)}/fixtures/${seg(fixtureId)}/officials`),
+      /** Replaces all of them. */
+      appoint: (orgId: string, fixtureId: string, input: AppointmentInput[]) =>
+        request<AppointmentView[]>(`${org(orgId)}/fixtures/${seg(fixtureId)}/officials`, {
+          method: 'PUT',
+          body: input,
+        }),
+    },
     competitions: {
       list: (orgId: string) => request<CompetitionView[]>(`${org(orgId)}/competitions`),
       get: (orgId: string, competitionId: string) =>
         request<CompetitionView>(`${org(orgId)}/competitions/${seg(competitionId)}`),
       create: (orgId: string, input: CreateCompetitionInput) =>
         request<CompetitionView>(`${org(orgId)}/competitions`, { method: 'POST', body: input }),
+      update: (orgId: string, competitionId: string, input: UpdateCompetitionInput) =>
+        request<CompetitionView>(`${org(orgId)}/competitions/${seg(competitionId)}`, {
+          method: 'PATCH',
+          body: input,
+        }),
       seasons: (orgId: string, competitionId: string) =>
         request<SeasonView[]>(`${org(orgId)}/competitions/${seg(competitionId)}/seasons`),
       createSeason: (orgId: string, competitionId: string, input: CreateSeasonInput) =>
@@ -400,16 +455,83 @@ export function createApiClient(options: ApiClientOptions) {
         request<ScoringFixture[]>(`${org(orgId)}/scoring/fixtures${qs(query)}`),
       pack: (orgId: string, fixtureId: string) =>
         request<ScoringPack>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}`),
+      /** `state` is null while the match is still at `revision`. */
+      state: (orgId: string, fixtureId: string, revision?: number) =>
+        request<{ state: ScoringState | null }>(
+          `${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/state${qs({ revision })}`,
+        ),
       /**
        * Applies each operation exactly once, so after any failure the same batch can be
-       * sent again. `scoring.takenOver` (409, `details.holderName`) while another phone
-       * scores the match.
+       * sent again. An operation for what another phone has is answered `taken`; the others
+       * of the batch go on.
        */
       sync: (orgId: string, fixtureId: string, input: SyncInput) =>
         request<SyncResult>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/sync`, {
           method: 'POST',
           body: input,
         }),
+      /** For admins. It is final: 409 `scoring.flagDecided` for a flag that is not open. */
+      decideFlag: (orgId: string, fixtureId: string, flagId: string, input: FlagDecisionInput) =>
+        request<MatchFlag>(
+          `${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/flags/${seg(flagId)}/decision`,
+          { method: 'POST', body: input },
+        ),
+      /**
+       * Signs for a team that the user is linked to, and gives the state from then on. 409:
+       * `scoring.recordChanged` when the match is no longer the one with this hash,
+       * `scoring.flagsOpen`, `scoring.notDone`, `scoring.refereeFirst`, or `scoring.sameSigner`
+       * for whoever signed for the other team. Do not repeat it unasked: `state` tells whether
+       * the signature is there.
+       */
+      sign: (orgId: string, fixtureId: string, input: SignInput) =>
+        request<ScoringState>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/sign`, {
+          method: 'POST',
+          body: input,
+        }),
+      /**
+       * The referee's name, typed on a phone that records a match of two teams. It is part of
+       * the match from then on, so the teams sign (again) after it. The same errors as `sign`,
+       * of those that fit. The same request again changes nothing.
+       */
+      refereeSign: (orgId: string, fixtureId: string, input: RefereeSignInput) =>
+        request<ScoringState>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/referee-sign`, {
+          method: 'POST',
+          body: input,
+        }),
+      /** For admins: confirms the result in place of the teams. The same errors, without `notDone`
+       * and `refereeFirst`. Also in place of a referee who must sign a match of one phone. */
+      confirm: (orgId: string, fixtureId: string, input: ConfirmInput) =>
+        request<ScoringState>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/confirm`, {
+          method: 'POST',
+          body: input,
+        }),
+      /** For admins, and for team managers with a team in the match: those teams only. */
+      codes: (orgId: string, fixtureId: string) =>
+        request<MatchCodeStatus[]>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/codes`),
+      /**
+       * Takes the place of the team's earlier code; whoever has joined stays in. 409
+       * `scoring.codeTooLate` from 24 hours after the kickoff.
+       */
+      createCode: (orgId: string, fixtureId: string, teamId: string) =>
+        request<MatchCode>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/codes`, {
+          method: 'POST',
+          body: { teamId },
+        }),
+      /** Ends the code, and the access of everybody who joined for the team. */
+      cancelCode: (orgId: string, fixtureId: string, teamId: string) =>
+        request<void>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/codes/${seg(teamId)}`, {
+          method: 'DELETE',
+        }),
+      /**
+       * Joins the match of a code, as typed. 404 `scoring.badCode` whatever is wrong with it, 409
+       * `scoring.otherTeam` for somebody of the other team, 429 after ten attempts in a minute.
+       */
+      join: (code: string) =>
+        request<JoinResult>('/scoring/join', { method: 'POST', body: { code } }),
+      /** The matches that the user has joined with a code, of every organisation. */
+      joined: () => request<JoinedMatch[]>('/scoring/joined'),
+      /** For admins: the matches whose result nobody has confirmed. */
+      waiting: (orgId: string) => request<WaitingMatches>(`${org(orgId)}/scoring/waiting`),
     },
     standings: {
       get: (orgId: string, divisionId: string) =>

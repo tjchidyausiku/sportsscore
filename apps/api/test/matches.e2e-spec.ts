@@ -247,6 +247,9 @@ describe('Lineups, match events, results and the standings queue', () => {
       .set(...as(u))
       .send({ entries });
 
+  const link = (u: RegisteredUser, teamId: string, organisationId = orgId) =>
+    db.teamAssignment.create({ data: { organisationId, teamId, userId: u.user.id } });
+
   const logEvent = (fixtureId: string, body: object, u = owner, org = orgId) =>
     http()
       .post(`/v1/orgs/${org}/fixtures/${fixtureId}/events`)
@@ -741,6 +744,7 @@ describe('Lineups, match events, results and the standings queue', () => {
     it('is open to admins, team managers and scorers, and readable by any member', async () => {
       const m = await mkMatch();
       const entry = [{ playerId: m.p1, starter: true }];
+      await link(members.TEAM_MANAGER, m.homeId);
       for (const role of ['LEAGUE_ADMIN', 'TEAM_MANAGER', 'SCORER'] as const) {
         await putLineup(m.fixtureId, m.homeId, entry, members[role]).expect(200);
       }
@@ -753,6 +757,144 @@ describe('Lineups, match events, results and the standings queue', () => {
           .set(...as(members[role]))
           .expect(200);
       }
+    });
+  });
+
+  describe('team limits', () => {
+    /** Someone new who holds `roles`, linked to `teamIds`. */
+    async function member(roles: Role[], teamIds: string[] = []): Promise<RegisteredUser> {
+      const u = await registerUser(app);
+      for (const role of roles) {
+        await db.membership.create({ data: { userId: u.user.id, organisationId: orgId, role } });
+      }
+      for (const teamId of teamIds) await link(u, teamId);
+      return u;
+    }
+
+    const putSquad = (m: Match, teamId: string, playerId: string, u: RegisteredUser) =>
+      http()
+        .put(`${base()}/seasons/${m.seasonId}/teams/${teamId}/squad`)
+        .set(...as(u))
+        .send({ members: [{ playerId }] });
+
+    const FORBIDDEN = { message: 'orgs.forbidden' };
+
+    it('a team manager sets the lineup of a linked team and gets 403 orgs.forbidden for any other', async () => {
+      const m = await mkMatch();
+      const u = await member(['TEAM_MANAGER'], [m.homeId]);
+      await putLineup(m.fixtureId, m.homeId, [{ playerId: m.p1, starter: true }], u).expect(200);
+      const res = await putLineup(
+        m.fixtureId,
+        m.awayId,
+        [{ playerId: m.q1, starter: true }],
+        u,
+      ).expect(403);
+      expect(res.body).toEqual(FORBIDDEN);
+      expect(await db.lineupEntry.count({ where: { fixtureId: m.fixtureId } })).toBe(1);
+    });
+
+    it('a team manager sets the squad of a linked team and gets 403 orgs.forbidden for any other', async () => {
+      const m = await mkMatch();
+      const u = await member(['TEAM_MANAGER'], [m.homeId]);
+      await putSquad(m, m.homeId, m.p1, u).expect(200);
+      const res = await putSquad(m, m.awayId, m.q1, u).expect(403);
+      expect(res.body).toEqual(FORBIDDEN);
+      expect(await db.squadMember.count({ where: { teamId: m.awayId } })).toBe(0);
+    });
+
+    it('a team manager without a link can change no team', async () => {
+      const m = await mkMatch();
+      const u = await member(['TEAM_MANAGER']);
+      for (const teamId of [m.homeId, m.awayId]) {
+        await putLineup(m.fixtureId, teamId, [], u).expect(403);
+        await putSquad(m, teamId, m.p1, u).expect(403);
+      }
+    });
+
+    it('a link that is removed counts at once', async () => {
+      const m = await mkMatch();
+      const u = await member(['TEAM_MANAGER'], [m.homeId]);
+      await putLineup(m.fixtureId, m.homeId, [], u).expect(200);
+      await http()
+        .put(`${base()}/members/${u.user.id}/teams`)
+        .set(...as(owner))
+        .send({ teamIds: [] })
+        .expect(200);
+      await putLineup(m.fixtureId, m.homeId, [], u).expect(403);
+      await putSquad(m, m.homeId, m.p1, u).expect(403);
+    });
+
+    it('a link that is removed while the change waits for the match counts too', async () => {
+      const m = await mkMatch();
+      const u = await member(['TEAM_MANAGER'], [m.homeId]);
+      let waiting: Promise<request.Response> | undefined;
+      await db.$transaction(async (tx) => {
+        await tx.fixture.update({ where: { id: m.fixtureId }, data: { updatedAt: new Date() } });
+        waiting = putLineup(m.fixtureId, m.homeId, [], u).then((r) => r);
+        await sleep(500);
+        await tx.teamAssignment.deleteMany({ where: { userId: u.user.id } });
+      });
+      expect((await waiting)?.status).toBe(403);
+    });
+
+    it('an admin and a scorer act for every team', async () => {
+      const m = await mkMatch();
+      const linkedScorer = await member(['TEAM_MANAGER', 'SCORER'], [m.homeId]);
+      for (const u of [owner, members.LEAGUE_ADMIN, members.SCORER, linkedScorer]) {
+        for (const [teamId, playerId] of [
+          [m.homeId, m.p1],
+          [m.awayId, m.q1],
+        ] as const) {
+          await putLineup(m.fixtureId, teamId, [{ playerId, starter: true }], u).expect(200);
+          await putSquad(m, teamId, playerId, u).expect(200);
+        }
+      }
+    });
+
+    it('a team scorer edits no lineup, squad or event on the web, and opens linked matches to score', async () => {
+      const m = await mkMatch();
+      const u = await member(['TEAM_SCORER'], [m.homeId]);
+      await putLineup(m.fixtureId, m.homeId, [], u).expect(403);
+      await putSquad(m, m.homeId, m.p1, u).expect(403);
+      await logEvent(
+        m.fixtureId,
+        { type: 'goal', teamId: m.homeId, playerId: m.p1, clockMs: 1 },
+        u,
+      ).expect(403);
+      await http()
+        .get(`${base()}/scoring/fixtures/${m.fixtureId}`)
+        .set(...as(u))
+        .expect(200);
+    });
+
+    it('a team scorer reads no date of birth', async () => {
+      const m = await mkMatch();
+      const DOB = '2012-02-29';
+      const lastName = uname('Child');
+      const child = await mkPlayer(orgId, owner, { dateOfBirth: DOB, lastName });
+      await putSquad(m, m.homeId, child, owner).expect(200);
+      const lineup = [{ playerId: child, starter: true }];
+      await putLineup(m.fixtureId, m.homeId, lineup).expect(200);
+      const u = await member(['TEAM_SCORER'], [m.homeId]);
+      const paths = [
+        `/players/${child}`,
+        `/players?q=${encodeURIComponent(lastName)}`,
+        `/seasons/${m.seasonId}/teams/${m.homeId}/squad`,
+        `/fixtures/${m.fixtureId}/lineups/${m.homeId}`,
+      ];
+      for (const path of paths) {
+        const res = await http()
+          .get(`${base()}${path}`)
+          .set(...as(u))
+          .expect(200);
+        expect(res.text).toContain(child);
+        expect(res.text).not.toContain(DOB);
+      }
+      const seen = await http()
+        .get(`${base()}/players/${child}`)
+        .set(...as(owner))
+        .expect(200);
+      expect(seen.text).toContain(DOB);
     });
   });
 

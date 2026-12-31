@@ -7,6 +7,12 @@ export function apiUrl(): string {
   return url;
 }
 
+/** The website's address, without a slash at the end; null for a build that was not told. */
+export function webUrl(): string | null {
+  const url: unknown = Constants.expoConfig?.extra?.webUrl;
+  return typeof url === 'string' ? url : null;
+}
+
 /** Our project at Expo, which sends the notifications. Null for a build without one. */
 export function projectId(): string | null {
   const eas = Constants.expoConfig?.extra?.eas as { projectId?: unknown } | undefined;

@@ -6,6 +6,8 @@ import { Text } from './Text';
 export interface ListRowProps {
   title: string;
   subtitle?: string;
+  /** Below that, what must not be missed. In a row that can be pressed, the label says it too. */
+  note?: ReactNode;
   leading?: ReactNode;
   trailing?: ReactNode;
   /** Without it the row is only text. */
@@ -19,7 +21,7 @@ export interface ListRowProps {
 }
 
 export function ListRow(props: ListRowProps) {
-  const { title, subtitle, leading, trailing, onPress, checked, toggle } = props;
+  const { title, subtitle, note, leading, trailing, onPress, checked, toggle } = props;
   const c = usePalette();
   const content = (
     <>
@@ -31,6 +33,7 @@ export function ListRow(props: ListRowProps) {
             {subtitle}
           </Text>
         )}
+        {note}
       </View>
       {trailing}
     </>
