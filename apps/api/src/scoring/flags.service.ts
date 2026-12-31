@@ -8,13 +8,15 @@ import { EVENT_NOT_FOUND, sportDefinitionOfDivision } from '../matches/common';
 import { checkPeriod, EventsService } from '../matches/events.service';
 import { closeFlag } from '../matches/flags';
 import { MatchStateService } from '../matches/match-state.service';
+import { ResultRenewalService } from '../matches/result-renewal.service';
+import { clearSignOffs, refreshVerification } from '../matches/verification';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import type { FlagDecisionDto, ScoringOp } from './dto';
 import { isTwoTeam, SIDES, sideOf, type Claim, type Phone, type SideKey } from './seats';
 
 const FLAG_NOT_FOUND = 'scoring.flagNotFound';
 const FLAG_DECIDED = 'scoring.flagDecided';
-const NOT_TWO_TEAM = 'scoring.flagNotTwoTeam';
+export const NOT_TWO_TEAM = 'scoring.flagNotTwoTeam';
 const SAME_PHONE = 'scoring.flagSamePhone';
 const OWN_ENTRY = 'scoring.flagOwnEntry';
 const OTHER_TEAM = 'scoring.flagOtherTeam';
@@ -77,6 +79,7 @@ export class FlagsService {
     private readonly events: EventsService,
     private readonly states: MatchStateService,
     private readonly live: LivePublisher,
+    private readonly renewal: ResultRenewalService,
   ) {}
 
   /** The side whose flag it is, also when the server refused it; null when nobody knows it. */
@@ -155,7 +158,19 @@ export class FlagsService {
         ...settled,
       },
     });
+    if (!settled) await this.reopen(tx, fixtureId);
     await this.states.touchState(tx, ctx, fixtureId);
+  }
+
+  /** A confirmed result with an open disagreement would be a contradiction. */
+  private async reopen(tx: TenantTx, fixtureId: string): Promise<void> {
+    const fixture = await tx.fixture.findUnique({
+      where: { id: fixtureId },
+      select: { verification: true },
+    });
+    if (fixture?.verification !== 'confirmed' && fixture?.verification !== 'league') return;
+    await clearSignOffs(tx, fixtureId);
+    await refreshVerification(tx, fixtureId);
   }
 
   /** One that has ended in the meantime stays as it is: there is nothing to take back. */
@@ -223,7 +238,7 @@ export class FlagsService {
       const flags = await readFlags(tx, fixtureId);
       return flags.find((f) => f.id === flagId) as MatchFlag;
     });
-    this.live.changed(ctx.orgId, fixtureId);
+    if (!(await this.renewal.renew(ctx, fixtureId))) this.live.changed(ctx.orgId, fixtureId);
     return decided;
   }
 

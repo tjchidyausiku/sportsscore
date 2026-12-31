@@ -55,6 +55,8 @@ const SENTINELS = {
   'a scorer’s id': 'Zqscorerid',
   'a sign-off name': 'Zqsignoffname',
   'the note of a flag': 'Zqflagnote',
+  'why a result was confirmed': 'Zqconfirmedas',
+  'the hash of a record': 'Zqrecordhash',
 };
 
 /** The title of the published post: news routes must give it, or they were read empty. */
@@ -65,6 +67,11 @@ const ADULT_NAME = 'Zqopenfirst Zqopenlast';
 
 /** Field names that are never public, whatever they hold. */
 const PRIVATE_FIELDS = [
+  'verification',
+  'signOffs',
+  'recordHash',
+  'resultStale',
+  'resultProblem',
   'dateOfBirth',
   'photoUrl',
   'hiddenFromPublic',
@@ -347,6 +354,19 @@ describe('Privacy sweep of the public API', () => {
         signedAt: new Date(),
       },
     });
+    await db.matchSignOff.create({
+      data: {
+        ...scored,
+        role: 'LEAGUE',
+        method: 'league',
+        userId: owner.user.id,
+        name: SENTINELS['a sign-off name'],
+        reason: SENTINELS['why a result was confirmed'],
+        recordHash: SENTINELS['the hash of a record'],
+        signedAt: new Date(),
+      },
+    });
+    await db.fixture.update({ where: { id: fixtureId }, data: { verification: 'league' } });
     await add(`/${orgId}/divisions/${divisionId}/adjustments`, {
       teamId: away,
       column: 'PTS',

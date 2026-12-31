@@ -31,7 +31,7 @@ const UPDATE = process.env.UPDATE_RECORDINGS === '1';
 /** Kick-off, in the recording's own time. */
 const KICKOFF = Date.UTC(2027, 3, 3, 13, 0, 0);
 /** Times that depend on when the test runs, and that the recording holds relative to kick-off. */
-const MOMENTS = ['serverNow', 'anchorAt', 'voidedAt', 'signedAt', 'decidedAt'];
+const MOMENTS = ['serverNow', 'anchorAt', 'voidedAt', 'signedAt', 'decidedAt', 'doneAt'];
 
 type Side = 'home' | 'away';
 interface RecordedPlayer {
@@ -209,6 +209,8 @@ describe('Scoring: the recorded matches', () => {
         if (MOMENTS.includes(key)) {
           return new Date(Date.parse(v) - kickoff + KICKOFF).toISOString();
         }
+        // It is made of ids, which are others in every run.
+        if (key === 'recordHash') return 'record-hash';
         return names.get(v) ?? v;
       });
 

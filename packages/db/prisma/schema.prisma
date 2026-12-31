@@ -110,8 +110,9 @@ model User {
 
   teamAssignments TeamAssignment[]
   matchSeats      MatchSeat[]
-  raisedFlags     MatchFlag[]     @relation("MatchFlagRaisedBy")
-  decidedFlags    MatchFlag[]     @relation("MatchFlagDecidedBy")
+  matchSignOffs   MatchSignOff[]
+  raisedFlags     MatchFlag[]      @relation("MatchFlagRaisedBy")
+  decidedFlags    MatchFlag[]      @relation("MatchFlagDecidedBy")
 }
 
 model Membership {
@@ -237,6 +238,18 @@ enum FixtureStatus {
 enum ResultSource {
   MANUAL
   EVENTS
+}
+
+/// Null: no result, one that an admin typed, or one phone and unsigned.
+enum Verification {
+  /// Two teams record the match, and the result is not confirmed.
+  provisional
+  /// Both teams signed the record as it is.
+  confirmed
+  /// An admin confirmed it, with a reason.
+  league
+  /// One phone recorded it, and names were typed there.
+  onePhone
 }
 
 model Venue {
@@ -435,6 +448,8 @@ model Fixture {
   awayResult      Json?
   resultSource    ResultSource?
   resultEnteredAt DateTime?     @db.Timestamptz(3)
+  /// How far the result is agreed to. Only `refreshVerification` in the API writes it.
+  verification    Verification?
   createdAt       DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime      @updatedAt @db.Timestamptz(3)
 
@@ -452,6 +467,7 @@ model Fixture {
   @@index([organisationId])
   @@index([organisationId, divisionId, round])
   @@index([organisationId, kickoffAt])
+  @@index([organisationId, verification, kickoffAt])
   @@index([organisationId, homeTeamId])
   @@index([organisationId, awayTeamId])
   @@index([organisationId, venueId])
@@ -541,6 +557,10 @@ model MatchState {
   scorerUserId   String?
   /// A seat was once `team` or `covering`. It stays true.
   twoTeam        Boolean      @default(false)
+  /// The entries of a match of two teams have changed since its result was made from them.
+  resultStale    Boolean      @default(false)
+  /// Why these entries make no valid result: an i18n key. The result before them stays.
+  resultProblem  String?
   createdAt      DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
 
@@ -657,20 +677,41 @@ enum SignOffRole {
   HOME_CAPTAIN
   AWAY_CAPTAIN
   REFEREE
+  /// Somebody linked to the team, with their own account.
+  HOME_TEAM
+  AWAY_TEAM
+  /// An admin, in place of the teams.
+  LEAGUE
 }
 
-/// A captain's or the referee's agreement to the match. Any later change removes it.
+/// typed: a name on a phone. account: a team, by its own account. league: an admin.
+enum SignOffMethod {
+  account
+  typed
+  league
+}
+
+/// Somebody's agreement to the match. Any later change of it removes this.
 model MatchSignOff {
-  id             String       @id @default(cuid())
+  id             String        @id @default(cuid())
   organisationId String
-  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  organisation   Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   fixtureId      String
-  fixture        Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
+  fixture        Fixture       @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
   role           SignOffRole
+  method         SignOffMethod @default(typed)
+  /// As it was then. It may be empty for an account.
   name           String
-  signedAt       DateTime     @db.Timestamptz(3)
-  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
-  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+  userId         String?
+  user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// What was signed. Null for a typed name.
+  recordHash     String?
+  /// Why an admin confirmed it. Only for those who record the match, and admins. Never in a
+  /// log or audit data.
+  reason         String?
+  signedAt       DateTime      @db.Timestamptz(3)
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
 
   @@unique([organisationId, id])
   @@unique([fixtureId, role])

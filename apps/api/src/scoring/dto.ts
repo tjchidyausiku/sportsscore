@@ -1,8 +1,17 @@
-import { SignOffRole } from '@ss/db';
+import type { SignOffRole } from '@ss/db';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Matches, Min, ValidateNested } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Length,
+  Matches,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 import { z } from 'zod';
-import { NO_CONTROL_CHARS, QueryInt } from '../club/common';
+import { NO_CONTROL_CHARS, QueryInt, Trim } from '../club/common';
 import { LogEventDto, MAX_CLOCK_MS, MAX_LINEUP, MAX_SIDE_VALUE } from '../matches/dto';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -34,6 +43,30 @@ export class ScoringStateQuery {
   revision?: number;
 }
 
+const HASH = /^[0-9a-f]{64}$/;
+
+/** `recordHash`: of the state that the person saw. */
+export class SignDto {
+  @IsIn(['home', 'away'])
+  side!: 'home' | 'away';
+
+  @IsString()
+  @Matches(HASH)
+  recordHash!: string;
+}
+
+export class ConfirmDto {
+  @Trim()
+  @IsString()
+  @Length(1, 200)
+  @Matches(NO_CONTROL_CHARS)
+  reason!: string;
+
+  @IsString()
+  @Matches(HASH)
+  recordHash!: string;
+}
+
 /** What an admin decides about a flag. `event`: the entry that was missing, to log it. */
 export class FlagDecisionDto {
   @IsIn(['upheld', 'dismissed'])
@@ -52,6 +85,8 @@ const score = z.number().int().min(0).max(MAX_SIDE_VALUE);
 /** An event of a phone by the id that phone gave it, or one logged on the web by its own. */
 const eventRef = { eventOpId: z.string().uuid().optional(), eventId: id.optional() };
 const side = z.enum(['home', 'away']);
+/** The roles whose names are typed on a phone. The others sign with an account. */
+const TYPED_ROLES = ['HOME_CAPTAIN', 'AWAY_CAPTAIN', 'REFEREE'] as const satisfies SignOffRole[];
 const base = { opId: z.string().uuid(), at: phoneTime };
 
 const lineupEntry = z
@@ -132,12 +167,14 @@ const operation = z
       })
       .strict(),
     z.object({ ...base, kind: z.literal('withdrawFlag'), flagOpId: z.string().uuid() }).strict(),
+    /** Everything that the side has recorded has arrived. */
+    z.object({ ...base, kind: z.literal('done'), side }).strict(),
     z.object({ ...base, kind: z.literal('finish') }).strict(),
     z
       .object({
         ...base,
         kind: z.literal('signOff'),
-        role: z.nativeEnum(SignOffRole),
+        role: z.enum(TYPED_ROLES),
         name: z.string().trim().min(1).max(80).regex(NO_CONTROL_CHARS),
         homeScore: score,
         awayScore: score,

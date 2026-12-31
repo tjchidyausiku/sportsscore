@@ -1385,7 +1385,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         'applied',
         'applied',
         'applied',
-        'rejected orgs.forbidden',
+        'rejected scoring.signOnline',
         `forbidden away ${FORBIDDEN}`,
       ]);
       await send(m, [lineup(m)], {}, fan).expect(403);
@@ -1736,7 +1736,14 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         clock({ period: 2, running: false, periodEnded: true, elapsedMs: HALF }),
         op('finish'),
       ]);
-      expect(outcomes(await sync(m, [signOff('REFEREE', 'R Moyo', [1, 1])]))).toEqual(['applied']);
+      await theirs(m, [op('done', { side: 'away' })]);
+      const { state } = await ours(m, [op('done', { side: 'home' })]);
+      const { recordHash } = state as unknown as { recordHash: string };
+      await http()
+        .post(`/v1/orgs/${orgId}/scoring/fixtures/${m.fixtureId}/sign`)
+        .set(...as(homeScorer))
+        .send({ side: 'home', recordHash })
+        .expect(200);
       const before = await footprint(m);
       const announce = jest.spyOn(app.get(NotifyQueueService), 'announce');
       const changed = jest.spyOn(app.get(LivePublisher), 'changed');

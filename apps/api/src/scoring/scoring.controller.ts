@@ -4,7 +4,13 @@ import { Ctx, type ClubCtx } from '../club/common';
 import { OrgAccessGuard } from '../orgs/org-access.guard';
 import { ADMIN_ROLES, SCORING_ROLES } from '../orgs/role-grants';
 import { Roles } from '../orgs/roles.decorator';
-import { FlagDecisionDto, ScoringFixturesQuery, ScoringStateQuery } from './dto';
+import {
+  ConfirmDto,
+  FlagDecisionDto,
+  ScoringFixturesQuery,
+  ScoringStateQuery,
+  SignDto,
+} from './dto';
 import { FlagsService, type MatchFlag } from './flags.service';
 import {
   PackService,
@@ -12,7 +18,9 @@ import {
   type ScoringPack,
   type ScoringState,
 } from './pack.service';
+import { SigningService } from './signing.service';
 import { SyncService, type SyncResult } from './sync.service';
+import { WaitingService, type WaitingMatches } from './waiting.service';
 
 @Controller('orgs/:orgId/scoring/fixtures')
 @UseGuards(JwtGuard, OrgAccessGuard)
@@ -22,6 +30,7 @@ export class ScoringController {
     private readonly packs: PackService,
     private readonly syncs: SyncService,
     private readonly flags: FlagsService,
+    private readonly signing: SigningService,
   ) {}
 
   @Get()
@@ -68,5 +77,40 @@ export class ScoringController {
     @Body() dto: FlagDecisionDto,
   ): Promise<MatchFlag> {
     return this.flags.decide(ctx, fixtureId, flagId, dto);
+  }
+
+  /** A team signs what it saw. Only somebody linked to it may: the service checks that. */
+  @Post(':fixtureId/sign')
+  @HttpCode(200)
+  sign(
+    @Ctx() ctx: ClubCtx,
+    @Param('fixtureId') fixtureId: string,
+    @Body() dto: SignDto,
+  ): Promise<ScoringState> {
+    return this.signing.sign(ctx, fixtureId, dto);
+  }
+
+  /** An admin confirms the result in place of the teams. */
+  @Post(':fixtureId/confirm')
+  @HttpCode(200)
+  @Roles(...ADMIN_ROLES)
+  confirm(
+    @Ctx() ctx: ClubCtx,
+    @Param('fixtureId') fixtureId: string,
+    @Body() dto: ConfirmDto,
+  ): Promise<ScoringState> {
+    return this.signing.confirm(ctx, fixtureId, dto);
+  }
+}
+
+@Controller('orgs/:orgId/scoring/waiting')
+@UseGuards(JwtGuard, OrgAccessGuard)
+@Roles(...ADMIN_ROLES)
+export class WaitingController {
+  constructor(private readonly waiting: WaitingService) {}
+
+  @Get()
+  list(@Ctx() ctx: ClubCtx): Promise<WaitingMatches> {
+    return this.waiting.list(ctx);
   }
 }

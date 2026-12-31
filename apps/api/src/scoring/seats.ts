@@ -3,6 +3,7 @@ import type { MatchSeat, SeatKind } from '@ss/db';
 import { isId, notFound, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND } from '../competitions/common';
 import { MatchStateService } from '../matches/match-state.service';
+import { recordChanged } from '../matches/verification';
 import { FORBIDDEN } from '../orgs/org-access.guard';
 import { linkedTeamsOf, teamAccessOf } from '../orgs/team-access';
 
@@ -12,7 +13,7 @@ export type Part = SideKey | 'clock';
 
 export const SIDES = ['home', 'away'] as const satisfies readonly SideKey[];
 
-const TEAM_FORBIDDEN = 'scoring.teamForbidden';
+export const TEAM_FORBIDDEN = 'scoring.teamForbidden';
 
 /** A match as far as it matters who may record it. None of this ever changes. */
 export interface SeatMatch {
@@ -110,7 +111,11 @@ function kindFor({ all, linked }: Rights, side: SideKey): SeatKind {
  * What the user may record. It reads the roles too, and does not trust those that the request
  * came with: a batch takes a while, and a right that was removed counts at once.
  */
-async function rightsOf(db: TenantTx, userId: string, { teams }: SeatMatch): Promise<Rights> {
+export async function rightsOf(
+  db: TenantTx,
+  userId: string,
+  { teams }: SeatMatch,
+): Promise<Rights> {
   const memberships = await db.membership.findMany({ where: { userId }, select: { role: true } });
   const roles = memberships.map((m) => m.role);
   const access = await teamAccessOf(db, userId, roles);
@@ -232,18 +237,37 @@ export class SeatsService {
       changed = true;
     }
     if (!changed) return;
+    await this.raise(tx, phone, board);
+    const twoTeam = isTwoTeam(claim);
+    await tx.matchState.update({
+      where: { fixtureId },
+      data: { twoTeam, ...(takesClock ? { deviceId, scorerUserId: ctx.userId } : {}) },
+    });
+    // The names typed on one phone agreed to another way of recording. And from now on the
+    // result follows the entries, also those that arrived after it.
+    if (twoTeam && !board.twoTeam) await recordChanged(tx, fixtureId);
+  }
+
+  /**
+   * The team of the side has entered everything. Call it after `save`, which gives the phone
+   * the seat. It stays so until another phone takes the side or the result is cleared.
+   */
+  async done(tx: TenantTx, phone: Phone, { board }: Claim, side: SideKey, at: Date): Promise<void> {
+    const { count } = await tx.matchSeat.updateMany({
+      where: { fixtureId: phone.match.fixtureId, side, doneAt: null },
+      data: { doneAt: at },
+    });
+    if (count > 0) await this.raise(tx, phone, board);
+  }
+
+  /** Raises the match's revision, unless this transaction has done so since it read `board`. */
+  private async raise(tx: TenantTx, { ctx, match }: Phone, { revision }: Board): Promise<void> {
+    const { fixtureId } = match;
     const state = await tx.matchState.findUnique({
       where: { fixtureId },
       select: { revision: true },
     });
-    if ((state?.revision ?? 0) === board.revision) await this.states.touchState(tx, ctx, fixtureId);
-    await tx.matchState.update({
-      where: { fixtureId },
-      data: {
-        twoTeam: isTwoTeam(claim),
-        ...(takesClock ? { deviceId, scorerUserId: ctx.userId } : {}),
-      },
-    });
+    if ((state?.revision ?? 0) === revision) await this.states.touchState(tx, ctx, fixtureId);
   }
 
   /** The phone stands in for the team of this side, for as long as its user has a side here. */

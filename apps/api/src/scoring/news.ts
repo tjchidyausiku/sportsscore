@@ -111,17 +111,31 @@ function difference(op: ScoringOp, at: Date, before: Moment, after: Moment): New
   }
 }
 
-/** The match was finished so long ago that finishing it again only corrects it. */
-async function finishedLongAgo(tx: TenantTx, fixtureId: string): Promise<boolean> {
+/** When a phone first finished the match, by the server's clock. */
+async function firstFinish(tx: TenantTx, fixtureId: string): Promise<Date | null> {
   const first = await tx.scoringOp.findFirst({
     where: { fixtureId, kind: 'finish', errorKey: null },
     select: { createdAt: true },
     orderBy: { createdAt: 'asc' },
   });
-  return (
-    first !== null &&
-    newsUntil({ kind: 'fullTime', at: first.createdAt.toISOString() }) < Date.now()
-  );
+  return first?.createdAt ?? null;
+}
+
+/** So long ago that finishing the match again only corrects it. */
+const isLongAgo = (finishedAt: Date): boolean =>
+  newsUntil({ kind: 'fullTime', at: finishedAt.toISOString() }) < Date.now();
+
+/**
+ * The score of a finished match has changed with entries that arrived later. That is the same
+ * news as a new finish. A match that no phone finished was never announced.
+ */
+export async function correctedNews(
+  tx: TenantTx,
+  match: { organisationId: string; fixtureId: string },
+): Promise<NotifyJob[]> {
+  const finishedAt = await firstFinish(tx, match.fixtureId);
+  if (!finishedAt || isLongAgo(finishedAt)) return [];
+  return [{ ...match, kind: 'fullTime', marker: 'once', at: new Date().toISOString() }];
 }
 
 /**
@@ -182,6 +196,7 @@ export async function newsOf(
   }
   news = news.filter(isNews);
   if (news.length === 0) return [];
-  if (op.kind === 'finish' && (await finishedLongAgo(tx, fixtureId))) return [];
+  const finishedAt = op.kind === 'finish' ? await firstFinish(tx, fixtureId) : null;
+  if (finishedAt && isLongAgo(finishedAt)) return [];
   return news.map((n) => ({ ...match, ...n }));
 }

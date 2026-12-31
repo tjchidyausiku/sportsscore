@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   HttpException,
   Inject,
   Injectable,
@@ -23,20 +22,23 @@ import {
 import { LineupsService } from '../matches/lineups.service';
 import { MatchStateService } from '../matches/match-state.service';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
+import { ResultRenewalService } from '../matches/result-renewal.service';
 import { ResultsService } from '../matches/results.service';
 import { StandingsQueueService } from '../matches/standings-queue.service';
-import { FORBIDDEN } from '../orgs/org-access.guard';
+import { assertNotSettled, FINISHED, refreshVerification } from '../matches/verification';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import { refOf, syncSchema, type EventRef, type ScoringOp, type SyncInput } from './dto';
-import { FlagsService } from './flags.service';
+import { FlagsService, NOT_TWO_TEAM } from './flags.service';
 import { newsOf, newsWithout, sameScore } from './news';
 import { PackService, scoreOfResult, type ScoringState } from './pack.service';
 import {
+  isTwoTeam,
   NoAccess,
   openMatch,
   Refused,
   SeatsService,
   sideOf,
+  type Claim,
   type Need,
   type Part,
   type Phone,
@@ -48,7 +50,8 @@ export interface OpResult {
   opId: string;
   /**
    * `held`: an admin has called the match off. Nothing is stored for the operation, so the
-   * phone keeps it and sends it again: once the match is reinstated, it is applied.
+   * phone keeps it and sends it again: once the match is reinstated, it is applied. The same for
+   * a typed sign-off of somebody who may not give one now: the right may come back.
    * `taken`: another phone has the `part` of the match that it needs. `forbidden`: the user may
    * not act for the team of `part`. Nothing is stored for these either.
    */
@@ -67,11 +70,11 @@ export interface SyncResult {
 }
 
 const INVALID = 'scoring.invalid';
-const FINISHED = 'scoring.finished';
 const NOT_FINISHED = 'scoring.notFinished';
 const RESULT_ENTERED = 'scoring.resultEntered';
 const EVENT_REMOVED = 'scoring.eventRemoved';
 const OTHER_SCORE = 'scoring.otherScore';
+const SIGN_ONLINE = 'scoring.signOnline';
 
 /** The answers that mean "this operation is wrong", whenever it is sent. */
 const REJECTING = [400, 403, 404, 409];
@@ -79,12 +82,15 @@ const REJECTING = [400, 403, 404, 409];
 type OpKind = ScoringOp['kind'];
 
 /** What an abandoned match does not take: its clock and its end. Actions still count. */
-const ENDING: readonly OpKind[] = ['clock', 'finish', 'signOff'];
+const ENDING: readonly OpKind[] = ['clock', 'finish', 'signOff', 'done'];
 /** What a match that is not played does not take: everything but lineups. */
 const SCORING: readonly OpKind[] = [...ENDING, 'event', 'void', 'flag', 'withdrawFlag'];
 
 /** Postponed or cancelled: nothing can be scored, so no phone takes anything either. */
 const isOff = (status: FixtureStatus): boolean => status === 'POSTPONED' || status === 'CANCELLED';
+
+/** What changes the match, or says that it should be: see `assertNotSettled`. */
+const CHANGING: readonly OpKind[] = ['lineup', 'event', 'void', 'flag', 'finish'];
 
 /**
  * The kinds that wait until an admin reinstates the match. They are not wrong: the phone was
@@ -102,7 +108,8 @@ class AlreadyAnswered extends Error {
 
 /** Rolls a transaction back when the operation has to wait for an admin. */
 class Held extends Error {
-  constructor() {
+  /** `alone`: what comes after it need not wait. */
+  constructor(readonly alone = false) {
     super('operation held');
   }
 }
@@ -184,6 +191,7 @@ export class SyncService {
     private readonly packs: PackService,
     private readonly seats: SeatsService,
     private readonly flags: FlagsService,
+    private readonly renewal: ResultRenewalService,
     private readonly live: LivePublisher,
     private readonly notify: NotifyQueueService,
   ) {}
@@ -224,7 +232,8 @@ export class SyncService {
       // Once for the batch, also when it stopped halfway: what was applied stays. A repeated
       // operation may have been applied by a request that failed before it came to this.
       const applied = results.some((r) => r.outcome === 'applied' || r.outcome === 'duplicate');
-      if (applied) this.live.changed(ctx.orgId, fixtureId);
+      const renewed = await this.renewal.renew(ctx, fixtureId);
+      if (applied && !renewed) this.live.changed(ctx.orgId, fixtureId);
       this.notify.announce(batch.news);
     }
     return { results, state: await this.packs.state(ctx, fixtureId) };
@@ -248,6 +257,7 @@ export class SyncService {
       if (err instanceof NoAccess) throw err;
       if (err instanceof Refused) return this.refuse(batch, op, err.refusal);
       if (err instanceof Held) {
+        if (err.alone) return { opId: op.opId, outcome: 'held' };
         // An action may be about one before it, and the end of the match is about all of them.
         // On an abandoned match, only what belongs to its end waits for each other.
         if (!ENDING.includes(op.kind)) batch.behind = SCORING;
@@ -289,9 +299,7 @@ export class SyncService {
       if (before) throw new AlreadyAnswered(before);
       if ([...heldIn(status), ...batch.behind].includes(op.kind)) throw new Held();
       const claim = await this.seats.check(tx, batch.phone, await this.needOf(tx, batch, op));
-      // The typed sign-off is for admins and neutral scorers, from any phone.
-      if (op.kind === 'signOff' && !claim.board.rights.all) throw new ForbiddenException(FORBIDDEN);
-      if (op.kind === 'flag') this.flags.checkRaise(claim, batch.phone, op);
+      await this.checkKind(tx, batch, op, claim);
       const replaced =
         op.kind === 'event' && op.replaces
           ? await this.assertReplaceable(tx, batch, op.replaces)
@@ -308,11 +316,29 @@ export class SyncService {
       );
       // The end of the match has released the clock.
       if (op.kind !== 'finish') await this.seats.save(tx, batch.phone, claim);
+      if (op.kind === 'done') {
+        await this.seats.done(tx, batch.phone, claim, op.side, batch.serverTime(op.at));
+      }
       await tx.scoringOp.create({
         data: { organisationId: ctx.orgId, fixtureId, opId: op.opId, kind: op.kind },
       });
       return { bumped, news };
     });
+  }
+
+  /** What some kinds need besides the seat. */
+  private async checkKind(tx: TenantTx, batch: Batch, op: ScoringOp, claim: Claim): Promise<void> {
+    const { rights, twoTeam } = claim.board;
+    if (CHANGING.includes(op.kind)) await assertNotSettled(tx, batch.fixtureId, rights);
+    if (op.kind === 'flag') this.flags.checkRaise(claim, batch.phone, op);
+    if (op.kind === 'done' && !isTwoTeam(claim)) {
+      throw new ConflictException({ message: NOT_TWO_TEAM });
+    }
+    if (op.kind === 'signOff') {
+      if (twoTeam) throw new ConflictException({ message: SIGN_ONLINE });
+      // The typed sign-off is for admins and neutral scorers, from any phone.
+      if (!rights.all) throw new Held(true);
+    }
   }
 
   /**
@@ -331,8 +357,8 @@ export class SyncService {
       if (!side) throw invalid(TEAM_NOT_IN_FIXTURE);
       sides.add(side);
     }
-    if (op.kind === 'flag') {
-      // The entry is the other team's, and stays as it is.
+    if (op.kind === 'flag' || op.kind === 'done') {
+      // The entry that a flag is about is the other team's, and stays as it is.
       sides.add(op.side);
     } else if (op.kind === 'withdrawFlag') {
       const earlier = batch.ops.slice(0, batch.ops.indexOf(op));
@@ -476,10 +502,17 @@ export class SyncService {
         const { resultSource } = await this.fixtureOf(tx, fixtureId);
         // An admin decided this; a phone that was offline must not undo it.
         if (resultSource === 'MANUAL') throw new ConflictException({ message: RESULT_ENTERED });
+        if (await this.results.isCurrent(tx, fixtureId)) {
+          // It has this result already, and perhaps the signatures of the teams.
+          return this.states.releaseClock(tx, ctx, fixtureId);
+        }
         return this.results.finishIn(tx, ctx, fixtureId, resultsVersion, batch.serverTime(op.at));
       }
       case 'signOff':
         return this.signOff(tx, batch, op);
+      case 'done':
+        // The seat holds it: see `applyOnce`.
+        return;
     }
   }
 
@@ -596,13 +629,14 @@ export class SyncService {
     if (official?.home !== op.homeScore || official.away !== op.awayScore) {
       throw new ConflictException({ message: OTHER_SCORE });
     }
-    const signed = { name: op.name, signedAt: batch.serverTime(op.at) };
+    const signed = { method: 'typed', name: op.name, signedAt: batch.serverTime(op.at) } as const;
     await tx.matchSignOff.upsert({
       where: { fixtureId_role: { fixtureId, role: op.role } },
       create: { organisationId: ctx.orgId, fixtureId, role: op.role, ...signed },
       update: signed,
     });
     await this.states.touchState(tx, ctx, fixtureId);
+    await refreshVerification(tx, fixtureId);
     // The role only: a captain may be a child, and audit data is kept.
     await audit(tx, ctx, 'match.signOff', 'Fixture', fixtureId, { role: op.role });
   }

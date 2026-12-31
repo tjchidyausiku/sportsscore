@@ -1,0 +1,115 @@
+import { createHash } from 'node:crypto';
+import type { Fixture, LineupEntry, MatchEvent, MatchState } from '@ss/db';
+import type { SideKey } from './seats';
+
+/** One player of a lineup. */
+export interface RecordLineupEntry {
+  side: SideKey;
+  playerId: string;
+  starter: boolean;
+  shirtNumber: number | null;
+  position: string | null;
+}
+
+/** One entry that counts. Equal ones stay as often as they are there. */
+export interface RecordEntry {
+  side: SideKey;
+  type: string;
+  playerId: string | null;
+  secondaryPlayerId: string | null;
+  position: string | null;
+  period: number | null;
+  clockMs: number;
+}
+
+/**
+ * What both teams sign. Not in it, as it changes nothing of the match: ids and the order of
+ * arrival, who recorded it and is done, flags, the teams' signatures, the clock and names.
+ */
+export interface MatchRecord {
+  teams: Record<SideKey, string>;
+  /** As stored, with all that the sport counts for a side. */
+  result: Record<SideKey, unknown>;
+  lineups: readonly RecordLineupEntry[];
+  entries: readonly RecordEntry[];
+  /** The referee's sign-off. */
+  referee: { name: string } | null;
+}
+
+/** Raise it when the form changes: an old signature then no longer fits. */
+const VERSION = 1;
+
+/** JSON with one spelling: the keys sorted, whatever order they were written in. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (typeof value !== 'object' || value === null) return JSON.stringify(value ?? null);
+  const fields = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1));
+  return `{${fields.map(([key, v]) => `${JSON.stringify(key)}:${canonical(v)}`).join(',')}}`;
+}
+
+const sorted = (list: readonly object[]) =>
+  list
+    .map((item) => ({ item, text: canonical(item) }))
+    .sort((a, b) => (a.text < b.text ? -1 : a.text > b.text ? 1 : 0))
+    .map(({ item }) => item);
+
+/**
+ * The fingerprint of a record: SHA-256, in hex. It tells whether two people saw the same, and
+ * is no secret. Only the server works it out.
+ */
+export function recordHash({ teams, result, lineups, entries, referee }: MatchRecord): string {
+  const text = canonical({
+    v: VERSION,
+    teams,
+    result,
+    lineups: sorted(lineups),
+    entries: sorted(entries),
+    referee,
+  });
+  return createHash('sha256').update(text).digest('hex');
+}
+
+interface Match {
+  fixture: Pick<
+    Fixture,
+    'homeTeamId' | 'awayTeamId' | 'homeResult' | 'awayResult' | 'status' | 'resultSource'
+  >;
+  state: Pick<MatchState, 'twoTeam' | 'resultStale'> | null;
+  lineups: readonly LineupEntry[];
+  /** Voided ones included. */
+  events: readonly MatchEvent[];
+}
+
+/**
+ * The hash of a match as it is in the database. Null when there is nothing to sign: only a
+ * finished match of two teams has a record, while its result is the one that its entries make.
+ */
+export function hashOfMatch({ fixture, state, lineups, events }: Match): string | null {
+  const { homeTeamId, awayTeamId, status, resultSource } = fixture;
+  if (status !== 'COMPLETED' || resultSource !== 'EVENTS') return null;
+  if (!state?.twoTeam || state.resultStale) return null;
+  const sideOf = (teamId: string): SideKey => (teamId === homeTeamId ? 'home' : 'away');
+  return recordHash({
+    teams: { home: homeTeamId, away: awayTeamId },
+    result: { home: fixture.homeResult, away: fixture.awayResult },
+    lineups: lineups.map(({ teamId, playerId, starter, shirtNumber, position }) => ({
+      side: sideOf(teamId),
+      playerId,
+      starter,
+      shirtNumber,
+      position,
+    })),
+    entries: events
+      .filter((e) => e.voidedAt === null)
+      .map(({ teamId, type, playerId, secondaryPlayerId, position, period, clockMs }) => ({
+        side: sideOf(teamId),
+        type,
+        playerId,
+        secondaryPlayerId,
+        position,
+        period,
+        clockMs,
+      })),
+    referee: null,
+  });
+}

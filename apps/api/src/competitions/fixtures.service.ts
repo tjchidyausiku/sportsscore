@@ -35,6 +35,7 @@ import { assertExpected, type ExpectedMatch } from '../matches/expected';
 import { StandingsQueueService } from '../matches/standings-queue.service';
 import { LivePublisher } from '../live/live-publisher.service';
 import { MatchStateService } from '../matches/match-state.service';
+import { refreshVerification } from '../matches/verification';
 
 export interface FixtureView {
   id: string;
@@ -481,6 +482,7 @@ export class FixturesService {
         await this.states.touchState(tx, ctx, id);
         await this.states.stopClock(tx, id);
         if (data.status === 'SCHEDULED') await this.states.resetClockIfNoEvents(tx, id);
+        await refreshVerification(tx, id);
       } else {
         await tx.fixture.update({ where: { id }, data });
       }

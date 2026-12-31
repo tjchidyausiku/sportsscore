@@ -1,6 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { localDateTimeToUtc, localParts } from '@ss/core';
-import type { FixtureStatus, ResultSource, SeatKind, SignOffRole } from '@ss/db';
+import type {
+  FixtureStatus,
+  ResultSource,
+  SeatKind,
+  SignOffMethod,
+  SignOffRole,
+  Verification,
+} from '@ss/db';
 import type { ClubCtx, TenantTx } from '../club/common';
 import { compareText, invalid, orgTimezone } from '../competitions/common';
 import { addDays, isSupportedDate } from '../competitions/fixture-time';
@@ -10,10 +17,12 @@ import {
   type FixtureView,
 } from '../competitions/fixtures.service';
 import { toEventView, type EventView } from '../matches/events.service';
-import { MatchStateService, type Score } from '../matches/match-state.service';
+import { isStale, MatchStateService, type Score } from '../matches/match-state.service';
+import { ResultRenewalService } from '../matches/result-renewal.service';
 import { teamAccessOf } from '../orgs/team-access';
 import type { ScoringFixturesQuery } from './dto';
 import { readFlags, type MatchFlag } from './flags.service';
+import { hashOfMatch } from './record';
 import { openMatch, scorerName, SIDES, sidesOf, teamSidesOf, type SideKey } from './seats';
 
 export type ScoringTeam = FixtureView['home'] & { logoUrl: string | null };
@@ -52,6 +61,20 @@ export interface Seat {
   doneAt: Date | null;
 }
 
+/** Somebody's agreement to the match. Only for those who may read the scoring state. */
+export interface SignOff {
+  role: SignOffRole;
+  /** typed: a name on a phone. account: the team, by its own account. league: an admin. */
+  method: SignOffMethod;
+  /** As it was then. It may be empty. */
+  name: string;
+  /** Null for a typed name, and when the account is gone. */
+  userId: string | null;
+  /** Why an admin confirmed the result. */
+  reason: string | null;
+  signedAt: Date;
+}
+
 export interface ScoringState {
   /** Rises with every change of the match, also when another phone takes a side or the clock. */
   revision: number;
@@ -68,9 +91,18 @@ export interface ScoringState {
   resultSource: ResultSource | null;
   /**
    * The score of the result; null while there is none. Actions that arrive after a finish
-   * change the score above, but the result only when the match is finished again.
+   * change the score above. The result follows by itself in a match of two teams, and
+   * otherwise when the match is finished again.
    */
   officialScore: Score | null;
+  /** The entries have changed since the result was made from them. */
+  resultStale: boolean;
+  /** Why they make no valid result: an i18n key. The one before them stays. */
+  resultProblem: string | null;
+  /** What both teams sign: see `record.ts`. Null while there is nothing to sign. */
+  recordHash: string | null;
+  /** How far the result is agreed to. */
+  verification: Verification | null;
   seats: Seat[];
   /** The phone that runs the clock. */
   clockPhone: { deviceId: string; name: string } | null;
@@ -79,7 +111,7 @@ export interface ScoringState {
   lineups: { home: PackLineupEntry[]; away: PackLineupEntry[] };
   /** Voided ones included, in seq order. */
   events: EventView[];
-  signOffs: { role: SignOffRole; name: string; signedAt: Date }[];
+  signOffs: SignOff[];
   /** Where the teams disagree, settled ones included. */
   flags: MatchFlag[];
 }
@@ -115,7 +147,10 @@ export function scoreOfResult(home: unknown, away: unknown): Score | null {
 
 @Injectable()
 export class PackService {
-  constructor(private readonly states: MatchStateService) {}
+  constructor(
+    private readonly states: MatchStateService,
+    private readonly renewal: ResultRenewalService,
+  ) {}
 
   /**
    * The fixtures that kick off from the day `from` to the day `to`, both included, and that
@@ -144,7 +179,7 @@ export class PackService {
   /** All that a phone needs to score the match without a connection. */
   async pack(ctx: ClubCtx, fixtureId: string): Promise<ScoringPack> {
     const timezone = await orgTimezone(ctx);
-    return ctx.db.$transaction(async (tx) => {
+    return this.upToDate(ctx, fixtureId, async (tx) => {
       const { rights } = await openMatch(tx, ctx.userId, fixtureId);
       const covered = await tx.matchSeat.findMany({
         where: { fixtureId, userId: ctx.userId, kind: 'covering' },
@@ -169,7 +204,7 @@ export class PackService {
         teamSides: teamSidesOf(rights),
         state,
       };
-    }, SNAPSHOT);
+    });
   }
 
   state(ctx: ClubCtx, fixtureId: string): Promise<ScoringState> {
@@ -178,7 +213,7 @@ export class PackService {
 
   /** The state for a phone that has `revision`; null when that is still the match's. */
   stateSince(ctx: ClubCtx, fixtureId: string, revision?: number): Promise<ScoringState | null> {
-    return ctx.db.$transaction(async (tx) => {
+    return this.upToDate(ctx, fixtureId, async (tx) => {
       await openMatch(tx, ctx.userId, fixtureId);
       if (revision !== undefined) {
         const now = await tx.matchState.findUnique({
@@ -188,10 +223,27 @@ export class PackService {
         if ((now?.revision ?? 0) === revision) return null;
       }
       return this.readState(tx, fixtureId);
-    }, SNAPSHOT);
+    });
   }
 
-  private async withNames(db: TenantTx, views: FixtureView[]): Promise<ScoringFixture[]> {
+  /**
+   * Reads something of the match for somebody who may open it, which `read` checks. When its
+   * result could not be made again earlier, that is tried now, and the match is read once more.
+   */
+  private async upToDate<T>(
+    ctx: ClubCtx,
+    fixtureId: string,
+    read: (tx: TenantTx) => Promise<T>,
+  ): Promise<T> {
+    const [found, stale] = await ctx.db.$transaction(
+      async (tx) => [await read(tx), await isStale(tx, fixtureId)] as const,
+      SNAPSHOT,
+    );
+    if (!stale || !(await this.renewal.renew(ctx, fixtureId))) return found;
+    return ctx.db.$transaction(read, SNAPSHOT);
+  }
+
+  async withNames(db: TenantTx, views: FixtureView[]): Promise<ScoringFixture[]> {
     const divisions = await db.division.findMany({
       where: { id: { in: [...new Set(views.map((v) => v.divisionId))] } },
       select: { id: true, name: true, seasonId: true },
@@ -282,8 +334,13 @@ export class PackService {
       );
   }
 
-  private async readState(tx: TenantTx, fixtureId: string): Promise<ScoringState> {
+  /** The match as it is in the caller's transaction. */
+  async readState(tx: TenantTx, fixtureId: string): Promise<ScoringState> {
     const fixture = await readFixtureView(tx, fixtureId);
+    const agreed = await tx.fixture.findUnique({
+      where: { id: fixtureId },
+      select: { verification: true },
+    });
     const state = await tx.matchState.findUnique({ where: { fixtureId } });
     // Matches scored before states were kept have events, but no state until their next change.
     const score = state
@@ -296,7 +353,14 @@ export class PackService {
     const events = await tx.matchEvent.findMany({ where: { fixtureId }, orderBy: { seq: 'asc' } });
     const signOffs = await tx.matchSignOff.findMany({
       where: { fixtureId },
-      select: { role: true, name: true, signedAt: true },
+      select: {
+        role: true,
+        method: true,
+        name: true,
+        userId: true,
+        reason: true,
+        signedAt: true,
+      },
       orderBy: { role: 'asc' },
     });
     const seats: Seat[] = [];
@@ -334,6 +398,13 @@ export class PackService {
       awayScore: score.away,
       resultSource: fixture.resultSource,
       officialScore: scoreOfResult(fixture.homeResult, fixture.awayResult),
+      resultStale: state?.resultStale ?? false,
+      resultProblem: state?.resultProblem ?? null,
+      recordHash: hashOfMatch({
+        fixture: { ...fixture, homeTeamId: fixture.home.id, awayTeamId: fixture.away.id },
+        ...{ state, lineups, events },
+      }),
+      verification: agreed?.verification ?? null,
       seats,
       clockPhone,
       twoTeam: state?.twoTeam ?? false,

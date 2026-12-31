@@ -35,6 +35,9 @@ describe('Tenancy (OrgAccessGuard)', () => {
   let footballTeamsA: string[];
   let eventA: string;
   let flagA: string;
+  /** Two matches that wait for signatures, and what there is to sign. */
+  let signA: { id: string; recordHash: string };
+  let confirmA: { id: string; recordHash: string };
   let postA: string;
   let postToDeleteA: string;
   // A member of orgA whose teams are set and whose role is removed.
@@ -570,6 +573,25 @@ describe('Tenancy (OrgAccessGuard)', () => {
         ),
       ],
       [
+        'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/sign',
+        200,
+        send(
+          'post',
+          () => `/scoring/fixtures/${signA.id}/sign`,
+          () => ({ side: 'home', recordHash: signA.recordHash }),
+        ),
+      ],
+      [
+        'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/confirm',
+        200,
+        send(
+          'post',
+          () => `/scoring/fixtures/${confirmA.id}/confirm`,
+          () => ({ reason: 'Tenancy check', recordHash: confirmA.recordHash }),
+        ),
+      ],
+      ['GET /v1/orgs/:orgId/scoring/waiting', 200, get(() => '/scoring/waiting')],
+      [
         'PATCH /v1/orgs/:orgId/fixtures/:fixtureId',
         200,
         send(
@@ -663,6 +685,46 @@ describe('Tenancy (OrgAccessGuard)', () => {
       data: { organisationId: orgA, fixtureId: fixtureA, opId: 'flag', bySide: 'home' },
     });
     flagA = flag.id;
+    const [home = '', away = ''] = footballTeamsA;
+    // An owner signs only for a team of their own: a link and a role for it.
+    await db.membership.create({
+      data: { organisationId: orgA, userId: ownerA.user.id, role: 'TEAM_MANAGER' },
+    });
+    await db.teamAssignment.create({
+      data: { organisationId: orgA, teamId: home, userId: ownerA.user.id },
+    });
+    const signable = async () => {
+      const { id } = await db.fixture.create({
+        data: {
+          organisationId: orgA,
+          divisionId: divisionA,
+          round: 9,
+          homeTeamId: home,
+          awayTeamId: away,
+          kickoffAt: new Date(),
+          status: 'COMPLETED',
+          homeResult: { score: 0 },
+          awayResult: { score: 0 },
+          resultSource: 'EVENTS',
+          verification: 'provisional',
+        },
+      });
+      const scored = { organisationId: orgA, fixtureId: id };
+      await db.matchState.create({ data: { ...scored, twoTeam: true } });
+      await db.matchSeat.createMany({
+        data: (['home', 'away'] as const).map((side) => ({
+          ...{ ...scored, side, deviceId: side, kind: 'team' as const, doneAt: new Date() },
+        })),
+      });
+      const res = await http()
+        .get(`/v1/orgs/${orgA}/scoring/fixtures/${id}/state`)
+        .set(...bearer(ownerA.accessToken))
+        .expect(200);
+      const { state } = res.body as { state: { recordHash: string } };
+      return { id, recordHash: state.recordHash };
+    };
+    signA = await signable();
+    confirmA = await signable();
   });
 
   afterAll(async () => {
