@@ -107,6 +107,17 @@ describe('recomputeStandings', () => {
     expect(row(t, 'D').values).toMatchObject({ P: 3, PTS: 1 });
   });
 
+  it('a provisional result counts in the table', async () => {
+    const s = await seed({ version: 1 });
+    await addFixture(base, s, 'A', 'B', [2, 0]);
+    await base.fixture.updateMany({
+      where: { divisionId: s.divisionId },
+      data: { verification: 'provisional' },
+    });
+    await recomputeStandings(base, SPORTS, job(s, 1));
+    expect(row(await tablesOf(s), 'A').values).toMatchObject({ P: 1, W: 1, PTS: 3 });
+  });
+
   it('applies a -4 PTS adjustment: A on 3 points, order B, A, C, D', async () => {
     const s = await seed({ version: 1 });
     await addGoldenFootball(base, s);

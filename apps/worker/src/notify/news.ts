@@ -1,5 +1,6 @@
 import {
   hasPublicSite,
+  publicVerification,
   PUBLIC_FIXTURE,
   PUBLIC_SITE_SELECT,
   tenantScoped,
@@ -55,6 +56,7 @@ export async function readNews(
     where: { AND: [{ id: job.fixtureId }, PUBLIC_FIXTURE] },
     select: {
       status: true,
+      verification: true,
       homeTeamId: true,
       awayTeamId: true,
       homeResult: true,
@@ -84,6 +86,7 @@ export async function readNews(
     score: { home: state?.homeScore ?? 0, away: state?.awayScore ?? 0 },
     period: state?.period ?? 0,
     periodCount: sport.periods.count,
+    provisional: publicVerification(fixture) === 'provisional',
     scored: null,
   };
   let version = `${job.marker}-${Date.parse(job.at)}`;

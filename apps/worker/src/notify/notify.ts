@@ -80,7 +80,10 @@ async function announce(
   const requests: SendJob[] = [];
   for (let at = 0; at < follows.length; at += PHONES_PER_REQUEST) {
     const deviceIds = follows.slice(at, at + PHONES_PER_REQUEST).map((f) => f.deviceId);
-    requests.push({ news: job, version: news.version, deviceIds });
+    requests.push({
+      ...{ news: job, version: news.version, deviceIds },
+      provisional: news.match.provisional,
+    });
   }
   await queue.addBulk(
     requests.map((data, i) => ({

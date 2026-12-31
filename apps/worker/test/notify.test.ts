@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { PrismaClient, type Prisma } from '@ss/db';
+import { PrismaClient, type Prisma, type Verification } from '@ss/db';
 import { NOTIFICATIONS_QUEUE, notifyJobOptions, type NotifyJob, type NotifyKind } from '@ss/jobs';
 import { SPORTS } from '@ss/sports';
 import { Queue } from 'bullmq';
@@ -504,6 +504,28 @@ describe('match notifications', () => {
       expect(said()).toEqual(['Full time Dynamos 1–0 CAPS', 'Full time Dynamos 1–1 CAPS']);
     });
 
+    it('says that a result is provisional as it is when it is sent, and nothing once confirmed', async () => {
+      const verify = (m: Match, verification: Verification) =>
+        base.fixture.update({ where: { id: m.fixtureId }, data: { verification } });
+      const m = await match();
+      await phone(m);
+      await finish(m, 1, 0);
+      await verify(m, 'provisional');
+      await tell(newsOf(m, 'fullTime'));
+      expect(said()).toEqual(['Full time (provisional) Dynamos 1–0 CAPS']);
+      // The other phone may end the match again, before or after the teams have signed.
+      await verify(m, 'confirmed');
+      await tell(newsOf(m, 'fullTime'));
+      expect(sender.requests).toHaveLength(1);
+
+      for (const [i, verification] of (['confirmed', 'league', 'onePhone'] as const).entries()) {
+        await finish(m, 2 + i, 0);
+        await verify(m, verification);
+        await tell(newsOf(m, 'fullTime'));
+        expect(said().at(-1)).toBe(`Full time Dynamos ${2 + i}–0 CAPS`);
+      }
+    });
+
     it('nobody hears a full time again because the list of phones has grown', async () => {
       const m = await match();
       await crowd(m, 100);
@@ -677,6 +699,24 @@ describe('match notifications', () => {
       };
       await tell(newsOf(m, 'fullTime'));
       expect(sender.requests).toHaveLength(1);
+    });
+
+    it('but a provisional one is sent as it is now, since nothing else will tell of it', async () => {
+      const m = await match();
+      await phone(m);
+      await finish(m, 1, 0);
+      const provisional = (verification: Verification) =>
+        base.fixture.update({ where: { id: m.fixtureId }, data: { verification } });
+      await provisional('provisional');
+      const send = sender.send.bind(sender);
+      let attempts = 0;
+      sender.send = async (messages) => {
+        if (++attempts > 1) return send(messages);
+        await finish(m, 1, 1);
+        throw new PushRequestError('HTTP 503', 'later');
+      };
+      await tell(newsOf(m, 'fullTime'));
+      expect(said()).toEqual(['Full time (provisional) Dynamos 1–1 CAPS']);
     });
 
     it('an error of the database that names a token is neither logged nor kept', async () => {
@@ -928,7 +968,7 @@ describe('match notifications', () => {
     });
   });
 
-  it('with a named scorer, no message contains the name', async () => {
+  it('with a named scorer and signers, no message contains a name or a reason', async () => {
     const m = await match('football', { homeScore: 1 });
     await phone(m);
     const player = await base.player.create({
@@ -951,10 +991,29 @@ describe('match notifications', () => {
     await setState(m, { periodEnded: true, running: false });
     await tell(newsOf(m, 'periodEnd', '1'));
     await finish(m, 1, 0);
+    const signOff = { organisationId: m.orgId, fixtureId: m.fixtureId, signedAt: new Date() };
+    await base.matchSignOff.createMany({
+      data: [
+        { ...signOff, role: 'HOME_TEAM', method: 'account', name: 'Zqsigner' },
+        { ...signOff, role: 'REFEREE', name: 'Zqreferee', appointedName: 'Zqappointed' },
+        { ...signOff, role: 'LEAGUE', method: 'league', name: 'Zqadmin', reason: 'Zqreason' },
+      ],
+    });
+    await base.matchFlag.create({
+      data: {
+        ...{ organisationId: m.orgId, fixtureId: m.fixtureId },
+        ...{ opId: 'flag', bySide: 'away', aboutId: goal.id, note: 'Zqnote' },
+      },
+    });
+    await base.fixture.update({
+      where: { id: m.fixtureId },
+      data: { verification: 'provisional' },
+    });
     await tell(newsOf(m, 'fullTime'));
+    expect(sender.accepted.at(-1)?.title).toBe('Full time (provisional)');
     expect(sender.accepted).toHaveLength(4);
     const everything = JSON.stringify([sender.accepted, logged]);
-    for (const secret of ['Tawanda', 'Chigumba', 'Tawi', player.id]) {
+    for (const secret of ['Tawanda', 'Chigumba', 'Tawi', player.id, 'Zq']) {
       expect(everything).not.toContain(secret);
     }
     expect(sender.accepted.map((x) => Object.keys(x.data).sort())).toEqual(

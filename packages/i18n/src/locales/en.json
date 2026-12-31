@@ -849,6 +849,7 @@
   "notifications.periodEnd": "End of period {number}",
   "notifications.extraTimeEnd": "End of extra time {number}",
   "notifications.fullTime": "Full time",
+  "notifications.fullTimeProvisional": "Full time (provisional)",
   "notifications.result": "{home} {homeScore}–{awayScore} {away}",
   "notifications.resultAt": "{home} {homeScore}–{awayScore} {away} ({minute}')",
   "mobile.tabs.home": "Home",

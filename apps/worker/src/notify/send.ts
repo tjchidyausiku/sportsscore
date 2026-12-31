@@ -30,6 +30,11 @@ export type SendJob = {
   news: NotifyJob;
   /** `News.version` when it was decided to send it. */
   version: string;
+  /**
+   * The result was provisional then. When its score changes, nobody is told, so this is still
+   * the only news of it. Not in a job from before results had to be confirmed.
+   */
+  provisional?: boolean;
   /** Not their tokens: those stay in the database. */
   deviceIds: string[];
 };
@@ -149,10 +154,10 @@ export async function sendNews(
   job: Job<SendJob>,
 ): Promise<string> {
   if (job.progress === SENDING) return 'not repeated: an earlier attempt was cut off';
-  const { news: source, version, deviceIds } = job.data;
+  const { news: source, version, provisional, deviceIds } = job.data;
   // Again, since a retry can come minutes later.
   const news = await readNews(prisma, registry, source);
-  if (news?.version !== version) return SKIPPED;
+  if (!news || (news.version !== version && !provisional)) return SKIPPED;
 
   // Device is not a tenant model. The ids come from this organisation's own follows.
   const devices = await prisma.device.findMany({
