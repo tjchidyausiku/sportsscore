@@ -30,7 +30,7 @@ concurrency:
 jobs:
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 100
     env:
       CI: 'true'
       EXPO_NO_TELEMETRY: '1'
@@ -61,6 +61,12 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # The scorers of a match with two teams come in by an invitation, which is an e-mail.
+      mailpit:
+        image: axllent/mailpit
+        ports:
+          - 1025:1025
+          - 8025:8025
 
     steps:
       - uses: actions/checkout@v4
@@ -138,7 +144,7 @@ jobs:
 
       - name: Play the flows on an emulator
         # Well before the job's own limit, which would leave little time to keep the logs.
-        timeout-minutes: 40
+        timeout-minutes: 50
         # v2.38.0
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
