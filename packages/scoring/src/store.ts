@@ -1,5 +1,7 @@
-import type { ScoringOp, ScoringPack, ScoringState, SyncOpResult } from '@ss/sdk';
+import type { ScoringOp, ScoringPack, ScoringState, SideKey, SyncOpResult } from '@ss/sdk';
+import { inOrder, needsClock, sidesOfOp, withDependents } from './sides';
 import type {
+  ClockState,
   NewOp,
   Problem,
   RequestTimes,
@@ -18,6 +20,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * `matches.info` is the pack without its state. `info_at` and `state_at` are the server's
  * times of the answers they came from; `touched_at` is the phone's.
  * `server_clock` has one row, for the whole phone: see `learnServerTime`.
+ * `match_sides.sides` and `local_clock.clock` are JSON; the clock is in the phone's time.
  */
 const MIGRATIONS = [
   `CREATE TABLE matches (
@@ -60,6 +63,16 @@ const MIGRATIONS = [
      rejected_at INTEGER NOT NULL
    );
    CREATE INDEX problems_by_fixture ON problems (fixture_id, seq);`,
+  `CREATE TABLE match_sides (
+     user_id TEXT NOT NULL,
+     fixture_id TEXT NOT NULL,
+     sides TEXT NOT NULL,
+     PRIMARY KEY (user_id, fixture_id)
+   );
+   CREATE TABLE local_clock (
+     fixture_id TEXT PRIMARY KEY NOT NULL,
+     clock TEXT NOT NULL
+   );`,
 ];
 
 interface MatchRow {
@@ -116,7 +129,7 @@ async function upgrade(db: SqlDb): Promise<void> {
   }
 }
 
-const kindOf = (row: { op: string }) => (JSON.parse(row.op) as ScoringOp).kind;
+const toOp = (row: { op: string }) => JSON.parse(row.op) as ScoringOp;
 
 const toStoredPack = (row: MatchRow): StoredPack => ({
   ...(JSON.parse(row.info) as Omit<ScoringPack, 'state'>),
@@ -208,16 +221,25 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
       'SELECT seq, op FROM ops WHERE op_id = ? AND fixture_id = ?',
       [opId, fixtureId],
     );
-    if (!accepted || kindOf(accepted) !== 'finish') return;
+    if (!accepted || toOp(accepted).kind !== 'finish') return;
     const refused = await db.getAllAsync<{ seq: number; op: string }>(
       'SELECT seq, op FROM problems WHERE fixture_id = ? AND seq < ?',
       [fixtureId, accepted.seq],
     );
     for (const row of refused) {
-      if (kindOf(row) === 'finish') {
+      if (toOp(row).kind === 'finish') {
         await db.runAsync('DELETE FROM problems WHERE seq = ?', [row.seq]);
       }
     }
+  }
+
+  /** Whether this operation is for the phone that runs the clock. */
+  async function isOfClock(fixtureId: string, opId: string): Promise<boolean> {
+    const row = await db.getFirstAsync<{ op: string }>(
+      'SELECT op FROM ops WHERE op_id = ? AND fixture_id = ?',
+      [opId, fixtureId],
+    );
+    return row !== null && needsClock(toOp(row));
   }
 
   /** Call it in a transaction. */
@@ -230,10 +252,10 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
          FROM ops WHERE op_id = ? AND fixture_id = ?`,
         [error ?? 'errors.unknown', at, opId, fixtureId],
       );
-    } else if (outcome !== 'applied' && outcome !== 'duplicate') {
-      return;
-    } else {
+    } else if (outcome === 'applied' || outcome === 'duplicate') {
       await dropRefusedFinishes(fixtureId, opId);
+    } else if (outcome !== 'taken' || !(await isOfClock(fixtureId, opId))) {
+      return;
     }
     await db.runAsync('DELETE FROM ops WHERE op_id = ? AND fixture_id = ?', [opId, fixtureId]);
   }
@@ -322,7 +344,7 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
             fixtureId,
             userId,
           ));
-      return rows.map((r) => JSON.parse(r.op) as ScoringOp);
+      return rows.map(toOp);
     },
 
     settle(fixtureId, results, state, times) {
@@ -350,7 +372,7 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
         userId: r.user_id,
         orgId: r.org_id,
         fixtureId: r.fixture_id,
-        op: JSON.parse(r.op) as ScoringOp,
+        op: toOp(r),
         error: r.error,
         rejectedAt: r.rejected_at,
       }));
@@ -376,6 +398,70 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
       });
     },
 
+    discardSide(userId, fixtureId, side) {
+      return write(async () => {
+        const row = await db.getFirstAsync<MatchRow>(`${SELECT_MATCH} WHERE m.fixture_id = ?`, [
+          fixtureId,
+        ]);
+        if (!row) return;
+        const pack = toStoredPack(row);
+        const read = async (sql: string, ...params: SqlValue[]) =>
+          (await db.getAllAsync<{ op: string }>(sql, params)).map(toOp);
+        const all = await read(
+          `SELECT op FROM ops WHERE fixture_id = ?
+           UNION ALL SELECT op FROM problems WHERE fixture_id = ?`,
+          fixtureId,
+          fixtureId,
+        );
+        const own = await read(
+          'SELECT op FROM ops WHERE fixture_id = ? AND user_id = ? ORDER BY seq',
+          fixtureId,
+          userId,
+        );
+        const gone = withDependents(own, (op) => sidesOfOp(pack, op, all).includes(side));
+        for (const opId of gone) await db.runAsync('DELETE FROM ops WHERE op_id = ?', [opId]);
+      });
+    },
+
+    async sides(userId, fixtureId) {
+      const row = await first<{ sides: string }>(
+        'SELECT sides FROM match_sides WHERE user_id = ? AND fixture_id = ?',
+        userId,
+        fixtureId,
+      );
+      return row && (JSON.parse(row.sides) as SideKey[]);
+    },
+
+    setSides(userId, fixtureId, sides) {
+      const json = JSON.stringify(inOrder(sides));
+      return write(async () => {
+        await db.runAsync(
+          'INSERT OR REPLACE INTO match_sides (user_id, fixture_id, sides) VALUES (?, ?, ?)',
+          [userId, fixtureId, json],
+        );
+      });
+    },
+
+    async localClock(fixtureId) {
+      const row = await first<{ clock: string }>(
+        'SELECT clock FROM local_clock WHERE fixture_id = ?',
+        fixtureId,
+      );
+      return row && (JSON.parse(row.clock) as ClockState);
+    },
+
+    setLocalClock(fixtureId, clock) {
+      const json = clock && JSON.stringify(clock);
+      return write(async () => {
+        await db.runAsync('DELETE FROM local_clock WHERE fixture_id = ?', [fixtureId]);
+        if (json === null) return;
+        await db.runAsync('INSERT INTO local_clock (fixture_id, clock) VALUES (?, ?)', [
+          fixtureId,
+          json,
+        ]);
+      });
+    },
+
     purge(userId, olderThanDays) {
       const before = now() - olderThanDays * DAY_MS;
       return write(async () => {
@@ -391,6 +477,12 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
           'DELETE FROM matches WHERE fixture_id NOT IN (SELECT fixture_id FROM match_users)',
           [],
         );
+        for (const table of ['match_sides', 'local_clock']) {
+          await db.runAsync(
+            `DELETE FROM ${table} WHERE fixture_id NOT IN (SELECT fixture_id FROM matches)`,
+            [],
+          );
+        }
       });
     },
   };

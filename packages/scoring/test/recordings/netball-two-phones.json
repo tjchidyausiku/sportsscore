@@ -1,0 +1,2966 @@
+{
+  "sport": "netball",
+  "phoneAheadMs": { "home": 10800000, "away": -1200000 },
+  "squads": {
+    "home": [
+      { "playerId": "home-1", "name": "Home 1", "shirtNumber": 1, "position": "GS" },
+      { "playerId": "home-2", "name": "Home 2", "shirtNumber": 2, "position": "GA" },
+      { "playerId": "home-3", "name": "Home 3", "shirtNumber": 3, "position": "WA" },
+      { "playerId": "home-4", "name": "Home 4", "shirtNumber": 4, "position": "WD" }
+    ],
+    "away": [
+      { "playerId": "away-1", "name": "Away 1", "shirtNumber": 1, "position": "GS" },
+      { "playerId": "away-2", "name": "Away 2", "shirtNumber": 2, "position": "GK" }
+    ]
+  },
+  "batches": [
+    {
+      "phone": "home",
+      "ops": [
+        {
+          "opId": "00000000-0000-4000-8000-000000000001",
+          "at": 1806767520000,
+          "kind": "lineup",
+          "teamId": "home",
+          "entries": [
+            { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+            { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+            { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+            { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+          ]
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000002",
+          "at": 1806768000000,
+          "kind": "clock",
+          "period": 1,
+          "running": true,
+          "periodEnded": false,
+          "elapsedMs": 0
+        }
+      ]
+    },
+    {
+      "phone": "away",
+      "ops": [
+        {
+          "opId": "00000000-0000-4000-8000-000000000003",
+          "at": 1806755580000,
+          "kind": "lineup",
+          "teamId": "away",
+          "entries": [
+            { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+            { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+          ]
+        }
+      ]
+    },
+    {
+      "phone": "home",
+      "ops": [
+        {
+          "opId": "00000000-0000-4000-8000-000000000004",
+          "at": 1806768120000,
+          "kind": "event",
+          "type": "goal",
+          "teamId": "home",
+          "playerId": "home-2",
+          "period": 1,
+          "clockMs": 120000
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000005",
+          "at": 1806768180000,
+          "kind": "event",
+          "type": "goal",
+          "teamId": "home",
+          "playerId": "home-2",
+          "period": 1,
+          "clockMs": 180000
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000006",
+          "at": 1806768210000,
+          "kind": "void",
+          "eventOpId": "00000000-0000-4000-8000-000000000005"
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000007",
+          "at": 1806768240000,
+          "kind": "event",
+          "type": "goal",
+          "teamId": "home",
+          "playerId": "home-2",
+          "period": 1,
+          "clockMs": 240000
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000008",
+          "at": 1806768300000,
+          "kind": "void",
+          "eventOpId": "00000000-0000-4000-8000-000000000007"
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000009",
+          "at": 1806768300000,
+          "kind": "event",
+          "type": "goal",
+          "teamId": "home",
+          "playerId": "home-2",
+          "period": 1,
+          "clockMs": 270000,
+          "replaces": { "eventOpId": "00000000-0000-4000-8000-000000000007" }
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000010",
+          "at": 1806768900000,
+          "kind": "clock",
+          "period": 1,
+          "running": false,
+          "periodEnded": true,
+          "elapsedMs": 900000
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000011",
+          "at": 1806769200000,
+          "kind": "clock",
+          "period": 2,
+          "running": true,
+          "periodEnded": false,
+          "elapsedMs": 0
+        }
+      ]
+    },
+    {
+      "phone": "away",
+      "ops": [
+        {
+          "opId": "00000000-0000-4000-8000-000000000012",
+          "at": 1806756360000,
+          "kind": "event",
+          "type": "goal",
+          "teamId": "away",
+          "playerId": "away-1",
+          "period": 1,
+          "clockMs": 360000
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000013",
+          "at": 1806756420000,
+          "kind": "event",
+          "type": "goal",
+          "teamId": "away",
+          "playerId": "away-1",
+          "period": 1,
+          "clockMs": 420000
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000014",
+          "at": 1806756450000,
+          "kind": "void",
+          "eventOpId": "00000000-0000-4000-8000-000000000013"
+        }
+      ]
+    },
+    {
+      "phone": "home",
+      "ops": [
+        {
+          "opId": "00000000-0000-4000-8000-000000000015",
+          "at": 1806769380000,
+          "kind": "event",
+          "type": "goal",
+          "teamId": "home",
+          "playerId": "home-2",
+          "period": 2,
+          "clockMs": 1080000
+        }
+      ]
+    },
+    {
+      "phone": "away",
+      "ops": [
+        {
+          "opId": "00000000-0000-4000-8000-000000000017",
+          "at": 1806757440000,
+          "kind": "void",
+          "eventOpId": "00000000-0000-4000-8000-000000000012"
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000018",
+          "at": 1806757440000,
+          "kind": "event",
+          "type": "goal",
+          "teamId": "away",
+          "playerId": "away-1",
+          "period": 1,
+          "clockMs": 390000,
+          "replaces": { "eventOpId": "00000000-0000-4000-8000-000000000012" }
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000016",
+          "at": 1806757500000,
+          "kind": "event",
+          "type": "goal",
+          "teamId": "away",
+          "playerId": "away-1",
+          "period": 2,
+          "clockMs": 1200000
+        }
+      ]
+    },
+    {
+      "phone": "home",
+      "ops": [
+        {
+          "opId": "00000000-0000-4000-8000-000000000019",
+          "at": 1806770100000,
+          "kind": "clock",
+          "period": 2,
+          "running": false,
+          "periodEnded": true,
+          "elapsedMs": 900000
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000020",
+          "at": 1806770400000,
+          "kind": "clock",
+          "period": 3,
+          "running": true,
+          "periodEnded": false,
+          "elapsedMs": 0
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000021",
+          "at": 1806771300000,
+          "kind": "clock",
+          "period": 3,
+          "running": false,
+          "periodEnded": true,
+          "elapsedMs": 900000
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000022",
+          "at": 1806771600000,
+          "kind": "clock",
+          "period": 4,
+          "running": true,
+          "periodEnded": false,
+          "elapsedMs": 0
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000023",
+          "at": 1806772500000,
+          "kind": "clock",
+          "period": 4,
+          "running": false,
+          "periodEnded": true,
+          "elapsedMs": 900000
+        },
+        { "opId": "00000000-0000-4000-8000-000000000024", "at": 1806772560000, "kind": "finish" }
+      ]
+    },
+    {
+      "phone": "away",
+      "ops": [
+        {
+          "opId": "00000000-0000-4000-8000-000000000025",
+          "at": 1806760110000,
+          "kind": "event",
+          "type": "goal",
+          "teamId": "away",
+          "playerId": "away-1",
+          "period": 4,
+          "clockMs": 3210000
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000026",
+          "at": 1806760560000,
+          "kind": "void",
+          "eventOpId": "00000000-0000-4000-8000-000000000016"
+        }
+      ]
+    },
+    {
+      "phone": "home",
+      "ops": [
+        { "opId": "00000000-0000-4000-8000-000000000027", "at": 1806773700000, "kind": "finish" }
+      ]
+    }
+  ],
+  "orders": [
+    {
+      "name": "the away phone sends after the match",
+      "sent": [
+        {
+          "batch": 0,
+          "sentAt": 1806768030000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000001", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000002", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 2,
+            "status": "LIVE",
+            "period": 1,
+            "running": true,
+            "periodEnded": false,
+            "elapsedMs": 0,
+            "serverNow": "2027-04-03T13:00:30.000Z",
+            "anchorAt": "2027-04-03T13:00:00.000Z",
+            "homeScore": 0,
+            "awayScore": 0,
+            "resultSource": null,
+            "officialScore": null,
+            "seats": [],
+            "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
+            "twoTeam": false,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": []
+            },
+            "events": [],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 1,
+          "sentAt": 1806756060000,
+          "results": [{ "opId": "00000000-0000-4000-8000-000000000003", "outcome": "applied" }],
+          "state": {
+            "revision": 3,
+            "status": "LIVE",
+            "period": 1,
+            "running": true,
+            "periodEnded": false,
+            "elapsedMs": 0,
+            "serverNow": "2027-04-03T13:01:00.000Z",
+            "anchorAt": "2027-04-03T13:00:00.000Z",
+            "homeScore": 0,
+            "awayScore": 0,
+            "resultSource": null,
+            "officialScore": null,
+            "seats": [],
+            "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
+            "twoTeam": false,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 2,
+          "sentAt": 1806769260000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000004", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000005", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000006", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000007", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000008", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000009", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000010", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000011", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 11,
+            "status": "LIVE",
+            "period": 2,
+            "running": true,
+            "periodEnded": false,
+            "elapsedMs": 0,
+            "serverNow": "2027-04-03T13:21:00.000Z",
+            "anchorAt": "2027-04-03T13:20:00.000Z",
+            "homeScore": 2,
+            "awayScore": 0,
+            "resultSource": null,
+            "officialScore": null,
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 4,
+          "sentAt": 1806769410000,
+          "results": [{ "opId": "00000000-0000-4000-8000-000000000015", "outcome": "applied" }],
+          "state": {
+            "revision": 12,
+            "status": "LIVE",
+            "period": 2,
+            "running": true,
+            "periodEnded": false,
+            "elapsedMs": 0,
+            "serverNow": "2027-04-03T13:23:30.000Z",
+            "anchorAt": "2027-04-03T13:20:00.000Z",
+            "homeScore": 3,
+            "awayScore": 0,
+            "resultSource": null,
+            "officialScore": null,
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 1080000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 6,
+          "sentAt": 1806772620000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000019", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000020", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000021", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000022", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000023", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000024", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 18,
+            "status": "COMPLETED",
+            "period": 4,
+            "running": false,
+            "periodEnded": true,
+            "elapsedMs": 900000,
+            "serverNow": "2027-04-03T14:17:00.000Z",
+            "anchorAt": "2027-04-03T14:16:00.000Z",
+            "homeScore": 3,
+            "awayScore": 0,
+            "resultSource": "EVENTS",
+            "officialScore": { "home": 3, "away": 0 },
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": null,
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 1080000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 3,
+          "sentAt": 1806761100000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000012", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000013", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000014", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 21,
+            "status": "COMPLETED",
+            "period": 4,
+            "running": false,
+            "periodEnded": true,
+            "elapsedMs": 900000,
+            "serverNow": "2027-04-03T14:25:00.000Z",
+            "anchorAt": "2027-04-03T14:16:00.000Z",
+            "homeScore": 3,
+            "awayScore": 1,
+            "resultSource": "EVENTS",
+            "officialScore": { "home": 3, "away": 0 },
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              },
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": null,
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 1080000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-6",
+                "fixtureId": "fixture",
+                "seq": 6,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-7",
+                "fixtureId": "fixture",
+                "seq": 7,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:25:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 5,
+          "sentAt": 1806761160000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000017", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000018", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000016", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 24,
+            "status": "COMPLETED",
+            "period": 4,
+            "running": false,
+            "periodEnded": true,
+            "elapsedMs": 900000,
+            "serverNow": "2027-04-03T14:26:00.000Z",
+            "anchorAt": "2027-04-03T14:16:00.000Z",
+            "homeScore": 3,
+            "awayScore": 2,
+            "resultSource": "EVENTS",
+            "officialScore": { "home": 3, "away": 0 },
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              },
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": null,
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 1080000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-6",
+                "fixtureId": "fixture",
+                "seq": 6,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:26:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-7",
+                "fixtureId": "fixture",
+                "seq": 7,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:25:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-8",
+                "fixtureId": "fixture",
+                "seq": 8,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 390000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000018",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-9",
+                "fixtureId": "fixture",
+                "seq": 9,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 1200000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000016",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 7,
+          "sentAt": 1806761220000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000025", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000026", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 26,
+            "status": "COMPLETED",
+            "period": 4,
+            "running": false,
+            "periodEnded": true,
+            "elapsedMs": 900000,
+            "serverNow": "2027-04-03T14:27:00.000Z",
+            "anchorAt": "2027-04-03T14:16:00.000Z",
+            "homeScore": 3,
+            "awayScore": 2,
+            "resultSource": "EVENTS",
+            "officialScore": { "home": 3, "away": 0 },
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              },
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": null,
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 1080000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-6",
+                "fixtureId": "fixture",
+                "seq": 6,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:26:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-7",
+                "fixtureId": "fixture",
+                "seq": 7,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:25:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-8",
+                "fixtureId": "fixture",
+                "seq": 8,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 390000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000018",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-9",
+                "fixtureId": "fixture",
+                "seq": 9,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 1200000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000016",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:27:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-10",
+                "fixtureId": "fixture",
+                "seq": 10,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 3210000,
+                "period": 4,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000025",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 8,
+          "sentAt": 1806773760000,
+          "results": [{ "opId": "00000000-0000-4000-8000-000000000027", "outcome": "applied" }],
+          "state": {
+            "revision": 27,
+            "status": "COMPLETED",
+            "period": 4,
+            "running": false,
+            "periodEnded": true,
+            "elapsedMs": 900000,
+            "serverNow": "2027-04-03T14:36:00.000Z",
+            "anchorAt": "2027-04-03T14:35:00.000Z",
+            "homeScore": 3,
+            "awayScore": 2,
+            "resultSource": "EVENTS",
+            "officialScore": { "home": 3, "away": 2 },
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              },
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": null,
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:21:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 1080000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-6",
+                "fixtureId": "fixture",
+                "seq": 6,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:26:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-7",
+                "fixtureId": "fixture",
+                "seq": 7,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:25:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-8",
+                "fixtureId": "fixture",
+                "seq": 8,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 390000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000018",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-9",
+                "fixtureId": "fixture",
+                "seq": 9,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 1200000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000016",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:27:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-10",
+                "fixtureId": "fixture",
+                "seq": 10,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 3210000,
+                "period": 4,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000025",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        }
+      ],
+      "result": {
+        "home": { "score": 3 },
+        "away": { "score": 2 },
+        "players": [
+          { "playerId": "away-1", "position": "GS", "minutesPlayed": 60, "stats": { "goals": 2 } },
+          { "playerId": "away-2", "position": "GK", "minutesPlayed": 60, "stats": {} },
+          { "playerId": "home-1", "position": "GS", "minutesPlayed": 60, "stats": {} },
+          { "playerId": "home-2", "position": "GA", "minutesPlayed": 60, "stats": { "goals": 3 } },
+          { "playerId": "home-3", "position": "WA", "minutesPlayed": 60, "stats": {} },
+          { "playerId": "home-4", "position": "WD", "minutesPlayed": 0, "stats": {} }
+        ]
+      }
+    },
+    {
+      "name": "the home phone sends after the away phone",
+      "sent": [
+        {
+          "batch": 0,
+          "sentAt": 1806768030000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000001", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000002", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 2,
+            "status": "LIVE",
+            "period": 1,
+            "running": true,
+            "periodEnded": false,
+            "elapsedMs": 0,
+            "serverNow": "2027-04-03T13:00:30.000Z",
+            "anchorAt": "2027-04-03T13:00:00.000Z",
+            "homeScore": 0,
+            "awayScore": 0,
+            "resultSource": null,
+            "officialScore": null,
+            "seats": [],
+            "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
+            "twoTeam": false,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": []
+            },
+            "events": [],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 1,
+          "sentAt": 1806756060000,
+          "results": [{ "opId": "00000000-0000-4000-8000-000000000003", "outcome": "applied" }],
+          "state": {
+            "revision": 3,
+            "status": "LIVE",
+            "period": 1,
+            "running": true,
+            "periodEnded": false,
+            "elapsedMs": 0,
+            "serverNow": "2027-04-03T13:01:00.000Z",
+            "anchorAt": "2027-04-03T13:00:00.000Z",
+            "homeScore": 0,
+            "awayScore": 0,
+            "resultSource": null,
+            "officialScore": null,
+            "seats": [],
+            "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
+            "twoTeam": false,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 3,
+          "sentAt": 1806756480000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000012", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000013", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000014", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 6,
+            "status": "LIVE",
+            "period": 1,
+            "running": true,
+            "periodEnded": false,
+            "elapsedMs": 0,
+            "serverNow": "2027-04-03T13:08:00.000Z",
+            "anchorAt": "2027-04-03T13:00:00.000Z",
+            "homeScore": 0,
+            "awayScore": 1,
+            "resultSource": null,
+            "officialScore": null,
+            "seats": [
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:08:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 5,
+          "sentAt": 1806757560000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000017", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000018", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000016", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 9,
+            "status": "LIVE",
+            "period": 1,
+            "running": true,
+            "periodEnded": false,
+            "elapsedMs": 0,
+            "serverNow": "2027-04-03T13:26:00.000Z",
+            "anchorAt": "2027-04-03T13:00:00.000Z",
+            "homeScore": 0,
+            "awayScore": 2,
+            "resultSource": null,
+            "officialScore": null,
+            "seats": [
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:26:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:08:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 390000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000018",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 1200000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000016",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 2,
+          "sentAt": 1806769680000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000004", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000005", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000006", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000007", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000008", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000009", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000010", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000011", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 17,
+            "status": "LIVE",
+            "period": 2,
+            "running": true,
+            "periodEnded": false,
+            "elapsedMs": 0,
+            "serverNow": "2027-04-03T13:28:00.000Z",
+            "anchorAt": "2027-04-03T13:20:00.000Z",
+            "homeScore": 2,
+            "awayScore": 2,
+            "resultSource": null,
+            "officialScore": null,
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              },
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:26:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:08:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 390000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000018",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 1200000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000016",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-6",
+                "fixtureId": "fixture",
+                "seq": 6,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:28:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-7",
+                "fixtureId": "fixture",
+                "seq": 7,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:28:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-8",
+                "fixtureId": "fixture",
+                "seq": 8,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 4,
+          "sentAt": 1806769740000,
+          "results": [{ "opId": "00000000-0000-4000-8000-000000000015", "outcome": "applied" }],
+          "state": {
+            "revision": 18,
+            "status": "LIVE",
+            "period": 2,
+            "running": true,
+            "periodEnded": false,
+            "elapsedMs": 0,
+            "serverNow": "2027-04-03T13:29:00.000Z",
+            "anchorAt": "2027-04-03T13:20:00.000Z",
+            "homeScore": 3,
+            "awayScore": 2,
+            "resultSource": null,
+            "officialScore": null,
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              },
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:26:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:08:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 390000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000018",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 1200000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000016",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-6",
+                "fixtureId": "fixture",
+                "seq": 6,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:28:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-7",
+                "fixtureId": "fixture",
+                "seq": 7,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:28:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-8",
+                "fixtureId": "fixture",
+                "seq": 8,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-9",
+                "fixtureId": "fixture",
+                "seq": 9,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 1080000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 7,
+          "sentAt": 1806760620000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000025", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000026", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 20,
+            "status": "LIVE",
+            "period": 2,
+            "running": true,
+            "periodEnded": false,
+            "elapsedMs": 0,
+            "serverNow": "2027-04-03T14:17:00.000Z",
+            "anchorAt": "2027-04-03T13:20:00.000Z",
+            "homeScore": 3,
+            "awayScore": 2,
+            "resultSource": null,
+            "officialScore": null,
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              },
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:26:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:08:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 390000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000018",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 1200000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000016",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:17:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-6",
+                "fixtureId": "fixture",
+                "seq": 6,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:28:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-7",
+                "fixtureId": "fixture",
+                "seq": 7,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:28:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-8",
+                "fixtureId": "fixture",
+                "seq": 8,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-9",
+                "fixtureId": "fixture",
+                "seq": 9,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 1080000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-10",
+                "fixtureId": "fixture",
+                "seq": 10,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 3210000,
+                "period": 4,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000025",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 6,
+          "sentAt": 1806772680000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000019", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000020", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000021", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000022", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000023", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000024", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 26,
+            "status": "COMPLETED",
+            "period": 4,
+            "running": false,
+            "periodEnded": true,
+            "elapsedMs": 900000,
+            "serverNow": "2027-04-03T14:18:00.000Z",
+            "anchorAt": "2027-04-03T14:16:00.000Z",
+            "homeScore": 3,
+            "awayScore": 2,
+            "resultSource": "EVENTS",
+            "officialScore": { "home": 3, "away": 2 },
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              },
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": null,
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:26:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:08:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 390000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000018",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 1200000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000016",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:17:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-6",
+                "fixtureId": "fixture",
+                "seq": 6,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:28:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-7",
+                "fixtureId": "fixture",
+                "seq": 7,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:28:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-8",
+                "fixtureId": "fixture",
+                "seq": 8,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-9",
+                "fixtureId": "fixture",
+                "seq": 9,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 1080000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-10",
+                "fixtureId": "fixture",
+                "seq": 10,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 3210000,
+                "period": 4,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000025",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        },
+        {
+          "batch": 8,
+          "sentAt": 1806773760000,
+          "results": [{ "opId": "00000000-0000-4000-8000-000000000027", "outcome": "applied" }],
+          "state": {
+            "revision": 27,
+            "status": "COMPLETED",
+            "period": 4,
+            "running": false,
+            "periodEnded": true,
+            "elapsedMs": 900000,
+            "serverNow": "2027-04-03T14:36:00.000Z",
+            "anchorAt": "2027-04-03T14:35:00.000Z",
+            "homeScore": 3,
+            "awayScore": 2,
+            "resultSource": "EVENTS",
+            "officialScore": { "home": 3, "away": 2 },
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              },
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": null,
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "GA" },
+                { "playerId": "home-3", "starter": true, "shirtNumber": 3, "position": "WA" },
+                { "playerId": "home-4", "starter": false, "shirtNumber": 4, "position": "WD" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "GS" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "GK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:26:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:08:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 390000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000018",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 1200000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000016",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:17:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-6",
+                "fixtureId": "fixture",
+                "seq": 6,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:28:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-7",
+                "fixtureId": "fixture",
+                "seq": 7,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:28:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-8",
+                "fixtureId": "fixture",
+                "seq": 8,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-9",
+                "fixtureId": "fixture",
+                "seq": 9,
+                "type": "goal",
+                "teamId": "home",
+                "playerId": "home-2",
+                "secondaryPlayerId": null,
+                "clockMs": 1080000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-10",
+                "fixtureId": "fixture",
+                "seq": 10,
+                "type": "goal",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 3210000,
+                "period": 4,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000025",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": []
+          }
+        }
+      ],
+      "result": {
+        "home": { "score": 3 },
+        "away": { "score": 2 },
+        "players": [
+          { "playerId": "away-1", "position": "GS", "minutesPlayed": 60, "stats": { "goals": 2 } },
+          { "playerId": "away-2", "position": "GK", "minutesPlayed": 60, "stats": {} },
+          { "playerId": "home-1", "position": "GS", "minutesPlayed": 60, "stats": {} },
+          { "playerId": "home-2", "position": "GA", "minutesPlayed": 60, "stats": { "goals": 3 } },
+          { "playerId": "home-3", "position": "WA", "minutesPlayed": 60, "stats": {} },
+          { "playerId": "home-4", "position": "WD", "minutesPlayed": 0, "stats": {} }
+        ]
+      }
+    }
+  ],
+  "packs": {
+    "home": {
+      "fixture": {
+        "id": "fixture",
+        "divisionId": "division",
+        "round": 1,
+        "home": { "id": "home", "name": "Home", "logoUrl": null },
+        "away": { "id": "away", "name": "Away", "logoUrl": null },
+        "venue": null,
+        "kickoffAt": "2027-04-03T13:00:00.000Z",
+        "status": "SCHEDULED",
+        "homeResult": null,
+        "awayResult": null,
+        "resultSource": null,
+        "sport": "netball",
+        "competitionName": "Cup",
+        "divisionName": "First",
+        "seasonId": "season"
+      },
+      "timezone": "Africa/Harare",
+      "squads": {
+        "home": [
+          { "playerId": "home-1", "name": "Home 1", "shirtNumber": 1, "position": "GS" },
+          { "playerId": "home-2", "name": "Home 2", "shirtNumber": 2, "position": "GA" },
+          { "playerId": "home-3", "name": "Home 3", "shirtNumber": 3, "position": "WA" },
+          { "playerId": "home-4", "name": "Home 4", "shirtNumber": 4, "position": "WD" }
+        ],
+        "away": []
+      },
+      "mySides": ["home"],
+      "state": {
+        "revision": 0,
+        "status": "SCHEDULED",
+        "period": 0,
+        "running": false,
+        "periodEnded": false,
+        "elapsedMs": 0,
+        "serverNow": "2027-04-03T12:00:00.000Z",
+        "anchorAt": "2027-04-03T12:00:00.000Z",
+        "homeScore": 0,
+        "awayScore": 0,
+        "resultSource": null,
+        "officialScore": null,
+        "seats": [],
+        "clockPhone": null,
+        "twoTeam": false,
+        "lineups": { "home": [], "away": [] },
+        "events": [],
+        "signOffs": []
+      }
+    },
+    "away": {
+      "fixture": {
+        "id": "fixture",
+        "divisionId": "division",
+        "round": 1,
+        "home": { "id": "home", "name": "Home", "logoUrl": null },
+        "away": { "id": "away", "name": "Away", "logoUrl": null },
+        "venue": null,
+        "kickoffAt": "2027-04-03T13:00:00.000Z",
+        "status": "SCHEDULED",
+        "homeResult": null,
+        "awayResult": null,
+        "resultSource": null,
+        "sport": "netball",
+        "competitionName": "Cup",
+        "divisionName": "First",
+        "seasonId": "season"
+      },
+      "timezone": "Africa/Harare",
+      "squads": {
+        "home": [],
+        "away": [
+          { "playerId": "away-1", "name": "Away 1", "shirtNumber": 1, "position": "GS" },
+          { "playerId": "away-2", "name": "Away 2", "shirtNumber": 2, "position": "GK" }
+        ]
+      },
+      "mySides": ["away"],
+      "state": {
+        "revision": 0,
+        "status": "SCHEDULED",
+        "period": 0,
+        "running": false,
+        "periodEnded": false,
+        "elapsedMs": 0,
+        "serverNow": "2027-04-03T12:00:00.000Z",
+        "anchorAt": "2027-04-03T12:00:00.000Z",
+        "homeScore": 0,
+        "awayScore": 0,
+        "resultSource": null,
+        "officialScore": null,
+        "seats": [],
+        "clockPhone": null,
+        "twoTeam": false,
+        "lineups": { "home": [], "away": [] },
+        "events": [],
+        "signOffs": []
+      }
+    }
+  }
+}

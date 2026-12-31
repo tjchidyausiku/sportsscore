@@ -1,7 +1,7 @@
 import { ApiError, type Me } from '@ss/sdk';
 import { boot, type Booted } from '@/boot';
 import { disk, network, secure } from './fakes';
-import { accessToken, fixture, ME, ORG, pack, pair, secrets, serve } from './server';
+import { accessToken, fixture, ME, ORG, pack, pair, secrets, serve, takenAnswer } from './server';
 
 const MATCH = fixture('f1', 'Dynamos', 'CAPS', '2026-12-23T13:00:00.000Z');
 const MINUTE = 60_000;
@@ -316,12 +316,16 @@ describe('sending', () => {
 
   it('sends every match, and says what is left and why', async () => {
     const app = await signedIn();
-    await score(app, 2);
-    network.on(SYNC, {
-      status: 409,
-      body: { message: 'scoring.takenOver', holderName: 'Farai' },
+    await score(app, 0);
+    const goal = { type: 'goal', teamId: MATCH.home.id, playerId: 'p1', period: 1 };
+    for (const clockMs of [0, MINUTE]) {
+      await app.store.add(ME.id, MATCH.id, { kind: 'event', ...goal, clockMs });
+    }
+    network.on(SYNC, ({ body }) => takenAnswer(body, pack(MATCH).state, 'Farai'));
+    expect(await app.scoring.syncAll()).toEqual({
+      left: 2,
+      blocked: { taken: ['home'], forbidden: [] },
     });
-    expect(await app.scoring.syncAll()).toEqual({ left: 2, blocked: { takenOverBy: 'Farai' } });
     serve({ fixtures: [MATCH] });
     expect(await app.scoring.syncAll()).toEqual({ left: 0, blocked: null });
   });

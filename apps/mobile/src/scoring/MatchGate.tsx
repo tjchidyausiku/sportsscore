@@ -14,7 +14,14 @@ import { SignInPrompt } from '@/session/SignInPrompt';
 import { usePalette } from '@/theme';
 import { Banner, Empty, Screen } from '@/ui';
 import { useOnline } from '@/useOnline';
-import { heldBy, lastAction, mayScoreIn, type OpenMatch, type OpenMatchState } from './openMatch';
+import {
+  heldBy,
+  holderOf,
+  lastAction,
+  mayScoreIn,
+  type OpenMatch,
+  type OpenMatchState,
+} from './openMatch';
 import { closureOf } from './rules';
 import { MatchContext, type MatchView, type SyncView } from './useMatch';
 
@@ -101,8 +108,8 @@ function viewOf(
       problems: state.problems,
       trouble,
       held,
-      takenOverBy: waiting > 0 ? state.takenOverBy : null,
-      takeOver: open.takeOver,
+      holder: waiting > 0 ? holderOf(state) : null,
+      take: open.take,
       dismiss: open.dismiss,
     },
     old: state.failure === 'offline' || state.failure === 'forbidden' ? state.failure : null,

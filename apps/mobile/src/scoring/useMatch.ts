@@ -23,10 +23,10 @@ export interface SyncView {
    * It is no trouble, and takes the place of "no signal": a signal alone would not help.
    */
   held: 'POSTPONED' | 'CANCELLED' | 'ABANDONED' | null;
-  /** Who scores the match on another phone, if someone does. The name may be empty. */
-  takenOverBy: string | null;
-  /** Only in answer to the scorer's tap. Resolves after one attempt. */
-  takeOver(): Promise<void>;
+  /** Who has on another phone what the unsent actions need. The name may be empty. */
+  holder: string | null;
+  /** Takes it. Only in answer to the scorer's tap. Resolves after one attempt. */
+  take(): Promise<void>;
   dismiss(opId: string): Promise<void>;
 }
 

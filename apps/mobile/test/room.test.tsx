@@ -175,11 +175,8 @@ describe('the live page', () => {
     });
   const box = () => screen.getByTestId('notices').children[0] as Node;
   const needs = (height: number) => fireEvent(box(), 'contentSizeChange', 320, height);
-  const taken = async () => {
-    network.on(SYNC, {
-      status: 409,
-      body: { message: 'scoring.takenOver', holderName: 'Farai Dube' },
-    });
+  const taken = async (server: ReturnType<typeof football>) => {
+    server.give('Farai Dube', 'home');
     await goal();
   };
   const room = () => {
@@ -217,9 +214,9 @@ describe('the live page', () => {
 
   it('on a small phone shows one row for the notices, which opens them with "Take over"', async () => {
     screenOf(320, 568);
-    football(running());
+    const server = football(running());
     await start();
-    await taken();
+    await taken(server);
     await lay('between', 185);
     await needs(196);
     expect(screen.queryByRole('button', { name: 'Take over' })).toBeNull();
@@ -237,9 +234,9 @@ describe('the live page', () => {
 
   it('a question stays open when another notice changes how they are shown', async () => {
     screenOf(390, 844);
-    football(running());
+    const server = football(running());
     await start();
-    await taken();
+    await taken(server);
     await lay('between', 460);
     await needs(196);
     await press('Take over');

@@ -40,10 +40,10 @@ export function useNotices(view: MatchView): Notice[] {
       text: t('mobile.storageFailed'),
       action: again,
     },
-    sync.takenOverBy !== null && {
-      key: 'takenOver',
+    sync.holder !== null && {
+      key: 'taken',
       tone: 'warning',
-      text: t('mobile.sync.takenOver', { name: sync.takenOverBy || t('mobile.sync.someone') }),
+      text: t('mobile.sync.takenOver', { name: sync.holder || t('mobile.sync.someone') }),
     },
     sync.held && { key: 'held', tone: 'info', text: t(HELD[sync.held]) },
     sync.trouble && { key: 'trouble', tone: 'warning', text: t(TROUBLE[sync.trouble]) },
@@ -74,30 +74,30 @@ export function MatchNotices(props: { view: MatchView; closed?: boolean; others?
   const { view, closed = true, others = true } = props;
   const notices = useNotices(view).filter(({ key }) => others || key !== 'others');
   const [asking, setAsking] = useState(false);
-  const { takenOverBy } = view.sync;
+  const { holder } = view.sync;
   // When it worked, or the match was given back, the question does not come again by itself.
-  if (asking && takenOverBy === null) setAsking(false);
+  if (asking && holder === null) setAsking(false);
   const banners = (which: Notice[]) => (
-    <NoticeBanners notices={which} onTakeOver={() => setAsking(true)} />
+    <NoticeBanners notices={which} onTake={() => setAsking(true)} />
   );
   return (
     <>
       {banners(notices.filter(({ key }) => key === 'broken'))}
       {closed && <ClosedNotice view={view} />}
       {banners(notices.filter(({ key }) => key !== 'broken'))}
-      {asking && takenOverBy !== null && (
-        <TakeOverSheet sync={view.sync} name={takenOverBy} onClose={() => setAsking(false)} />
+      {asking && holder !== null && (
+        <TakeSheet sync={view.sync} name={holder} onClose={() => setAsking(false)} />
       )}
     </>
   );
 }
 
 /** Notices in full, with what can be done about them. */
-export function NoticeBanners(props: { notices: Notice[]; onTakeOver: () => void }) {
+export function NoticeBanners(props: { notices: Notice[]; onTake: () => void }) {
   const { t } = useI18n();
-  const takeOver = { label: t('mobile.sync.takeOver'), onPress: props.onTakeOver };
+  const take = { label: t('mobile.sync.takeOver'), onPress: props.onTake };
   return props.notices.map(({ key, ...banner }) => (
-    <Banner key={key} {...banner} action={key === 'takenOver' ? takeOver : banner.action} />
+    <Banner key={key} {...banner} action={key === 'taken' ? take : banner.action} />
   ));
 }
 
@@ -114,17 +114,17 @@ export function OthersNotice({ view }: { view: MatchView }) {
 }
 
 /** Asks before this phone takes over. It is gone when that worked. */
-export function TakeOverSheet(props: { sync: SyncView; name: string; onClose: () => void }) {
+export function TakeSheet(props: { sync: SyncView; name: string; onClose: () => void }) {
   const { sync, name, onClose } = props;
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const who = { name: name || t('mobile.sync.someone') };
 
-  async function takeOver(): Promise<void> {
+  async function take(): Promise<void> {
     setBusy(true);
     setFailed(false);
-    await sync.takeOver();
+    await sync.take();
     setBusy(false);
     setFailed(true);
   }
@@ -135,7 +135,7 @@ export function TakeOverSheet(props: { sync: SyncView; name: string; onClose: ()
       text={t('mobile.sync.takeOverText', who)}
       error={failed ? t('mobile.sync.takeOverFailed') : null}
       busy={busy}
-      choices={[{ label: t('mobile.sync.takeOverYes'), busy, onPress: () => void takeOver() }]}
+      choices={[{ label: t('mobile.sync.takeOverYes'), busy, onPress: () => void take() }]}
       cancelLabel={t('common.cancel')}
       onCancel={onClose}
     />

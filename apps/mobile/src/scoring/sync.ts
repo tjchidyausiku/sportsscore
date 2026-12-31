@@ -1,5 +1,5 @@
 import { syncMatch, type ScoringStore, type SyncOutcome } from '@ss/scoring';
-import { createApiClient } from '@ss/sdk';
+import { createApiClient, type MatchPart } from '@ss/sdk';
 import { limitedFetch, noAnswer } from '@/api/http';
 import type { Session } from '@/session/session';
 import { eachLimited } from './limited';
@@ -15,13 +15,13 @@ export const spread = (): number => Math.floor(Math.random() * SPREAD_MS);
 
 export interface ScoringSync {
   /**
-   * Sends what the signed-in user logged for the match. `takeOver` only when they asked for
-   * it. Ends early, as `offline`, when `signal` does, and as `signedOut` when the user changes.
+   * Sends what the signed-in user logged for the match. `take`: only what they asked for.
+   * Ends early, as `offline`, when `signal` does, and as `signedOut` when the user changes.
    * Rejects only when the phone's database fails.
    */
   sync(
     fixtureId: string,
-    options?: { takeOver?: boolean; signal?: AbortSignal },
+    options?: { take?: readonly MatchPart[]; signal?: AbortSignal },
   ): Promise<SyncOutcome>;
   /**
    * Sends every match that has something to send, until one gets no answer: then the others
@@ -90,7 +90,7 @@ export function createScoringSync(deps: {
 
   async function sync(
     fixtureId: string,
-    { takeOver = false, signal }: { takeOver?: boolean; signal?: AbortSignal } = {},
+    { take = [], signal }: { take?: readonly MatchPart[]; signal?: AbortSignal } = {},
   ): Promise<SyncOutcome> {
     const user = userId();
     if (user === null) return 'signedOut';
@@ -117,7 +117,7 @@ export function createScoringSync(deps: {
         deviceId,
         fixtureId,
         userId: user,
-        takeOver,
+        take,
         now: Date.now,
       });
     /** Null when it is no longer this user who is signed in. */

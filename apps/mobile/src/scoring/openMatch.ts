@@ -8,7 +8,7 @@ import {
   type ScoringStore,
   type StoredPack,
 } from '@ss/scoring';
-import { ApiError, RESULT_ROLES, type OrgWithRoles, type ScoringOp } from '@ss/sdk';
+import { ApiError, RESULT_ROLES, type MatchPart, type OrgWithRoles, type ScoringOp } from '@ss/sdk';
 import type { SportDefinition } from '@ss/sport-engine';
 import { SPORTS } from '@ss/sports';
 import { impactAsync, ImpactFeedbackStyle } from 'expo-haptics';
@@ -45,8 +45,8 @@ export interface OpenMatchState {
   unanswered: number;
   /** What else stands in the way of sending. */
   blocked: 'signedOut' | 'forbidden' | null;
-  /** Who scores the match on another phone. The name may be empty. */
-  takenOverBy: string | null;
+  /** What another phone had of the match when something was last sent. */
+  taken: readonly MatchPart[];
   /** What the last undo took away, until the next action. */
   undone: LocalEvent | null;
 }
@@ -64,7 +64,7 @@ const NOTHING: OpenMatchState = {
   unsaved: false,
   unanswered: 0,
   blocked: null,
-  takenOverBy: null,
+  taken: [],
   undone: null,
 };
 
@@ -95,8 +95,8 @@ export interface OpenMatch {
   correct(event: Pick<LocalEvent, 'opId' | 'eventId'>, change: Correction | null): Promise<boolean>;
   /** Voids the action logged last. Two calls void two. Rejects as `act` does. */
   undo(): Promise<void>;
-  /** Sends once as the phone that takes the match. */
-  takeOver(): Promise<void>;
+  /** Sends once, and takes what another phone has. */
+  take(): Promise<void>;
   dismiss(opId: string): Promise<void>;
   /** The phone's connection came back. */
   online(): void;
@@ -113,6 +113,16 @@ export function heldBy({
   const status = pack?.state.status;
   if (status !== 'POSTPONED' && status !== 'CANCELLED' && status !== 'ABANDONED') return null;
   return isHeld(status, mine) ? status : null;
+}
+
+/**
+ * Who has on another phone the side that unsent actions are for, as the server last said. A
+ * clock that another phone runs is no reason: nothing waits for it.
+ */
+export function holderOf({ pack, taken }: Pick<OpenMatchState, 'pack' | 'taken'>): string | null {
+  const side = taken.find((part) => part !== 'clock');
+  if (side === undefined) return null;
+  return pack?.state.seats.find((seat) => seat.side === side)?.name ?? '';
 }
 
 /** What Undo would take away. Another user's unsent action is theirs: only they can send it. */
@@ -243,7 +253,7 @@ function createOpenMatch(deps: {
   let sending: Promise<void> | null = null;
   /** Something changed since the attempt under way began. */
   let again = false;
-  let takeOver = false;
+  let take: readonly MatchPart[] = [];
 
   /** Waits for the attempt under way, if any, and then makes one that has everything. */
   function send(): Promise<void> {
@@ -260,20 +270,27 @@ function createOpenMatch(deps: {
     while (again) {
       again = false;
       // Too many requests: `schedule` plans the next one.
-      if (!takeOver && scoring.pause() > 0) return;
-      // For this attempt only: if its answer is lost, someone else may have the match by then.
-      const options = takeOver ? { takeOver } : {};
-      takeOver = false;
+      if (take.length === 0 && scoring.pause() > 0) return;
+      // For this attempt only: if its answer is lost, someone else may have it by then.
+      const options = take.length > 0 ? { take } : {};
+      take = [];
       if (state.mine.length === 0) return;
       try {
         const outcome = await scoring.sync(fixtureId, options);
+        let change: Partial<OpenMatchState> = {};
         if (outcome === 'offline') set({ unanswered: state.unanswered + 1, blocked: null });
         else if (outcome === 'synced' || outcome === 'held') {
           // The answer had the latest state too.
-          set({ unanswered: 0, blocked: null, takenOverBy: null, failure: null });
+          set({ unanswered: 0, blocked: null, taken: [], failure: null });
         } else if (typeof outcome === 'string') set({ unanswered: 0, blocked: outcome });
-        else set({ unanswered: 0, blocked: null, takenOverBy: outcome.takenOverBy });
-        await refresh();
+        else {
+          const { taken, forbidden } = outcome;
+          const isTaken = taken.some((part) => part !== 'clock');
+          const blocked = forbidden.length > 0 && !isTaken ? 'forbidden' : null;
+          // Together with the state, which has the name of who took it.
+          change = { unanswered: 0, blocked, taken, failure: null };
+        }
+        await refresh(change);
       } catch {
         set({ broken: true });
       }
@@ -288,7 +305,7 @@ function createOpenMatch(deps: {
     // The server does not take them from this phone. Only a change can help: an action,
     // "Take over", the connection, coming back to the app. Without an answer to the last
     // attempt that may be out of date, and during a pause something may be new.
-    const refused = state.takenOverBy !== null || state.blocked === 'forbidden';
+    const refused = holderOf(state) !== null || state.blocked === 'forbidden';
     if (refused && state.unanswered === 0 && pause === 0) return;
     const wait = heldBy(state) === null ? RETRY_MS : HELD_MS;
     timer = setTimeout(() => void send(), Math.max(wait, pause));
@@ -413,8 +430,8 @@ function createOpenMatch(deps: {
     act: (...ops) => save(ops, null),
     correct,
     undo,
-    takeOver() {
-      takeOver = true;
+    take() {
+      take = state.taken;
       return send();
     },
     async dismiss(opId) {

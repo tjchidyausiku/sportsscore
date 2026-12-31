@@ -1,9 +1,11 @@
 import type {
   FixtureStatus,
   LineupEntryInput,
+  MatchPart,
   ScoringOp,
   ScoringPack,
   ScoringState,
+  SideKey,
   SyncOpResult,
 } from '@ss/sdk';
 import type { MatchSummary, onField } from '@ss/sport-engine';
@@ -88,8 +90,10 @@ export interface ScoringStore {
   /**
    * Takes in the server's answer, all of it or nothing: answered operations leave the queue,
    * rejected ones become problems, an accepted finish takes the place of those refused before
-   * it, and the state is kept unless a newer one is there already. Operations that are held, or
-   * have an outcome that this version does not know, stay.
+   * it, and the state is kept unless a newer one is there already. Operations that are held,
+   * that another phone or a missing right stands in the way of, or that have an outcome that
+   * this version does not know, stay. Only what a phone that does not run the clock (any more)
+   * did to the clock and the end of the match goes, as another phone decides them.
    * `state` is null when the server refused the request itself and gave none.
    */
   settle(
@@ -110,6 +114,17 @@ export interface ScoringStore {
    */
   discardUnsent(userId: string): Promise<void>;
   /**
+   * The same for one side of one match: the user's actions and lineups for it, and what is
+   * about them.
+   */
+  discardSide(userId: string, fixtureId: string, side: SideKey): Promise<void>;
+  /** The sides that the user chose to record in this match. Null: they have not chosen. */
+  sides(userId: string, fixtureId: string): Promise<SideKey[] | null>;
+  setSides(userId: string, fixtureId: string, sides: readonly SideKey[]): Promise<void>;
+  /** The clock that this phone keeps for itself while it has not heard of the match's own. */
+  localClock(fixtureId: string): Promise<ClockState | null>;
+  setLocalClock(fixtureId: string, clock: ClockState | null): Promise<void>;
+  /**
    * Forgets this user's matches that nothing has touched for longer than this, except those
    * with an unsent operation or a problem of any user. Null: the matches of every user.
    */
@@ -127,6 +142,15 @@ export interface ClockState {
   anchorAt: number;
 }
 
+/** What `project` must know of this phone to tell what the server would take from it. */
+export interface ThisPhone {
+  deviceId: string;
+  /** What its user chose to record: `store.sides`. */
+  sides: readonly SideKey[] | null;
+  /** `store.localClock`. */
+  localClock: ClockState | null;
+}
+
 export interface LocalEvent {
   /** The id a phone gave it; null for one logged on the web. */
   opId: string | null;
@@ -135,7 +159,7 @@ export interface LocalEvent {
   /** The order of logging, which need not be that of the match. */
   seq: number;
   type: string;
-  side: 'home' | 'away';
+  side: SideKey;
   playerId: string | null;
   secondaryPlayerId: string | null;
   /** The new position, for an action that changes it. */
@@ -147,6 +171,8 @@ export interface LocalEvent {
   added: number;
   /** False while the server has not said that it has it. */
   sent: boolean;
+  /** This phone records its side now. */
+  mine: boolean;
 }
 
 /** The match as the scorer should see it. */
@@ -170,17 +196,28 @@ export interface LocalMatch {
   problem: string | null;
   /** `signedAt` is in the server's time. */
   signOffs: ScoringState['signOffs'];
+  /** Which phone records which side, and which one runs the clock, as the server last said. */
+  seats: ScoringState['seats'];
+  clockPhone: ScoringState['clockPhone'];
 }
 
 /**
  * - `synced`: nothing of this user's waits any more. Some of it may have become problems.
- * - `held`: the rest waits until an admin reinstates the match. Try again later, but calmly.
+ * - `held`: the rest waits until an admin reinstates the match, or until another user of this
+ *   phone has sent what it is about. Try again later, but calmly.
  * - `offline`: no usable answer; try again later.
  * - `signedOut`: the user must sign in again.
  * - `forbidden`: the user has no access to the match (any more).
- * - `takenOverBy`: another phone scores the match; the name may be empty.
+ * - `{ taken, forbidden }`: another phone has the parts in `taken`, and the user may not act for
+ *   the sides in `forbidden`. Actions for these sides are kept; what the user did to a clock
+ *   that another phone runs is not, so that nothing need be waiting. All else was sent.
  *
- * Everything but `synced` keeps what was not answered.
+ * Everything else but `synced` keeps what was not answered.
  */
 export type SyncOutcome =
-  'synced' | 'held' | 'offline' | 'signedOut' | 'forbidden' | { takenOverBy: string };
+  | 'synced'
+  | 'held'
+  | 'offline'
+  | 'signedOut'
+  | 'forbidden'
+  | { taken: MatchPart[]; forbidden: SideKey[] };

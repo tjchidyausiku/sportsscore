@@ -5,6 +5,7 @@ import {
   type LineupEntryInput,
   type ScoringOp,
   type ScoringState,
+  type SideKey,
 } from '@ss/sdk';
 import {
   liveScore,
@@ -19,11 +20,11 @@ import {
   type MatchSummary,
   type SportDefinition,
 } from '@ss/sport-engine';
-import { elapsedAt } from './clock';
+import { elapsedAt, shownClock } from './clock';
 import { isHeld } from './held';
-import type { ClockState, LocalEvent, LocalMatch, Problem, StoredPack } from './types';
+import { recordsHere, withoutEffect } from './sides';
+import type { ClockState, LocalEvent, LocalMatch, Problem, StoredPack, ThisPhone } from './types';
 
-type Side = 'home' | 'away';
 type Op<Kind extends ScoringOp['kind']> = Extract<ScoringOp, { kind: Kind }>;
 
 /** The limits of the API: beyond them it refuses the operation. */
@@ -48,7 +49,7 @@ interface MatchEvent {
   eventId: string | null;
   seq: number;
   type: string;
-  side: Side;
+  side: SideKey;
   playerId: string | null;
   secondaryPlayerId: string | null;
   position: string | null;
@@ -66,7 +67,7 @@ interface Match {
   resultSource: ScoringState['resultSource'];
   official: ScoringState['officialScore'];
   clock: ClockState;
-  lineups: Record<Side, LineupEntryInput[]>;
+  lineups: Record<SideKey, LineupEntryInput[]>;
   events: MatchEvent[];
   signOffs: ScoringState['signOffs'];
   /** Corrections that have no effect because someone else had removed the event, by `opId`. */
@@ -79,7 +80,7 @@ const EVENT_REMOVED = 'scoring.eventRemoved';
 /** What stays the same for a whole projection. */
 interface Context {
   def: SportDefinition;
-  teams: Record<Side, string>;
+  teams: Record<SideKey, string>;
   /** Add it to the phone's time to get the server's. */
   serverAheadMs: number;
 }
@@ -106,7 +107,7 @@ function isPeriod(def: SportDefinition, period: number): boolean {
 const isPosition = (def: SportDefinition, key: string): boolean =>
   def.positions.some((p) => p.key === key);
 
-const sideOf = ({ teams }: Context, teamId: string): Side | null =>
+const sideOf = ({ teams }: Context, teamId: string): SideKey | null =>
   teamId === teams.home ? 'home' : teamId === teams.away ? 'away' : null;
 
 function toInput(e: MatchEvent): MatchEventInput {
@@ -124,7 +125,7 @@ function toInput(e: MatchEvent): MatchEventInput {
   };
 }
 
-function toLineups(lineups: Match['lineups']): Record<Side, LineupInput[]> {
+function toLineups(lineups: Match['lineups']): Record<SideKey, LineupInput[]> {
   const side = (entries: LineupEntryInput[]) =>
     entries.map(({ playerId, starter, position }) => ({
       playerId,
@@ -318,7 +319,7 @@ function apply(ctx: Context, m: Match, op: ScoringOp): Match {
   }
 }
 
-function toLocalEvent(def: SportDefinition, e: MatchEvent): LocalEvent {
+function toLocalEvent(def: SportDefinition, e: MatchEvent, mine: boolean): LocalEvent {
   const { opId, eventId, seq, type, side, playerId, secondaryPlayerId, position, clockMs, sent } =
     e;
   // Events from before phones scored have no period.
@@ -336,6 +337,7 @@ function toLocalEvent(def: SportDefinition, e: MatchEvent): LocalEvent {
     clockMs,
     ...matchMinute(def, { period, clockMs }),
     sent,
+    mine,
   };
 }
 
@@ -348,14 +350,22 @@ function toLocalEvent(def: SportDefinition, e: MatchEvent): LocalEvent {
  * a goal must not disappear because someone else signed in on the phone. When some of them wait
  * for an admin to reinstate the match, it is shown reinstated: it goes on for the scorer. Pass what the server
  * refused too (`store.problems(fixtureId)`): some of the pending ones may depend on it.
+ *
+ * With `phone`, what the server would not take from it has no effect either: actions for a side
+ * that another phone has or that its user may not record, and changes of a clock that another
+ * phone runs.
  */
 export function project(
   def: SportDefinition,
   pack: StoredPack,
   pending: readonly ScoringOp[],
   refused: readonly Pick<Problem, 'op' | 'error'>[] = [],
+  phone?: ThisPhone,
 ): LocalMatch {
   const { fixture, state, serverAheadMs } = pack;
+  const known = [...pending, ...refused.map((p) => p.op)];
+  const lost = phone && withoutEffect(pack, phone, pending, known);
+  const counting = lost ? pending.filter((op) => !lost.has(op.opId)) : pending;
   const ctx: Context = {
     def,
     teams: { home: fixture.home.id, away: fixture.away.id },
@@ -364,7 +374,7 @@ export function project(
   // A sign-off alone goes on with nothing.
   const goesOn = isHeld(
     state.status,
-    pending.filter((op) => op.kind !== 'signOff'),
+    counting.filter((op) => op.kind !== 'signOff'),
   );
   const start: Match = {
     // What an admin's "Reinstate" makes of it.
@@ -396,13 +406,13 @@ export function project(
     signOffs: state.signOffs,
     removed: new Set(refused.flatMap((p) => (p.error === EVENT_REMOVED ? [p.op.opId] : []))),
   };
-  const m = pending.reduce((match, op) => apply(ctx, match, op), start);
+  const m = counting.reduce((match, op) => apply(ctx, match, op), start);
 
   const inputs = m.events.map(toInput);
   const finished = m.status === 'COMPLETED' && m.resultSource === 'EVENTS';
+  const isMine = (side: SideKey) => !phone || recordsHere(pack, phone, side);
   return {
-    status: m.status,
-    clock: m.clock,
+    ...shownClock(m, state.clockPhone, phone),
     // The result that an admin typed need not be what the events make.
     score: (m.resultSource === 'MANUAL' && m.official) || liveScore(def, inputs),
     official: m.official,
@@ -410,10 +420,12 @@ export function project(
     onField: onField(def, { lineups: toLineups(m.lineups), events: inputs }),
     timeline: m.events
       .filter((e) => !e.voided)
-      .map((e) => toLocalEvent(def, e))
+      .map((e) => toLocalEvent(def, e, isMine(e.side)))
       .sort((a, b) => a.period - b.period || a.clockMs - b.clockMs || a.seq - b.seq),
     summary: finished ? (resultOf(def, m).summary ?? null) : null,
     problem: finishProblem(def, m),
     signOffs: m.signOffs,
+    seats: state.seats,
+    clockPhone: state.clockPhone,
   };
 }

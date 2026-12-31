@@ -3,7 +3,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { useI18n } from '@/i18n';
 import { GAP } from '@/theme';
 import { Button, Icon, Sheet, SheetSteps, Text, useTone } from '@/ui';
-import { NoticeBanners, TakeOverSheet, type Notice } from './MatchNotices';
+import { NoticeBanners, TakeSheet, type Notice } from './MatchNotices';
 import { lineHeight } from './room';
 import type { MatchView } from './useMatch';
 
@@ -28,7 +28,7 @@ export function NoticeArea(props: {
   const { view, notices, limit, bottom, layout, fontScale, onHeight } = props;
   const { sync } = view;
   const { t } = useI18n();
-  const [step, setStep] = useState<'details' | 'takeOver' | null>(null);
+  const [step, setStep] = useState<'details' | 'take' | null>(null);
   /** How high these notices are in full, on this screen. */
   const [full, setFull] = useState({ of: '', height: 0 });
   const [first] = notices;
@@ -46,10 +46,10 @@ export function NoticeArea(props: {
   }, [height, layout]);
 
   // What it was about is gone. It does not open again by itself later.
-  if (step !== null && (step === 'takeOver' ? sync.takenOverBy === null : !first)) setStep(null);
+  if (step !== null && (step === 'take' ? sync.holder === null : !first)) setStep(null);
   if (!first) return null;
 
-  const banners = <NoticeBanners notices={notices} onTakeOver={() => setStep('takeOver')} />;
+  const banners = <NoticeBanners notices={notices} onTake={() => setStep('take')} />;
   const [ground, ink, icon] = tone;
   return (
     <>
@@ -110,12 +110,8 @@ export function NoticeArea(props: {
       </View>
       {step && (
         <SheetSteps>
-          {step === 'takeOver' ? (
-            <TakeOverSheet
-              sync={sync}
-              name={sync.takenOverBy ?? ''}
-              onClose={() => setStep(null)}
-            />
+          {step === 'take' ? (
+            <TakeSheet sync={sync} name={sync.holder ?? ''} onClose={() => setStep(null)} />
           ) : (
             <Sheet title={t('workspace.details')} onClose={() => setStep(null)}>
               {banners}

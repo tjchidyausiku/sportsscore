@@ -1,6 +1,24 @@
-import { ApiError, type ApiClient, type ScoringOp, type SyncResult } from '@ss/sdk';
+import {
+  ApiError,
+  type ApiClient,
+  type MatchPart,
+  type ScoringOp,
+  type SideKey,
+  type SyncOpResult,
+  type SyncResult,
+} from '@ss/sdk';
 import { behind } from './held';
-import type { RequestTimes, ScoringStore, SyncOutcome } from './types';
+import {
+  isRefused,
+  needsClock,
+  nextBatch,
+  seatOf,
+  SIDES,
+  sidesOfOp,
+  withDependents,
+  type Refusals,
+} from './sides';
+import type { RequestTimes, ScoringStore, StoredPack, SyncOutcome } from './types';
 
 /** The most operations the API takes at once. */
 const MAX_BATCH = 100;
@@ -12,8 +30,12 @@ export interface SyncMatchInput {
   deviceId: string;
   fixtureId: string;
   userId: string;
-  /** Take the match from another phone. Only for a run that the scorer asked for this in. */
-  takeOver?: boolean;
+  /**
+   * Parts to take from another phone, or sides to cover for another team. Only for a run that
+   * the scorer asked for this in: it goes with one request, also when nothing waits. What the
+   * server did not give is in the state that it answers with.
+   */
+  take?: readonly MatchPart[];
   /** The phone's time, from the same clock as the store's. */
   now: () => number;
 }
@@ -21,15 +43,21 @@ export interface SyncMatchInput {
 interface Run {
   userId: string;
   promise: Promise<SyncOutcome>;
-  /** The next request takes the match over. */
-  takeOver: boolean;
+  /** The next request takes these. */
+  take: Set<MatchPart>;
   /**
-   * What the server held in this run, and the kinds that wait for it. The match may be
-   * reinstated between two requests, and what was logged later must not arrive first. So they
-   * are left alone until the next run, which begins with the oldest again.
+   * What the server did not take in this run. Things may change between two requests, and what
+   * was logged later must not arrive first. So all of it is left alone until the next run,
+   * which begins with the oldest again.
+   *
+   * By operation: the part that it was refused for, `held`, or null for no answer that this
+   * version knows.
    */
-  held: Set<string>;
+  aside: Map<string, MatchPart | 'held' | null>;
+  /** The kinds that wait for what is held. */
   behind: Set<ScoringOp['kind']>;
+  /** Why which parts were refused: what else belongs to such a side waits too. */
+  refusals: Refusals;
 }
 
 /** The runs going on, by match. */
@@ -37,15 +65,17 @@ const running = new WeakMap<ScoringStore, Map<string, Run>>();
 
 /**
  * Sends what this user logged for the match, in order, until nothing waits, or only what the
- * server holds until an admin reinstates the match. Safe to call at any time: there is one run at a time per match, and a call during a run joins it.
+ * server does not take now: what it holds until an admin reinstates the match, what is for a
+ * side that another phone has or that the user may not record, and what is about these. Safe
+ * to call at any time: there is one run at a time per match, and a call during a run joins it.
  *
- * It only sends, and makes no request when nothing waits. For the latest state of a match,
- * fetch its pack and save that.
+ * It only sends, and makes no request when nothing waits and nothing is to be taken. For the
+ * latest state of a match, fetch its pack and save that.
  *
  * Rejects only when the phone's own database fails. Nothing is lost then either.
  */
 export function syncMatch(input: SyncMatchInput): Promise<SyncOutcome> {
-  const { store, fixtureId, userId, takeOver = false } = input;
+  const { store, fixtureId, userId, take = [] } = input;
   const runs = running.get(store) ?? new Map<string, Run>();
   running.set(store, runs);
   const current = runs.get(fixtureId);
@@ -55,18 +85,19 @@ export function syncMatch(input: SyncMatchInput): Promise<SyncOutcome> {
     return current.promise.then(next, next);
   }
   if (current) {
-    current.takeOver ||= takeOver;
+    for (const part of take) current.take.add(part);
     return current.promise;
   }
   const run: Run = {
     userId,
-    takeOver,
-    held: new Set(),
+    take: new Set(take),
+    aside: new Map(),
     behind: new Set(),
+    refusals: new Map(),
     promise: Promise.resolve('synced'),
   };
   runs.set(fixtureId, run);
-  // `send` removes the run itself, as soon as it finds nothing waiting. Any later, and a call
+  // `send` removes the run itself, as soon as it finds nothing to send. Any later, and a call
   // could join a run that no longer looks for new operations. No operation falls in between:
   // the store answers in turn, so one that this last look missed is not saved until after it.
   run.promise = send(input, run, () => runs.delete(fixtureId));
@@ -79,18 +110,39 @@ async function send(input: SyncMatchInput, run: Run, end: () => void): Promise<S
   let single = 0;
   try {
     for (;;) {
-      const pending = await store.pending(fixtureId, userId);
-      if (pending.length === 0) return 'synced';
-      const waiting = pending.filter((op) => !run.held.has(op.opId) && !run.behind.has(op.kind));
-      if (waiting.length === 0) return 'held';
-      const batch = waiting.slice(0, single > 0 ? 1 : MAX_BATCH);
-      const answer = await request(input, run, batch);
+      const pack = await store.pack(fixtureId);
+      const chosen = await store.sides(userId, fixtureId);
+      const problems = await store.problems(fixtureId);
+      const all = await store.pending(fixtureId);
+      // Last: see `syncMatch`. Nothing may come between this look and the end of the run.
+      const own = await store.pending(fixtureId, userId);
+      const take = [...run.take];
+      if (own.length === 0 && take.length === 0) return outcomeOf(run, own);
+      if (!pack) throw new Error(`syncMatch: match ${fixtureId} is not saved here`);
+
+      run.take.clear();
+      bringBack(run, take);
+      const known = [...all, ...problems.map((p) => p.op)];
+      const sidesOf = (op: ScoringOp) => sidesOfOp(pack, op, known);
+      const aside = withDependents(
+        own,
+        (op) =>
+          run.aside.has(op.opId) ||
+          run.behind.has(op.kind) ||
+          isRefused(run.refusals, op, sidesOf(op)),
+      );
+      const waiting = new Set([...all, ...own].map((op) => op.opId));
+      const ops = nextBatch(own, waiting, aside, single > 0 ? 1 : MAX_BATCH);
+      if (ops.length === 0 && take.length === 0) return outcomeOf(run, own);
+
+      const cover = toCover(pack, chosen, ops.flatMap(sidesOf));
+      const answer = await request(input, run, pack, { take, cover, ops });
       if (answer === 'malformed') {
-        single = batch.length;
+        single = ops.length;
         continue;
       }
-      if (answer === 'again') continue;
-      if (answer !== 'settled') return answer;
+      // Taking a part was asked for while this request was on its way.
+      if (answer !== 'settled' && run.take.size === 0) return answer;
       single = Math.max(0, single - 1);
     }
   } finally {
@@ -98,78 +150,137 @@ async function send(input: SyncMatchInput, run: Run, end: () => void): Promise<S
   }
 }
 
+/** Parts that this phone now takes: what was set aside for them is tried again. */
+function bringBack(run: Run, parts: readonly MatchPart[]): void {
+  for (const part of parts) {
+    run.refusals.delete(part);
+    for (const [opId, reason] of run.aside) {
+      if (reason === part) run.aside.delete(opId);
+    }
+  }
+}
+
 /**
- * One request and what follows from it. `settled`: at least one operation was answered, or held.
- * `malformed`: the server refused to read the batch, so nothing in it was applied.
+ * Of the sides that something is sent for, those that the user chose to cover for another team
+ * and that nobody records yet. The server gives them only when asked, which takes nothing from
+ * anybody. The user may have chosen without a signal.
+ */
+function toCover(
+  pack: StoredPack,
+  chosen: readonly SideKey[] | null,
+  sides: readonly SideKey[],
+): SideKey[] {
+  return (chosen ?? []).filter(
+    (side) => sides.includes(side) && !pack.mySides.includes(side) && !seatOf(pack, side),
+  );
+}
+
+/** What to say at the end of a run that got its answers. `own`: what still waits. */
+function outcomeOf(run: Run, own: readonly ScoringOp[]): SyncOutcome {
+  const refused = (why: 'taken' | 'forbidden') =>
+    [...SIDES, 'clock' as const].filter((part) => run.refusals.get(part) === why);
+  const taken = refused('taken');
+  const forbidden = SIDES.filter((side) => run.refusals.get(side) === 'forbidden');
+  if (taken.length + forbidden.length > 0) return { taken, forbidden };
+  if (own.length === 0) return 'synced';
+  return own.some((op) => run.aside.get(op.opId) === null) ? 'offline' : 'held';
+}
+
+/**
+ * One request and what follows from it. `settled`: the server answered, and each operation has
+ * left the queue or is set aside. `malformed`: it refused to read the batch, so nothing in it
+ * was applied.
  */
 async function request(
   input: SyncMatchInput,
   run: Run,
-  ops: ScoringOp[],
-): Promise<SyncOutcome | 'settled' | 'malformed' | 'again'> {
+  pack: StoredPack,
+  { take, cover, ops }: { take: MatchPart[]; cover: SideKey[]; ops: ScoringOp[] },
+): Promise<SyncOutcome | 'settled' | 'malformed'> {
   const { store, api, deviceId, fixtureId, now } = input;
-  const pack = await store.pack(fixtureId);
-  if (!pack) throw new Error(`syncMatch: match ${fixtureId} is not saved here`);
-  // Used up by this request, whatever becomes of it: if its answer is lost, someone else may
-  // take the match in the meantime, and repeating this would silently take it back.
-  const { takeOver } = run;
-  run.takeOver = false;
-
+  const parts = [...new Set([...take, ...cover])];
   const sentAt = Math.floor(now());
   const times = (): RequestTimes => ({ sentAt, receivedAt: Math.floor(now()) });
   let result: SyncResult;
   try {
     result = await api.scoring.sync(pack.orgId, fixtureId, {
       deviceId,
-      ...(takeOver ? { take: ['home', 'away', 'clock'] } : {}),
+      ...(parts.length > 0 ? { take: parts } : {}),
       sentAt,
       ops,
     });
   } catch (err) {
     const failure = failureOf(err);
-    if (typeof failure === 'object' && 'refused' in failure) {
-      // The server reads a body before it does anything, so nobody was taken over either.
-      run.takeOver ||= takeOver;
-      if (ops.length > 1) return 'malformed';
-      const answers = ops.map(({ opId }) => ({
-        opId,
-        outcome: 'rejected' as const,
-        error: failure.refused,
-      }));
-      await store.settle(fixtureId, answers, null, times());
-      return 'settled';
-    }
-    // The scorer chose to take over while this request was on its way.
-    if (typeof failure === 'object' && run.takeOver) return 'again';
-    return failure;
+    // `take` is used up, whatever became of it: if its answer was lost, someone else may have
+    // the part by the next request, and repeating this would silently take it back.
+    if (typeof failure !== 'object' || !('refused' in failure)) return failure;
+    if (ops.length === 0) return 'offline';
+    // But the server reads a body before it does anything, so nothing was taken.
+    for (const part of take) run.take.add(part);
+    if (ops.length > 1) return 'malformed';
+    const answers = ops.map(({ opId }) => ({
+      opId,
+      outcome: 'rejected' as const,
+      error: failure.refused,
+    }));
+    await store.settle(fixtureId, answers, null, times());
+    return 'settled';
   }
 
   const answeredAt = times();
-  if (!answersSome(result, ops)) return 'offline';
+  if (!isAnswer(result, ops)) return 'offline';
   await store.settle(fixtureId, result.results, result.state, answeredAt);
-  const held = new Set(result.results.flatMap((r) => (r.outcome === 'held' ? [r.opId] : [])));
-  for (const { opId, kind } of ops) {
-    if (!held.has(opId)) continue;
-    run.held.add(opId);
-    for (const later of behind(kind)) run.behind.add(later);
+  for (const op of ops) {
+    const answer = result.results.find((r) => r.opId === op.opId);
+    setAside(run, op, answer, sidesOfOp(pack, op, ops)[0]);
   }
   return 'settled';
 }
 
-/** A text that came with a keyed error; empty when it did not. */
-function detail(err: ApiError, field: 'path' | 'holderName'): string {
-  const value = (err.details as Record<string, unknown> | undefined)?.[field];
-  return typeof value === 'string' ? value : '';
+/** Leaves an operation that was not answered for good alone for the rest of the run. */
+function setAside(
+  run: Run,
+  op: ScoringOp,
+  answer: SyncOpResult | undefined,
+  side: SideKey | undefined,
+): void {
+  switch (answer?.outcome) {
+    case 'applied':
+    case 'duplicate':
+    case 'rejected':
+      return;
+    case 'held':
+      run.aside.set(op.opId, 'held');
+      for (const later of behind(op.kind)) run.behind.add(later);
+      return;
+    case 'taken':
+    case 'forbidden': {
+      const part = needsClock(op) ? 'clock' : (answer.part ?? side ?? null);
+      run.aside.set(op.opId, part);
+      if (part !== null && run.refusals.get(part) !== 'forbidden') {
+        run.refusals.set(part, answer.outcome);
+      }
+      return;
+    }
+    default:
+      run.aside.set(op.opId, null);
+  }
+}
+
+/** The part of the request that the server complained about; empty when it did not say. */
+function pathOf(err: ApiError): string {
+  const path = (err.details as Record<string, unknown> | undefined)?.path;
+  return typeof path === 'string' ? path : '';
 }
 
 /** What a failed request means. `refused` is the server's key for an operation it cannot read. */
-function failureOf(err: unknown): SyncOutcome | { refused: string } {
+function failureOf(err: unknown): Extract<SyncOutcome, string> | { refused: string } {
   if (!(err instanceof ApiError)) return 'offline';
   switch (err.status) {
     case 400:
       // Only the API's complaint about an operation is that operation's fault. Any other 400
       // comes from something on the way to the API, or is about the phone's own fields.
-      return err.message === 'scoring.invalid' && detail(err, 'path').startsWith('ops')
+      return err.message === 'scoring.invalid' && pathOf(err).startsWith('ops')
         ? { refused: err.message }
         : 'offline';
     case 401:
@@ -177,10 +288,6 @@ function failureOf(err: unknown): SyncOutcome | { refused: string } {
     case 403:
     case 404:
       return 'forbidden';
-    case 409:
-      return err.message === 'scoring.takenOver'
-        ? { takenOverBy: detail(err, 'holderName') }
-        : 'offline';
     default:
       return 'offline';
   }
@@ -188,13 +295,9 @@ function failureOf(err: unknown): SyncOutcome | { refused: string } {
 
 /**
  * Whether this is the server's answer to these operations. The sign-in page of a public
- * network also arrives as a success; and sending the same batch again at once, because
- * nothing in it was answered, would never end.
+ * network also arrives as a success.
  */
-function answersSome(result: SyncResult | undefined, ops: ScoringOp[]): boolean {
+function isAnswer(result: SyncResult | undefined, ops: readonly ScoringOp[]): boolean {
   if (!Array.isArray(result?.results) || !result.state) return false;
-  const sent = new Set(ops.map((op) => op.opId));
-  return result.results.some(
-    (r) => sent.has(r.opId) && ['applied', 'duplicate', 'rejected', 'held'].includes(r.outcome),
-  );
+  return ops.length === 0 || result.results.some((r) => ops.some((op) => op.opId === r.opId));
 }

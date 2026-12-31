@@ -22,6 +22,23 @@ import {
 } from './fixtures';
 import { openDb } from './sqlite';
 
+/** The tables as version 1 of the app made them. */
+const VERSION_1 = `
+  CREATE TABLE matches (fixture_id TEXT PRIMARY KEY NOT NULL, org_id TEXT NOT NULL,
+    info TEXT NOT NULL, info_at INTEGER NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL,
+    state_at INTEGER NOT NULL, touched_at INTEGER NOT NULL);
+  CREATE TABLE server_clock (id INTEGER PRIMARY KEY CHECK (id = 1), min_ahead INTEGER NOT NULL,
+    max_ahead INTEGER NOT NULL);
+  CREATE TABLE match_users (user_id TEXT NOT NULL, fixture_id TEXT NOT NULL,
+    PRIMARY KEY (user_id, fixture_id));
+  CREATE TABLE ops (seq INTEGER PRIMARY KEY AUTOINCREMENT, op_id TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL, org_id TEXT NOT NULL, fixture_id TEXT NOT NULL, op TEXT NOT NULL);
+  CREATE INDEX ops_by_fixture ON ops (fixture_id, seq);
+  CREATE TABLE problems (seq INTEGER PRIMARY KEY NOT NULL, op_id TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL, org_id TEXT NOT NULL, fixture_id TEXT NOT NULL, op TEXT NOT NULL,
+    error TEXT NOT NULL, rejected_at INTEGER NOT NULL);
+  CREATE INDEX problems_by_fixture ON problems (fixture_id, seq);`;
+
 const applied = (...ops: ScoringOp[]) =>
   ops.map((o) => ({ opId: o.opId, outcome: 'applied' as const }));
 const rejected = (op: ScoringOp, error = 'results.eventNotFound') => [
@@ -73,6 +90,32 @@ describe('openStore', () => {
     expect(await db.getAllAsync('SELECT name FROM sqlite_master', [])).toEqual([]);
     const store = await openStore(db, { newId });
     expect(await store.unsentCount('u1')).toBe(0);
+  });
+
+  it('a database of version 1 with unsent operations is upgraded and keeps them', async () => {
+    const db = openDb();
+    await db.execAsync(VERSION_1);
+    const op = { ...goal(3), opId: newId(), at: SERVER_NOW };
+    const { state, ...info } = packOf();
+    await db.execAsync(`
+      INSERT INTO matches VALUES ('match', 'org', '${JSON.stringify(info)}', ${SERVER_NOW},
+        '${JSON.stringify(state)}', 1, ${SERVER_NOW}, ${SERVER_NOW});
+      INSERT INTO server_clock VALUES (1, 0, 0);
+      INSERT INTO match_users VALUES ('u1', 'match');
+      INSERT INTO ops (op_id, user_id, org_id, fixture_id, op)
+        VALUES ('${op.opId}', 'u1', 'org', 'match', '${JSON.stringify(op)}');
+      INSERT INTO problems VALUES (9, 'bad', 'u1', 'org', 'match', '${JSON.stringify(op)}', 'x', 1);
+      PRAGMA user_version = 1;`);
+    // Something goes wrong the first time.
+    db.failOn('user_version = 2');
+    await expect(openStore(db, { newId })).rejects.toThrow(/full/);
+    const store = await openStore(db, { newId });
+    expect(await db.getFirstAsync('PRAGMA user_version', [])).toEqual({ user_version: 2 });
+    expect(await store.pending('match', 'u1')).toEqual([op]);
+    expect(await store.problems('match')).toHaveLength(1);
+    expect(await store.packs('u1')).toEqual([{ ...packOf(), orgId: 'org', serverAheadMs: 0 }]);
+    await store.setSides('u1', 'match', ['home']);
+    expect(await store.sides('u1', 'match')).toEqual(['home']);
   });
 
   it("makes ids with the platform's crypto, and says so when there is none", async () => {
@@ -305,6 +348,114 @@ describe('settle', () => {
     // The failed transaction took neither operation with it, and nobody saw it half done.
     expect(await reading).toEqual([first, second]);
     expect(await store.pending('match')).toEqual([first, second]);
+  });
+});
+
+describe('settle: what another phone has', () => {
+  it('keeps taken and forbidden actions, and drops a taken clock and finish', async () => {
+    const { store, time } = await newStore();
+    await store.savePack('u1', 'org', packOf(), time.quick());
+    const ops = await store.addAll('u1', 'match', [
+      goal(),
+      clock(),
+      { kind: 'void', eventId: 'event-1' },
+      { kind: 'finish' },
+      { kind: 'lineup', teamId: 'away', entries: [] },
+    ]);
+    const results = ops.map(({ opId, kind }) =>
+      kind === 'lineup'
+        ? { opId, outcome: 'forbidden' as const, part: 'away' as const, error: 'x' }
+        : // The kind decides, whatever part the answer names.
+          { opId, outcome: 'taken' as const, part: 'home' as const, holderName: 'Farai' },
+    );
+    await store.settle('match', results, stateOf({ revision: 2 }), time.quick());
+    expect((await store.pending('match')).map((o) => o.kind)).toEqual(['event', 'void', 'lineup']);
+    expect(await store.problems('match')).toEqual([]);
+    expect((await store.pack('match'))?.state.revision).toBe(2);
+  });
+});
+
+describe('sides and the own clock', () => {
+  const local = { period: 1, running: true, periodEnded: false, elapsedMs: 0, anchorAt: 5 };
+
+  it('keeps the chosen sides for each user and match, and the clock for the match', async () => {
+    const { store, db, time } = await newStore();
+    for (const id of ['match', 'other']) {
+      await store.savePack('u1', 'org', packOf(id), time.quick());
+    }
+    expect(await store.sides('u1', 'match')).toBeNull();
+    expect(await store.localClock('match')).toBeNull();
+    await store.setSides('u1', 'match', ['away', 'home', 'away']);
+    await store.setSides('u2', 'match', []);
+    await store.setLocalClock('match', local);
+    const again = await openStore(db, { newId });
+    expect(await again.sides('u1', 'match')).toEqual(['home', 'away']);
+    expect(await again.sides('u2', 'match')).toEqual([]);
+    expect(await again.sides('u1', 'other')).toBeNull();
+    expect(await again.localClock('match')).toEqual(local);
+    expect(await again.localClock('other')).toBeNull();
+    await again.setSides('u1', 'match', ['away']);
+    expect(await again.sides('u1', 'match')).toEqual(['away']);
+    await again.setLocalClock('match', null);
+    expect(await again.localClock('match')).toBeNull();
+  });
+
+  it('go with the match, and only with it', async () => {
+    const { store, db, time } = await newStore();
+    for (const id of ['old', 'shared']) {
+      await store.savePack('u1', 'org', packOf(id), time.quick());
+      await store.setSides('u1', id, ['home']);
+      await store.setLocalClock(id, local);
+    }
+    await store.savePack('u2', 'org', packOf('shared'), time.quick());
+    time.at += 15 * DAY;
+    await store.purge('u1', 14);
+    expect(await store.sides('u1', 'old')).toBeNull();
+    expect(await store.localClock('old')).toBeNull();
+    // Another user of the phone still has this one.
+    expect(await store.localClock('shared')).toEqual(local);
+    await store.purge(null, 14);
+    expect(await db.getAllAsync('SELECT * FROM match_sides', [])).toEqual([]);
+    expect(await db.getAllAsync('SELECT * FROM local_clock', [])).toEqual([]);
+  });
+});
+
+describe('discardSide', () => {
+  it("deletes a user's waiting actions and lineups of one side, with all that is about them", async () => {
+    const { store, db, time } = await newStore();
+    const sent = eventOf(1, { teamId: 'away' });
+    const pack = packOf('match', { events: [sent] });
+    await store.savePack('u1', 'org', pack, time.quick());
+    await store.savePack('u1', 'org', packOf('other'), time.quick());
+    const away = (fields: object = {}) => goal(1, { teamId: 'away', ...fields });
+    const home = await store.add('u1', 'match', goal());
+    const first = await store.add('u1', 'match', away());
+    const replaces = { eventOpId: first.opId };
+    const [, moved] = await store.addAll('u1', 'match', [
+      { kind: 'void', ...replaces },
+      // It becomes a goal of the other team, and what is about that goes too.
+      goal(2, { replaces }),
+    ]);
+    await store.addAll('u1', 'match', [
+      { kind: 'void', eventOpId: moved?.opId },
+      { kind: 'void', eventId: sent.id },
+      { kind: 'lineup', teamId: 'away', entries: [] },
+    ]);
+    const kept = await store.addAll('u1', 'match', [
+      clock(),
+      { kind: 'void', eventOpId: home.opId },
+      { kind: 'lineup', teamId: 'home', entries: [] },
+    ]);
+    const theirs = await store.add('u2', 'match', away());
+    await store.add('u1', 'other', away());
+
+    db.failOn('DELETE FROM ops');
+    await expect(store.discardSide('u1', 'match', 'away')).rejects.toThrow(/full/);
+    expect(await store.pending('match', 'u1')).toHaveLength(10);
+    await store.discardSide('u1', 'match', 'away');
+    expect(await store.pending('match', 'u1')).toEqual([home, ...kept]);
+    expect(await store.pending('match', 'u2')).toEqual([theirs]);
+    expect(await store.pending('other')).toHaveLength(1);
   });
 });
 

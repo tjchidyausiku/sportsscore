@@ -1,11 +1,17 @@
 import type {
   EventRef,
+  MatchPart,
   Me,
   OrgWithRoles,
   Role,
   ScoringFixture,
   ScoringOp,
   ScoringPack,
+  ScoringState,
+  Seat,
+  SideKey,
+  SyncInput,
+  SyncOpResult,
 } from '@ss/sdk';
 import { liveScore } from '@ss/sport-engine';
 import { SPORTS } from '@ss/sports';
@@ -139,6 +145,21 @@ export function serve({ orgs = [ORG], fixtures = [] as ScoringFixture[], me = ME
   });
 }
 
+const refOf = (op: ScoringOp): EventRef | undefined =>
+  op.kind === 'void' ? op : op.kind === 'event' ? op.replaces : undefined;
+
+/** The API's answer when another phone has what every one of these operations needs. */
+export function takenAnswer(body: unknown, state: ScoringState, holderName: string) {
+  const { ops } = body as SyncInput;
+  const results = ops.map(({ opId, kind }): SyncOpResult => {
+    const part = kind === 'clock' || kind === 'finish' ? 'clock' : 'home';
+    return { opId, outcome: 'taken', part, holderName };
+  });
+  const seat = { deviceId: 'other', name: holderName };
+  const seats: Seat[] = [{ side: 'home', ...seat, kind: 'neutral', doneAt: null }];
+  return { status: 200, body: { results, state: { ...state, seats, clockPhone: seat } } };
+}
+
 /** All that SecureStore holds, as text. */
 export const secrets = (): string =>
   [...secure.items].flatMap(([key, value]) => (key === 'scoringPhone' ? [] : [value])).join('\n');
@@ -187,8 +208,21 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     state.events.find((e) => (ref.eventId ? e.id === ref.eventId : e.clientId === ref.eventOpId));
   /** The events that were voided by the phone itself, and not twice. */
   const ours = new Set<string>();
-  /** The operations that were refused because someone else had removed the event. */
-  const removed = new Set<string>();
+  /** What was refused for good, and why. */
+  const rejected = new Map<string, string>();
+  function claim(part: MatchPart, deviceId: string, name: string): void {
+    if (part === 'clock') {
+      state.clockPhone = { deviceId, name };
+      return;
+    }
+    const kind =
+      deviceId === 'other' || start.mySides.includes(part)
+        ? ('neutral' as const)
+        : ('covering' as const);
+    const seat: Seat = { side: part, deviceId, name, kind, doneAt: null };
+    const others = state.seats.filter((s) => s.side !== part);
+    state.seats = part === 'home' ? [seat, ...others] : [...others, seat];
+  }
   const server = {
     pack: start,
     state,
@@ -196,6 +230,11 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     applied: [] as ScoringOp[],
     /** Gives the key of what is wrong with an operation. */
     refuse: (_: ScoringOp): string | null => null,
+    /** Another phone takes these. */
+    give(name: string, ...parts: MatchPart[]): void {
+      for (const part of parts) claim(part, 'other', name);
+      state.revision += 1;
+    },
     /** An admin types the result on the website. */
     typeResult(homeScore: number, awayScore: number): void {
       Object.assign(state, { status: 'COMPLETED', resultSource: 'MANUAL', signOffs: [] });
@@ -252,6 +291,7 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
         }
       } else if (op.kind === 'finish') {
         Object.assign(state, { status: 'COMPLETED', resultSource: 'EVENTS', running: false });
+        state.clockPhone = null;
         const { home, away } = score();
         state.officialScore = { home, away };
       } else {
@@ -267,6 +307,8 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
   };
   const broken = (op: ScoringOp): string | null => {
     if (op.kind === 'finish' && state.resultSource === 'MANUAL') return 'scoring.resultEntered';
+    if (op.kind === 'clock' && state.status === 'COMPLETED') return 'scoring.finished';
+    if (op.kind === 'void' && !eventOf(op)) return 'results.eventNotFound';
     if (op.kind === 'signOff') {
       if (state.status !== 'COMPLETED') return 'scoring.notFinished';
       const { home, away } = state.officialScore ?? {};
@@ -274,10 +316,10 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     }
     if (op.kind === 'event' && op.replaces) {
       const replaced = eventOf(op.replaces);
-      if (replaced ? !ours.has(replaced.id) : removed.has(op.replaces.eventOpId ?? '')) {
-        removed.add(op.opId);
-        return 'scoring.eventRemoved';
-      }
+      const isRemoved = replaced
+        ? !ours.has(replaced.id)
+        : rejected.get(op.replaces.eventOpId ?? '') === 'scoring.eventRemoved';
+      if (isRemoved) return 'scoring.eventRemoved';
     }
     return null;
   };
@@ -287,16 +329,80 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       ? ending.includes(op.kind)
       : ['POSTPONED', 'CANCELLED'].includes(state.status) && op.kind !== 'lineup';
   network.on('GET /orgs/*/scoring/fixtures/*', () => ({ status: 200, body: server.answer() }));
-  network.on('POST /orgs/*/scoring/fixtures/*/sync', ({ body }) => {
-    const results = (body as { ops: ScoringOp[] }).ops.map((op) => {
-      if (server.applied.some((a) => a.opId === op.opId)) {
-        return { opId: op.opId, outcome: 'duplicate' };
+  const seatOf = (side: SideKey) => state.seats.find((s) => s.side === side);
+  /** The sides that an operation writes for. `before`: what came before it in the request. */
+  function sidesOf(op: ScoringOp, before: ScoringOp[]): SideKey[] {
+    const ref = refOf(op);
+    const logged = before.find((o) => o.opId === ref?.eventOpId);
+    const teams = [
+      op.kind === 'event' || op.kind === 'lineup' ? op.teamId : null,
+      (ref && eventOf(ref)?.teamId) ?? (logged?.kind === 'event' ? logged.teamId : null),
+    ];
+    const sides = (['home', 'away'] as const).filter((side) => teams.includes(of[side].id));
+    return teams[0] === of.away.id ? sides.reverse() : sides;
+  }
+  type Refusal = Omit<SyncOpResult, 'opId'> & { part: MatchPart };
+  /** Why this phone may not do it now: the right to the side comes before its seat. */
+  function refusalOf(op: ScoringOp, sides: SideKey[], deviceId: string): Refusal | null {
+    for (const part of sides) {
+      const seat = seatOf(part);
+      const covers = seat?.kind === 'covering' && seat.deviceId === deviceId;
+      if (!start.mySides.includes(part) && !covers) {
+        return { outcome: 'forbidden', part, error: 'scoring.teamForbidden' };
       }
-      if (held(op)) return { opId: op.opId, outcome: 'held' };
+    }
+    for (const part of op.kind === 'lineup' ? [] : sides) {
+      const seat = seatOf(part);
+      if (seat && seat.deviceId !== deviceId) {
+        return { outcome: 'taken', part, holderName: seat.name };
+      }
+    }
+    const { clockPhone } = state;
+    const needsClock = op.kind === 'clock' || op.kind === 'finish';
+    return needsClock && clockPhone && clockPhone.deviceId !== deviceId
+      ? { outcome: 'taken', part: 'clock', holderName: clockPhone.name }
+      : null;
+  }
+  network.on('POST /orgs/*/scoring/fixtures/*/sync', ({ body }) => {
+    const { ops, take = [], deviceId } = body as SyncInput;
+    const mine = (part: MatchPart) => claim(part, deviceId, ME.displayName);
+    if (!['POSTPONED', 'CANCELLED'].includes(state.status)) {
+      for (const part of take) {
+        if (part !== 'clock' && !start.mySides.includes(part) && seatOf(part)) continue;
+        mine(part);
+        state.revision += 1;
+      }
+    }
+    /** What was refused in this request stays so until it ends, and so does what is about it. */
+    const parts = new Map<MatchPart, Refusal>();
+    const refused = new Map<string, Refusal>();
+    const results = ops.map((op, i): SyncOpResult => {
+      const { opId } = op;
+      if (server.applied.some((a) => a.opId === opId)) return { opId, outcome: 'duplicate' };
+      const before = rejected.get(opId);
+      if (before !== undefined) return { opId, outcome: 'rejected', error: before };
+      if (held(op)) return { opId, outcome: 'held' };
+      const sides = sidesOf(op, ops.slice(0, i));
+      const needsClock = op.kind === 'clock' || op.kind === 'finish';
+      const earlier = (needsClock ? (['clock'] as const) : sides)
+        .map((part) => parts.get(part))
+        .find((r) => r && (op.kind !== 'lineup' || r.outcome === 'forbidden'));
+      const refusal =
+        refused.get(refOf(op)?.eventOpId ?? '') ?? earlier ?? refusalOf(op, sides, deviceId);
+      if (refusal) {
+        parts.set(refusal.part, refusal);
+        refused.set(opId, refusal);
+        return { opId, ...refusal };
+      }
       const error = server.refuse(op) ?? broken(op);
-      if (error !== null) return { opId: op.opId, outcome: 'rejected', error };
+      if (error !== null) {
+        rejected.set(opId, error);
+        return { opId, outcome: 'rejected', error };
+      }
       server.apply(op);
-      return { opId: op.opId, outcome: 'applied' };
+      if (op.kind === 'clock') mine('clock');
+      if (op.kind === 'event' || op.kind === 'void') sides.forEach(mine);
+      return { opId, outcome: 'applied' };
     });
     return { status: 200, body: { results, state: server.answer().state } };
   });

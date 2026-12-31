@@ -40,7 +40,7 @@ import {
   SYNC,
   twice,
 } from './play';
-import { org, serve } from './server';
+import { org, serve, takenAnswer } from './server';
 
 beforeEach(() => {
   jest.useFakeTimers({ now: NOW });
@@ -1013,20 +1013,13 @@ describe('sending', () => {
 });
 
 describe('another phone', () => {
-  const taken = () =>
-    network.on(SYNC, ({ body }) =>
-      (body as { takeOver?: boolean }).takeOver
-        ? answerNormally(body)
-        : { status: 409, body: { message: 'scoring.takenOver', holderName: 'Farai Dube' } },
-    );
-  let answerNormally = (_: unknown): { status: number; body?: unknown } => ({ status: 500 });
+  const asked = () =>
+    network.sent(SYNC).flatMap(({ body }) => (body as { take?: string[] }).take ?? []);
 
   it('taking over asks first and names the other scorer', async () => {
-    football(running());
-    const normal = network.routes.get(SYNC);
-    answerNormally = (body) => normal?.({ body } as never) as never;
+    const server = football(running());
     await start();
-    taken();
+    server.give('Farai Dube', 'home', 'away');
     await goal();
     expect(screen.getByText(/^Farai Dube is now scoring this match/)).toBeOnTheScreen();
     // Scoring goes on here.
@@ -1034,21 +1027,19 @@ describe('another phone', () => {
     expect(score('Dynamos 1, CAPS 1')).toBeOnTheScreen();
     await press('Take over');
     expect(screen.getByText('Take over from Farai Dube?')).toBeOnTheScreen();
-    const asked = () =>
-      network.sent(SYNC).filter((r) => (r.body as { takeOver?: boolean }).takeOver).length;
-    expect(asked()).toBe(0);
+    expect(asked()).toEqual([]);
     await press('Yes, take over');
-    expect(asked()).toBe(1);
+    expect(asked()).toEqual(['home', 'away']);
     expect(screen.queryByText(/is now scoring/)).toBeNull();
     expect(screen.getByText('Up to date')).toBeOnTheScreen();
     await goal();
-    expect(asked()).toBe(1);
+    expect(asked()).toHaveLength(2);
   });
 
   it('is asked for once: when no answer comes, it must be chosen again', async () => {
-    football(running());
+    const server = football(running());
     await start();
-    taken();
+    server.give('Farai Dube', 'home');
     await goal();
     await press('Take over');
     network.down = true;
@@ -1057,24 +1048,25 @@ describe('another phone', () => {
     await press('Cancel');
     network.down = false;
     await advance(15_000);
-    const last = network.sent(SYNC).at(-1)?.body as { takeOver?: boolean };
-    expect(last.takeOver).toBeUndefined();
+    expect(network.sent(SYNC).at(-1)?.body).not.toHaveProperty('take');
     expect(screen.getByText(/^Farai Dube is now scoring/)).toBeOnTheScreen();
   });
 });
 
 it('a take-over that was cancelled while it was tried says nothing later', async () => {
-  football(running());
+  const server = football(running());
   await start();
-  const holder = { message: 'scoring.takenOver', holderName: 'Farai Dube' };
-  network.on(SYNC, { status: 409, body: holder });
+  server.give('Farai Dube', 'home');
   await goal();
   await press('Take over');
   expect(screen.getByText(/changes of the clock/)).toBeOnTheScreen();
   let answer = () => {};
   network.on(
     SYNC,
-    () => new Promise((resolve) => (answer = () => resolve({ status: 409, body: holder }))),
+    ({ body }) =>
+      new Promise((resolve) => {
+        answer = () => resolve(takenAnswer(body, server.answer().state, 'Farai Dube'));
+      }),
   );
   await press('Yes, take over');
   await press('Cancel');
@@ -1312,8 +1304,9 @@ describe.each([1, 2])('what arrives by itself, with text %i times its size', (fo
   });
 
   it('a notice moves no button, and is in sight without scrolling', async () => {
-    football(running());
+    const server = football(running());
     await start();
+    const normal = network.routes.get(SYNC) as never;
     await goal();
     const at = places();
     const shows = (text: RegExp) => {
@@ -1327,10 +1320,8 @@ describe.each([1, 2])('what arrives by itself, with text %i times its size', (fo
     await act(async () => network.change({ isConnected: false }));
     shows(/^No signal/);
     await act(async () => network.change({ isConnected: true }));
-    network.on(SYNC, {
-      status: 409,
-      body: { message: 'scoring.takenOver', holderName: 'Farai Dube' },
-    });
+    network.on(SYNC, normal);
+    server.give('Farai Dube', 'home');
     await advance(30_000);
     shows(/^Farai Dube is now scoring this match/);
     expect(inPage(button('Take over'))).toBe(false);

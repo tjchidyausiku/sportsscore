@@ -1,5 +1,6 @@
+import type { FixtureStatus, ScoringState } from '@ss/sdk';
 import { periodWindow, type SportDefinition } from '@ss/sport-engine';
-import type { ClockState } from './types';
+import type { ClockState, ThisPhone } from './types';
 
 /** The server counts a clock that nobody touched for this long as stopped, and so does the phone. */
 const MAX_RUN_MS = 3 * 60 * 60 * 1000;
@@ -37,4 +38,23 @@ export function clockAt(
         Math.ceil(Math.max(0, lengthMs - elapsedMs) / 1000)
       : Math.floor(clockMs / 1000);
   return { period: clock.period, elapsedMs, clockMs, label: minutesAndSeconds(seconds) };
+}
+
+/**
+ * The clock to show, and with it the status: this phone's own one while it is in a later period
+ * than the match's. A phone without a signal goes on with its own, and the clock of the match
+ * takes its place as soon as that has come as far. The phone that runs the clock needs none.
+ */
+export function shownClock(
+  match: { status: FixtureStatus; clock: ClockState },
+  clockPhone: ScoringState['clockPhone'],
+  phone: ThisPhone | undefined,
+): { status: FixtureStatus; clock: ClockState } {
+  const { status, clock } = match;
+  const own = phone?.localClock;
+  const isOpen = status === 'SCHEDULED' || status === 'LIVE';
+  if (!own || !isOpen || clockPhone?.deviceId === phone.deviceId || own.period <= clock.period) {
+    return { status, clock };
+  }
+  return { status: 'LIVE', clock: own };
 }

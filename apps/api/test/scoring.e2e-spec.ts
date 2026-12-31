@@ -2312,7 +2312,6 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         { deviceId: 'a\u0000b' },
         { deviceId: 'x'.repeat(65) },
         { sentAt: undefined },
-        { takeOver: true },
         { take: 'home' },
         { take: ['both'] },
         { take: ['home', 'away', 'clock', 'home'] },
