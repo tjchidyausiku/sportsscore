@@ -254,9 +254,17 @@ describe('done on its way', () => {
     // More than fit in one request: the end of the match goes with the second.
     const goals = Array.from({ length: 100 }, () => goal(2, { teamId: 'away' }));
     await store.addAll('u1', 'match', [typed(), ...goals, FINISH]);
-    expect(await sync()).toBe('held');
+    expect(await sync()).toBe('notAllowed');
     expect(kinds().at(-1)).toBe('finish');
     expect(await waiting()).toEqual(['signOff']);
+  });
+
+  it('of a match that was called off, it waits for that first', async () => {
+    const { server, store, sync, waiting } = await setup(['away']);
+    server.status = 'ABANDONED';
+    await store.addAll('u1', 'match', [typed(), FINISH]);
+    expect(await sync()).toBe('held');
+    expect(await waiting()).toEqual(['signOff', 'finish']);
   });
 
   it('a match kept by an earlier version has nothing to sign', async () => {

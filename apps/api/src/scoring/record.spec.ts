@@ -25,6 +25,7 @@ const RECORD: MatchRecord = {
   result: { home: { score: 1, tries: 0 }, away: { score: 0, tries: 0 } },
   lineups: [p1, q1],
   entries: [goal, card],
+  periods: 2,
   referee: null,
 };
 const of = (change: Partial<MatchRecord>) => recordHash({ ...RECORD, ...change });
@@ -32,7 +33,7 @@ const HASH = recordHash(RECORD);
 
 describe('recordHash', () => {
   it('is a SHA-256 that stays what it was: signatures are kept with it', () => {
-    expect(HASH).toBe('bfb22efec8ea5828ab214d5582aac646c1bb227abee808b2ce648df9234be868');
+    expect(HASH).toBe('ac52d454cca5172fd7cd6ef647876bcc8b98f8886e102c301d18e313eb823653');
   });
 
   it('does not depend on the order of arrival, nor on that of the fields', () => {
@@ -62,6 +63,7 @@ describe('recordHash', () => {
     ['a starter', { lineups: [{ ...p1, starter: false }, q1] }],
     ['a shirt number', { lineups: [{ ...p1, shirtNumber: 10 }, q1] }],
     ['a position', { lineups: [{ ...p1, position: 'GK' }, q1] }],
+    ['the periods played', { periods: 3 }],
     ['the referee', { referee: { name: 'R Moyo' } }],
   ])('changes with %s', (_, change) => {
     expect(of(change)).not.toBe(HASH);

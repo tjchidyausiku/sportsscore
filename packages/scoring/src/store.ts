@@ -455,6 +455,18 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
       });
     },
 
+    discardSignOffs(userId, fixtureId) {
+      return write(async () => {
+        const rows = await db.getAllAsync<{ op: string }>(
+          'SELECT op FROM ops WHERE fixture_id = ? AND user_id = ?',
+          [fixtureId, userId],
+        );
+        for (const { kind, opId } of rows.map(toOp)) {
+          if (kind === 'signOff') await db.runAsync('DELETE FROM ops WHERE op_id = ?', [opId]);
+        }
+      });
+    },
+
     discardMatch(userId, fixtureId) {
       return write(async () => {
         await db.runAsync('DELETE FROM ops WHERE user_id = ? AND fixture_id = ?', [

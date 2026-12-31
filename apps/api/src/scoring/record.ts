@@ -32,6 +32,8 @@ export interface MatchRecord {
   result: Record<SideKey, unknown>;
   lineups: readonly RecordLineupEntry[];
   entries: readonly RecordEntry[];
+  /** How many were played: with extra time, the minutes are others. Null without a clock. */
+  periods: number | null;
   /** The referee's sign-off. */
   referee: { name: string } | null;
 }
@@ -57,13 +59,15 @@ const sorted = (list: readonly object[]) =>
  * The fingerprint of a record: SHA-256, in hex. It tells whether two people saw the same, and
  * is no secret. Only the server works it out.
  */
-export function recordHash({ teams, result, lineups, entries, referee }: MatchRecord): string {
+export function recordHash(record: MatchRecord): string {
+  const { teams, result, lineups, entries, periods, referee } = record;
   const text = canonical({
     v: VERSION,
     teams,
     result,
     lineups: sorted(lineups),
     entries: sorted(entries),
+    periods,
     referee,
   });
   return createHash('sha256').update(text).digest('hex');
@@ -74,7 +78,7 @@ interface Match {
     Fixture,
     'homeTeamId' | 'awayTeamId' | 'homeResult' | 'awayResult' | 'status' | 'resultSource'
   >;
-  state: Pick<MatchState, 'twoTeam' | 'resultStale'> | null;
+  state: Pick<MatchState, 'twoTeam' | 'resultStale' | 'period'> | null;
   lineups: readonly LineupEntry[];
   /** Voided ones included. */
   events: readonly MatchEvent[];
@@ -110,6 +114,7 @@ export function hashOfMatch({ fixture, state, lineups, events }: Match): string 
         period,
         clockMs,
       })),
+    periods: state.period > 0 ? state.period : null,
     referee: null,
   });
 }

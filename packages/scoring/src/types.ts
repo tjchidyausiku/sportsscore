@@ -126,6 +126,8 @@ export interface ScoringStore {
    * about them.
    */
   discardSide(userId: string, fixtureId: string, side: SideKey): Promise<void>;
+  /** The same for the names that the user typed as sign-offs of one match. */
+  discardSignOffs(userId: string, fixtureId: string): Promise<void>;
   /** The same for all of one match, the clock and its end included. */
   discardMatch(userId: string, fixtureId: string): Promise<void>;
   /** The sides that the user chose to record in this match. Null: they have not chosen. */
@@ -255,6 +257,8 @@ export interface LocalMatch {
  * - `synced`: nothing of this user's waits any more. Some of it may have become problems.
  * - `held`: the rest waits until an admin reinstates the match, or until another user of this
  *   phone has sent what it is about. Try again later, but calmly.
+ * - `notAllowed`: only typed sign-offs are left, which the user may not give (any more). They
+ *   are kept, but trying again helps only once the user has the right to it.
  * - `offline`: no usable answer; try again later.
  * - `signedOut`: the user must sign in again.
  * - `forbidden`: the user has no access to the match (any more).
@@ -267,6 +271,7 @@ export interface LocalMatch {
 export type SyncOutcome =
   | 'synced'
   | 'held'
+  | 'notAllowed'
   | 'offline'
   | 'signedOut'
   | 'forbidden'

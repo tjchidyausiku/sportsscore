@@ -1899,6 +1899,11 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         const { state } = await getPack(m);
         expect(state).toMatchObject({ awayScore: 2 });
         expect(said(state)).toEqual(['upheld', 'open']);
+        // It says which entry the admin added.
+        expect(state.flags[0]).toMatchObject({
+          about: state.events.at(-1)?.id,
+          missing: { type: 'goal' },
+        });
       });
 
       it('an admin may add another action at another time than the flag says', async () => {

@@ -26,6 +26,7 @@ import { ResultRenewalService } from '../matches/result-renewal.service';
 import { ResultsService } from '../matches/results.service';
 import { StandingsQueueService } from '../matches/standings-queue.service';
 import { assertNotSettled, FINISHED, refreshVerification } from '../matches/verification';
+import { FORBIDDEN } from '../orgs/org-access.guard';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import { refOf, syncSchema, type EventRef, type ScoringOp, type SyncInput } from './dto';
 import { FlagsService, NOT_TWO_TEAM } from './flags.service';
@@ -51,7 +52,8 @@ export interface OpResult {
   /**
    * `held`: an admin has called the match off. Nothing is stored for the operation, so the
    * phone keeps it and sends it again: once the match is reinstated, it is applied. The same for
-   * a typed sign-off of somebody who may not give one now: the right may come back.
+   * a typed sign-off of somebody who may not give one now, with an `error`: the right may come
+   * back.
    * `taken`: another phone has the `part` of the match that it needs. `forbidden`: the user may
    * not act for the team of `part`. Nothing is stored for these either.
    */
@@ -59,7 +61,7 @@ export interface OpResult {
   part?: Part;
   /** Of `taken`: the user of the other phone. It may be empty. */
   holderName?: string;
-  /** Why it was rejected or forbidden: an i18n key. */
+  /** Why it was rejected or forbidden, or held for want of a right: an i18n key. */
   error?: string;
 }
 
@@ -257,7 +259,7 @@ export class SyncService {
       if (err instanceof NoAccess) throw err;
       if (err instanceof Refused) return this.refuse(batch, op, err.refusal);
       if (err instanceof Held) {
-        if (err.alone) return { opId: op.opId, outcome: 'held' };
+        if (err.alone) return { opId: op.opId, outcome: 'held', error: FORBIDDEN.message };
         // An action may be about one before it, and the end of the match is about all of them.
         // On an abandoned match, only what belongs to its end waits for each other.
         if (!ENDING.includes(op.kind)) batch.behind = SCORING;

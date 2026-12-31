@@ -749,6 +749,23 @@ describe('Scoring: the shared record and its signatures', () => {
       await sign({ ...m, fixtureId: 'nope' }, 'home', m.home, hash).expect(404);
     });
 
+    it('extra time without an entry is another record: it gives other minutes', async () => {
+      const { m, hash } = await ready();
+      await web('delete', `/fixtures/${m.fixtureId}/result`).expect((res) => {
+        if (res.status >= 300) throw new Error(JSON.stringify(res.body));
+      });
+      const { state } = await ours(m, [
+        clock({ period: 3 }),
+        clock({ period: 3, running: false, periodEnded: true, elapsedMs: HALF / 3 }),
+        op('finish'),
+        done('home'),
+      ]);
+      expect(state).toMatchObject({ status: 'COMPLETED', officialScore: { home: 1, away: 0 } });
+      expect(state.recordHash).not.toBe(hash);
+      await theirs(m, [done('away')]);
+      await sign(m, 'home', m.home, hash).expect(409).expect(says('scoring.recordChanged'));
+    });
+
     it('typed names are for one phone only', async () => {
       const { m } = await ready();
       const typed = { role: 'REFEREE', name: 'R Moyo', homeScore: 1, awayScore: 0 };
@@ -773,7 +790,7 @@ describe('Scoring: the shared record and its signatures', () => {
       await link(u, m.homeId);
       const typed = { role: 'REFEREE', name: 'R Moyo', homeScore: 1, awayScore: 0 };
       const signOff = op('signOff', typed);
-      expect(outcomes(await send([signOff]))).toEqual(['held']);
+      expect(outcomes(await send([signOff]))).toEqual(['held orgs.forbidden']);
       await db.membership.updateMany({ where: mine, data: { role: 'SCORER' } });
       expect(outcomes(await send([signOff]))).toEqual(['applied']);
       expect(await verificationOf(m)).toBe('onePhone');

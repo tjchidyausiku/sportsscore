@@ -32,7 +32,10 @@ export interface MatchFlag {
   opId: string;
   /** The side that flags. It is about the other one. */
   bySide: SideKey;
-  /** The entry that is wrong; null when one is `missing`. */
+  /**
+   * The entry that is wrong. When one is `missing`: null, or the entry that an admin added for
+   * it.
+   */
   about: string | null;
   missing: { type: string; period: number; clockMs: number } | null;
   note: string | null;
@@ -227,7 +230,8 @@ export class FlagsService {
         if (event.teamId === (flag.bySide === 'home' ? homeTeamId : awayTeamId)) {
           throw invalid(OTHER_TEAM);
         }
-        await this.events.logEventIn(tx, ctx, fixtureId, event);
+        const { id: aboutId } = await this.events.logEventIn(tx, ctx, fixtureId, event);
+        await tx.matchFlag.update({ where: { id: flagId }, data: { aboutId } });
       } else if (outcome === 'upheld' && flag.aboutId !== null) {
         await this.events.voidEventIn(tx, ctx, fixtureId, flag.aboutId);
       } else {

@@ -275,7 +275,7 @@ export class FakeServer {
       }
       const mayType = this.rights.get(userId)?.all ?? !this.rights.has(userId);
       if (op.kind === 'signOff' && !this.twoTeam && !mayType) {
-        return { opId, outcome: 'held' };
+        return { opId, outcome: 'held', error: 'orgs.forbidden' };
       }
       const error = this.rejects.get(opId) ?? this.rule(op) ?? this.broken(op, deviceId, userId);
       this.answers.set(opId, error);

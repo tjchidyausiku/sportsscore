@@ -462,6 +462,25 @@ describe('discardSide', () => {
   });
 });
 
+describe('discardSignOffs', () => {
+  it('deletes the names that a user typed in one match, and nothing else', async () => {
+    const { store, db, time } = await newStore();
+    await store.savePack('u1', 'org', packOf('match'), time.quick());
+    await store.savePack('u1', 'org', packOf('other'), time.quick());
+    const signer = { role: 'REFEREE', name: 'R Moyo' } as const;
+    const typed = { kind: 'signOff', ...signer, homeScore: 0, awayScore: 0 } as const;
+    const kept = await store.addAll('u1', 'match', [goal(), { kind: 'finish' }]);
+    await store.addAll('u1', 'match', [typed, typed]);
+    const theirs = await store.add('u2', 'match', typed);
+    const other = await store.add('u1', 'other', typed);
+    db.failOn('DELETE FROM ops');
+    await expect(store.discardSignOffs('u1', 'match')).rejects.toThrow(/full/);
+    await store.discardSignOffs('u1', 'match');
+    expect(await store.pending('match')).toEqual([...kept, theirs]);
+    expect(await store.pending('other')).toEqual([other]);
+  });
+});
+
 describe('discardMatch', () => {
   it('deletes all that a user has waiting for one match, and nothing else', async () => {
     const { store, db, time } = await newStore();

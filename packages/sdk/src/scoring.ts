@@ -203,7 +203,8 @@ export interface SyncOpResult {
    * reinstated. Once a clock change, a finish, a `done` or a sign-off is held, send no later one
    * of these before it; once anything else but a lineup is held, nothing but lineups. Keep an
    * operation with any other outcome too. A sign-off alone is also held when the user may not
-   * give one now, whatever the match's status: nothing else has to wait for that.
+   * give one now, whatever the match's status. Only then there is an `error`. Nothing else has
+   * to wait for that, and sending it again helps only once the user has the right to it.
    *
    * `taken`: another phone has the `part` that the operation needs, and `holderName` is its
    * user. `forbidden`: the user may not act for the team of `part`, and does not cover for it
@@ -215,7 +216,7 @@ export interface SyncOpResult {
   part?: MatchPart;
   /** Of `taken`. It may be empty. */
   holderName?: string;
-  /** Why it was rejected or forbidden: an i18n key. */
+  /** Why it was rejected or forbidden, or held for want of a right: an i18n key. */
   error?: string;
 }
 
@@ -243,7 +244,10 @@ export interface MatchFlag {
   opId: string;
   /** The side that flags. It is about the other one. */
   bySide: SideKey;
-  /** The id of the event that is wrong; null when one is `missing`. */
+  /**
+   * The id of the event that is wrong. When one is `missing`: null, or that of the event that an
+   * admin added for it.
+   */
   about: string | null;
   missing: MissingEntry | null;
   note: string | null;

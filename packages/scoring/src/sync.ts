@@ -59,10 +59,10 @@ interface Run {
    * was logged later must not arrive first. So all of it is left alone until the next run,
    * which begins with the oldest again.
    *
-   * By operation: the part that it was refused for, `held`, or null for no answer that this
-   * version knows.
+   * By operation: the part that it was refused for, `held`, `notAllowed` for want of a right, or
+   * null for no answer that this version knows.
    */
-  aside: Map<string, MatchPart | 'held' | null>;
+  aside: Map<string, MatchPart | 'held' | 'notAllowed' | null>;
   /** The kinds that wait for what is held. */
   behind: Set<ScoringOp['kind']>;
   /** Why which parts were refused: what else belongs to such a side waits too. */
@@ -209,7 +209,9 @@ function outcomeOf(run: Run, own: readonly ScoringOp[]): SyncOutcome {
   const forbidden = SIDES.filter((side) => run.refusals.get(side) === 'forbidden');
   if (taken.length + forbidden.length > 0) return { taken, forbidden };
   if (own.length === 0) return 'synced';
-  return own.some((op) => run.aside.get(op.opId) === null) ? 'offline' : 'held';
+  const reasons = own.map((op) => run.aside.get(op.opId));
+  if (reasons.includes(null)) return 'offline';
+  return reasons.every((reason) => reason === 'notAllowed') ? 'notAllowed' : 'held';
 }
 
 /**
@@ -279,9 +281,12 @@ function setAside(
     case 'rejected':
       return;
     case 'held':
-      run.aside.set(op.opId, 'held');
       // For want of a right, and not of a match: nothing else has to wait for that.
-      if (op.kind === 'signOff' && !isHeld(status, [op])) return;
+      if (op.kind === 'signOff' && !isHeld(status, [op])) {
+        run.aside.set(op.opId, 'notAllowed');
+        return;
+      }
+      run.aside.set(op.opId, 'held');
       for (const later of behind(op.kind)) run.behind.add(later);
       return;
     case 'taken':
