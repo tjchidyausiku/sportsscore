@@ -157,6 +157,10 @@ export async function sendNews(
   const { news: source, version, provisional, deviceIds } = job.data;
   // Again, since a retry can come minutes later.
   const news = await readNews(prisma, registry, source);
+  // A provisional result can be confirmed and then corrected while this waits for a retry. Then
+  // phones get the new score twice: from here, and from the news of the correction. To look for
+  // the send job of that version first would not prevent it: the correction waits for
+  // `NOTIFY_DELAY_MS` before it has one, and retries come sooner. Rather twice than not at all.
   if (!news || (news.version !== version && !provisional)) return SKIPPED;
 
   // Device is not a tenant model. The ids come from this organisation's own follows.
