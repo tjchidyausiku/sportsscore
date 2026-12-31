@@ -11,8 +11,25 @@ import { Banner, Button, Screen, Text, TextField } from '@/ui';
 const REFUSED: Record<string, string> = {
   'scoring.badCode': 'scoring.badCode',
   'scoring.otherTeam': 'scoring.otherTeam',
-  'rate.limited': 'mobile.join.tooMany',
 };
+
+/** That a code was not taken, and why. */
+interface Problem {
+  key: string;
+  count?: number;
+}
+
+function problemOf(
+  joined: 'unanswered' | 'broken' | { refused: string; retryAfter?: number },
+): Problem {
+  if (joined === 'unanswered') return { key: 'mobile.join.noAnswer' };
+  if (joined === 'broken') return { key: 'mobile.join.broken' };
+  const { refused, retryAfter } = joined;
+  if (refused !== 'rate.limited') return { key: REFUSED[refused] ?? 'mobile.join.refused' };
+  if (retryAfter === undefined) return { key: 'mobile.join.tooMany' };
+  const count = Math.max(Math.ceil(retryAfter / 60), 1);
+  return { key: count === 1 ? 'mobile.join.tooMany.one' : 'mobile.join.tooMany.many', count };
+}
 
 /**
  * Joins a match with a code, typed or from a link. A link only fills it in: whoever opened it
@@ -30,19 +47,18 @@ export function JoinMatch() {
     return code === null ? '' : formatMatchCode(code);
   });
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Problem | null>(null);
 
   async function submit(): Promise<void> {
     if (busy) return;
     if (!user) return router.navigate('/sign-in');
     const code = parseMatchCode(typed);
-    if (code === null) return setError('mobile.join.badShape');
+    if (code === null) return setError({ key: 'mobile.join.badShape' });
     setBusy(true);
     setError(null);
     const joined = await scoring.join(code);
     setBusy(false);
-    if (joined === 'unanswered') return setError('mobile.join.noAnswer');
-    if ('refused' in joined) return setError(REFUSED[joined.refused] ?? 'mobile.join.refused');
+    if (typeof joined === 'string' || 'refused' in joined) return setError(problemOf(joined));
     const { orgId, fixtureId } = joined;
     // It may be below this page, and have given up.
     if (openMatches.isOpen(user.id, fixtureId)) {
@@ -55,7 +71,7 @@ export function JoinMatch() {
     <Screen>
       <ExpiredNotice />
       <Text muted>{t('mobile.join.intro')}</Text>
-      {error && <Banner tone="error" text={t(error)} />}
+      {error && <Banner tone="error" text={t(error.key, { count: error.count ?? 0 })} />}
       <TextField
         label={t('mobile.join.code')}
         value={typed}

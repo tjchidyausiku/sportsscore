@@ -922,6 +922,25 @@ describe('ApiError details', () => {
     expect((raw as ApiError).details).toBeUndefined();
   });
 
+  it('says how long to wait, when the server does', async () => {
+    const answered = async (header: string | null) => {
+      const { fetch } = mockFetch(() => ({
+        ...res(429, { message: 'rate.limited' }),
+        headers: { get: (name) => (name === 'retry-after' ? header : null) },
+      }));
+      const api = createApiClient({ baseUrl: 'http://x', getAccessToken: () => 'A1', fetch });
+      return api.scoring.join('ABCD2345').catch((e: unknown) => e as ApiError);
+    };
+    expect(await answered('90')).toMatchObject({ message: 'rate.limited', retryAfter: 90 });
+    for (const header of [null, '', '-1', 'soon', 'Wed, 21 Oct 2026 07:28:00 GMT']) {
+      expect((await answered(header)) as ApiError).toHaveProperty('retryAfter', undefined);
+    }
+    expect(await errorFor(429, { message: 'rate.limited' })).toHaveProperty(
+      'retryAfter',
+      undefined,
+    );
+  });
+
   it('names what a change of a match was based on only when asked to', async () => {
     const { fetch, calls } = mockFetch(() => res(200, {}));
     const api = createApiClient({ baseUrl: 'http://api.test', getAccessToken: () => 'A1', fetch });

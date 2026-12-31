@@ -26,8 +26,12 @@ export const spread = (): number => Math.floor(Math.random() * SPREAD_MS);
 export type Followed = 'heard' | 'unanswered' | 'forbidden';
 /** What became of a signature. `refused`: the i18n key of the reason; nothing is signed then. */
 export type Signed = 'signed' | 'unanswered' | { refused: string };
-/** What became of a match code. `refused`: the i18n key of the reason. */
-export type Joined = JoinResult | 'unanswered' | { refused: string };
+/**
+ * What became of a match code. `refused`: the i18n key of the reason, and for too many attempts
+ * how many seconds to wait, if known. `broken`: the server answered that it has a problem.
+ */
+export type Joined =
+  JoinResult | 'unanswered' | 'broken' | { refused: string; retryAfter?: number };
 
 export interface ScoringSync {
   readonly deviceId: string;
@@ -335,8 +339,10 @@ export function createScoringSync(deps: {
         return joined;
       } catch (err) {
         // Too many of these is about codes alone, and does not hold up what is recorded.
-        const isRefused = err instanceof ApiError && [400, 404, 409, 429].includes(err.status);
-        return isRefused ? { refused: err.message } : 'unanswered';
+        if (!(err instanceof ApiError)) return 'unanswered';
+        if (err.status >= 500) return 'broken';
+        const isRefused = [400, 404, 409, 429].includes(err.status);
+        return isRefused ? { refused: err.message, retryAfter: err.retryAfter } : 'unanswered';
       }
     },
 

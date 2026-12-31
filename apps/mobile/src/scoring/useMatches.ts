@@ -72,8 +72,8 @@ export interface MatchList {
 
 /**
  * The matches that the signed-in user may open, by role or with a code: from the phone at once,
- * then from the server. With those that have something unsent or refused, whatever the user may do now. For one user:
- * use a `key` where it can change.
+ * then from the server. With those that have something unsent or refused, whatever the user may do
+ * now. For one user: use a `key` where it can change.
  */
 export function useMatches(): MatchList {
   const { user, orgs, api, refreshProfile } = useSession();

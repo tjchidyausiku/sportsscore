@@ -43,6 +43,9 @@ export function MatchCode({ locale, action, team, match, until, hasCode, joined 
   const people = t(`matchCode.joined.${joined === 0 ? 'none' : joined === 1 ? 'one' : 'many'}`, {
     count: joined,
   });
+  // The code goes when its maker may no longer make one; whoever joined with it stays.
+  const canEnd = hasCode || joined > 0;
+  const words = hasCode ? 'cancel' : 'end';
   return (
     <form
       action={change}
@@ -59,15 +62,19 @@ export function MatchCode({ locale, action, team, match, until, hasCode, joined 
       {made && <Card locale={locale} made={made} match={match} until={until} />}
       <div className="flex flex-col gap-3 print:hidden">
         <p className="text-sm">
-          {hasCode ? `${t('matchCode.has', { until })} ${people}` : t('matchCode.none')}
+          {hasCode
+            ? `${t('matchCode.has', { until })} ${people}`
+            : joined > 0
+              ? `${t('matchCode.none')} ${people}`
+              : t('matchCode.none')}
         </p>
         {asking ? (
-          <Question text={t('matchCode.cancelAsk', { team })} people={people}>
+          <Question text={t(`matchCode.${words}Ask`, { team })} people={people}>
             <button type="submit" name="change" value="cancel" className="btn" disabled={pending}>
-              {t('matchCode.cancelYes')}
+              {t(`matchCode.${words}Yes`)}
             </button>
             <button type="button" className="btn-secondary" onClick={() => setAsking(false)}>
-              {t('matchCode.cancelNo')}
+              {t(`matchCode.${words}No`)}
             </button>
           </Question>
         ) : (
@@ -83,7 +90,7 @@ export function MatchCode({ locale, action, team, match, until, hasCode, joined 
               >
                 {t(hasCode ? 'matchCode.new' : 'matchCode.get')}
               </button>
-              {hasCode && (
+              {canEnd && (
                 <button
                   type="button"
                   className="btn-secondary"
@@ -94,7 +101,7 @@ export function MatchCode({ locale, action, team, match, until, hasCode, joined 
                     router.refresh();
                   }}
                 >
-                  {t('matchCode.cancel')}
+                  {t(`matchCode.${words}`)}
                 </button>
               )}
             </div>

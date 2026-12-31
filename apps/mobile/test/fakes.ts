@@ -201,7 +201,7 @@ export interface FakeRequest {
   /** The `x-device` header. */
   device: string | null;
 }
-type Answer = { status: number; body?: unknown };
+type Answer = { status: number; body?: unknown; retryAfter?: string };
 type Handler = (request: FakeRequest) => Answer | Promise<Answer>;
 
 export const network = {
@@ -246,10 +246,11 @@ export async function fakeFetch(url: string, init: RequestInit): Promise<Respons
   if (network.down) throw new TypeError('Network request failed');
   const route = [...network.routes.keys()].find((r) => matches(r, request));
   if (!route) throw new Error(`The test has no answer for ${request.method} ${request.path}`);
-  const { status, body } = await (network.routes.get(route) as Handler)(request);
+  const { status, body, retryAfter } = await (network.routes.get(route) as Handler)(request);
   return {
     status,
     ok: status < 300,
+    headers: new Headers(retryAfter === undefined ? {} : { 'Retry-After': retryAfter }),
     text: async () => (body === undefined ? '' : JSON.stringify(body)),
   } as Response;
 }

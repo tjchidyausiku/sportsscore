@@ -139,7 +139,9 @@ it.each([
     409,
     "You record for the other team in this match, so you can't use this team's code",
   ],
-  ['rate.limited', 429, 'Too many attempts. Wait a few minutes, then try again.'],
+  ['rate.limited', 429, 'Too many attempts. Try again later.'],
+  ['errors.unknown', 500, 'Our server has a problem at the moment. Try again later.'],
+  ['errors.unknown', 503, 'Our server has a problem at the moment. Try again later.'],
 ])('says why a code was not taken: %s', async (message, status, words) => {
   await signedIn(null);
   await open(`/join/${CODE}`);
@@ -150,6 +152,18 @@ it.each([
   // It says so no longer while another one is typed.
   await type('ABCD');
   expect(alerts()).toEqual([]);
+});
+
+it.each([
+  ['20', 'Too many attempts. Try again in 1 minute.'],
+  ['61', 'Too many attempts. Try again in 2 minutes.'],
+  ['3600', 'Too many attempts. Try again in 60 minutes.'],
+])('says how long to wait after too many attempts: %s seconds', async (retryAfter, words) => {
+  await signedIn(null);
+  await open(`/join/${CODE}`);
+  network.on(JOIN, { status: 429, body: { message: 'rate.limited' }, retryAfter });
+  await press('Join');
+  expect(alerts()).toEqual([words]);
 });
 
 it('asks nobody about what cannot be a code, and says when there is no connection', async () => {

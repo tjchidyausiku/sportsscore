@@ -2,6 +2,7 @@
 export interface FetchResponseLike {
   status: number;
   ok: boolean;
+  headers?: { get(name: string): string | null };
   text(): Promise<string>;
 }
 export interface FetchInit {
@@ -17,17 +18,20 @@ export type FetchLike = (url: string, init: FetchInit) => Promise<FetchResponseL
  * A failed API call. `message` is an i18n key (e.g. `auth.invalidCredentials`).
  * `details` holds what came with it: the validation messages of a 400, or the
  * extra fields of a keyed error (`equations.invalid` adds `column`, `position`
- * and `code`). It is never set on a 5xx.
+ * and `code`). It is never set on a 5xx. `retryAfter`: how many seconds to wait
+ * before asking again, when the server says so.
  */
 export class ApiError extends Error {
   readonly status: number;
   readonly details?: unknown;
+  readonly retryAfter?: number;
 
-  constructor(status: number, message: string, details?: unknown) {
+  constructor(status: number, message: string, details?: unknown, retryAfter?: number) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.details = details;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -62,17 +66,23 @@ function extraFields(body: unknown): Record<string, unknown> | undefined {
  * and raw framework messages ("Internal server error", "Cannot POST /x")
  * become generic keys, so they are never shown to users verbatim.
  */
-function toApiError(status: number, body: unknown): ApiError {
+function toApiError(status: number, body: unknown, retryAfter?: number): ApiError {
   if (status >= 500) return new ApiError(status, UNKNOWN_ERROR);
   const message = (body as { message?: unknown } | undefined)?.message;
   if (typeof message === 'string' && I18N_KEY.test(message)) {
-    return new ApiError(status, message, extraFields(body));
+    return new ApiError(status, message, extraFields(body), retryAfter);
   }
   if (Array.isArray(message)) return new ApiError(status, VALIDATION_ERROR, message);
   if (typeof message === 'string' && message.length > 0) {
     return new ApiError(status, VALIDATION_ERROR);
   }
   return new ApiError(status, UNKNOWN_ERROR);
+}
+
+/** Only seconds, which is what our API sends; the header may also hold a date. */
+function secondsToWait(res: FetchResponseLike): number | undefined {
+  const header = res.headers?.get('retry-after') ?? '';
+  return /^\d{1,6}$/.test(header) ? Number(header) : undefined;
 }
 
 /** The `/v1` root of the API at `baseUrl`. */
@@ -108,6 +118,6 @@ export async function readJson<T>(res: FetchResponseLike): Promise<T> {
     throw new ApiError(0, NETWORK_ERROR);
   }
   const body = parseBody(text);
-  if (!res.ok) throw toApiError(res.status, body);
+  if (!res.ok) throw toApiError(res.status, body, secondsToWait(res));
   return body as T;
 }

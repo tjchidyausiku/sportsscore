@@ -114,6 +114,27 @@ test('a team manager gives out codes of the own team only, a scorer none', async
   await ofTeam(page, fixture.home.name).getByRole('button', { name: 'Get a code' }).click();
   await expect(ofTeam(page, fixture.home.name).getByTestId('match-code')).toBeVisible();
 
+  // Without the role the code ends. Who joined with it goes on, until an admin ends that too.
+  const code = (await shownCode(page, fixture.home.name)).replace('-', '');
+  const standIn = await registerViaApi('code', 'stand-in');
+  await standIn.api.scoring.join(code);
+  const people = await owner.api.orgs.members(org.id);
+  const manager = people.find((one) => one.email === email);
+  await owner.api.orgs.removeMemberRole(org.id, manager!.userId, 'TEAM_MANAGER');
+  await page.context().clearCookies();
+  await login(page, owner.email);
+  await page.goto(match.page);
+  const team = ofTeam(page, fixture.home.name);
+  await expect(team).toContainText('There is no code. 1 person has joined.');
+  await expect(team.getByRole('button', { name: 'Get a code' })).toBeVisible();
+  await standIn.api.scoring.pack(org.id, fixture.id);
+  await team.getByRole('button', { name: 'End their access' }).click();
+  await expect(team.getByRole('alert')).toContainText('can no longer record');
+  await team.getByRole('button', { name: 'Yes, end it' }).click();
+  await expect(team).not.toContainText('has joined');
+  await expect(team.getByRole('button', { name: 'End their access' })).toHaveCount(0);
+  await expect(standIn.api.scoring.pack(org.id, fixture.id)).rejects.toThrow();
+
   const neutral = await memberViaApi(owner, org, 'Neutral', 'SCORER');
   for (const user of [match.home, neutral]) {
     await page.context().clearCookies();
