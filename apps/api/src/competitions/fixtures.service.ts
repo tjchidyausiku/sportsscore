@@ -484,7 +484,10 @@ export class FixturesService {
         // of a match in play.
         await this.states.touchState(tx, ctx, id);
         await this.states.stopClock(tx, id);
-        if (data.status === 'SCHEDULED') await this.states.resetClockIfNoEvents(tx, id);
+        if (data.status === 'SCHEDULED') {
+          await this.states.goesOn(tx, id);
+          await this.states.resetClockIfNoEvents(tx, id);
+        }
         await refreshVerification(tx, id);
       } else {
         await tx.fixture.update({ where: { id }, data });

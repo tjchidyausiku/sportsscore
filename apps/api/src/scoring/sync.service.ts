@@ -569,6 +569,13 @@ export class SyncService {
       await tx.fixture.update({ where: { id: fixtureId }, data: { status: 'LIVE' } });
     }
     await this.states.touchState(tx, ctx, fixtureId);
+    const before = await tx.matchState.findUniqueOrThrow({
+      where: { fixtureId },
+      select: { period: true },
+    });
+    if (op.period > before.period) {
+      await this.states.goesOn(tx, fixtureId, batch.serverTime(op.at));
+    }
     await tx.matchState.update({
       where: { fixtureId },
       data: {

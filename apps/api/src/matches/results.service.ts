@@ -303,8 +303,7 @@ export class ResultsService {
           },
         });
         await clearSignOffs(tx, fixtureId);
-        // The match goes on, so nobody has entered everything.
-        await tx.matchSeat.updateMany({ where: { fixtureId }, data: { doneAt: null } });
+        await this.states.goesOn(tx, fixtureId);
         await this.states.touchState(tx, ctx, fixtureId);
         await this.states.settleResult(tx, fixtureId);
         await this.states.stopClock(tx, fixtureId);

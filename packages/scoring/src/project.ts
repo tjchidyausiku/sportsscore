@@ -72,7 +72,8 @@ interface Match extends Agreement {
   lineups: Record<SideKey, LineupEntryInput[]>;
   events: MatchEvent[];
   flags: Flag[];
-  done: ReadonlySet<SideKey>;
+  /** The sides that have entered everything, and when they said so, by the server's time. */
+  done: ReadonlyMap<SideKey, number>;
   /** The sides that this phone has. */
   here: ReadonlySet<SideKey>;
   /** Corrections that have no effect because someone else had removed the event, by `opId`. */
@@ -206,14 +207,17 @@ function setLineup(ctx: Context, m: Match, op: Op<'lineup'>): Match {
   return changed({ ...m, lineups: { ...m.lineups, [side]: entries } });
 }
 
-function setClock({ def }: Context, m: Match, op: Op<'clock'>): Match {
+function setClock({ def, serverAheadMs }: Context, m: Match, op: Op<'clock'>): Match {
   const { period, running, periodEnded, elapsedMs } = op;
   if (!isPlayable(m.status) || m.status === 'COMPLETED' || m.status === 'ABANDONED') return m;
   if (!isPeriod(def, period) || !isMs(elapsedMs) || (running && periodEnded)) return m;
   // A match at a break has started; a stopped clock that was only set has not.
   const starts = m.status === 'SCHEDULED' && (running || periodEnded);
+  // Another period gives more to enter. Who said so after it began knew of it.
+  const stays = (saidAt: number) => period <= m.clock.period || saidAt >= op.at + serverAheadMs;
   return {
     ...m,
+    done: new Map([...m.done].filter(([, saidAt]) => stays(saidAt))),
     status: starts ? 'LIVE' : m.status,
     clock: { period, running, periodEnded, elapsedMs, anchorAt: op.at },
   };
@@ -303,9 +307,10 @@ function withdrawFlag(m: Match, op: Op<'withdrawFlag'>): Match {
   return flags ? { ...m, flags } : m;
 }
 
-function sayDone(ctx: Context, m: Match, { side }: Op<'done'>): Match {
+function sayDone(ctx: Context, m: Match, { side, at }: Op<'done'>): Match {
   if (!SIDES.includes(side) || m.done.has(side)) return m;
-  return m.twoTeam || ctx.isOfTeam(side) ? { ...m, done: new Set(m.done).add(side) } : m;
+  if (!m.twoTeam && !ctx.isOfTeam(side)) return m;
+  return { ...m, done: new Map(m.done).set(side, at + ctx.serverAheadMs) };
 }
 
 function finish({ def }: Context, m: Match, op: Op<'finish'>): Match {
@@ -479,7 +484,12 @@ export function project(
     stale: state.resultStale,
     resultProblem: state.resultProblem,
     flags: [],
-    done: new Set(state.seats.flatMap((s) => (s.doneAt === null ? [] : [s.side]))),
+    // When the match goes on, nobody has entered everything.
+    done: new Map(
+      state.seats.flatMap(({ side, doneAt }) =>
+        doneAt === null || goesOn ? [] : [[side, Date.parse(doneAt)] as const],
+      ),
+    ),
     twoTeam: state.twoTeam,
     here: new Set(state.seats.flatMap((s) => (s.deviceId === phone?.deviceId ? [s.side] : []))),
     removed: new Set(refused.flatMap((p) => (p.error === EVENT_REMOVED ? [p.op.opId] : []))),
@@ -510,7 +520,7 @@ export function project(
     const taken = {
       ...next,
       here: new Set([...next.here, ...sides]),
-      done: new Set([...next.done].filter(isDone)),
+      done: new Map([...next.done].filter(([side]) => isDone(side))),
     };
     const joins = !next.twoTeam && own.has(op.opId) && sides.some(ctx.isOfTeam);
     // The names typed on one phone agreed to another way of recording.

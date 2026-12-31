@@ -264,7 +264,8 @@ export class SeatsService {
 
   /**
    * The team of the side has entered everything. Call it after `save`, which gives the phone
-   * the seat. It stays so until another phone takes the side or the result is cleared.
+   * the seat. It stays so until another phone takes the side or the match goes on: see
+   * `MatchStateService.goesOn`.
    */
   async done(tx: TenantTx, phone: Phone, { board }: Claim, side: SideKey, at: Date): Promise<void> {
     const { count } = await tx.matchSeat.updateMany({

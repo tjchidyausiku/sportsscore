@@ -121,6 +121,17 @@ export class MatchStateService {
     });
   }
 
+  /**
+   * The match goes on, so no team has entered everything any more. With `since`, only what was
+   * said before that: a phone may report late that a period began.
+   */
+  async goesOn(tx: TenantTx, fixtureId: string, since?: Date): Promise<void> {
+    await tx.matchSeat.updateMany({
+      where: { fixtureId, ...(since ? { doneAt: { lt: since } } : {}) },
+      data: { doneAt: null },
+    });
+  }
+
   /** Puts the match back to not started, unless it has events that give its time a meaning. */
   async resetClockIfNoEvents(tx: TenantTx, fixtureId: string): Promise<void> {
     const events = await tx.matchEvent.count({ where: { fixtureId, voidedAt: null } });

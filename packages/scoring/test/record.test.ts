@@ -3,10 +3,10 @@ import { football, SPORTS } from '@ss/sports';
 import type { SportDefinition } from '@ss/sport-engine';
 import { describe, expect, it } from 'vitest';
 import { isHeld, project, sidesOfOp, syncMatch, type NewOp, type StoredPack } from '../src';
-import { eventOf, flag, goal, newId, newStore, packOf, SERVER_NOW } from './fixtures';
+import { clock, eventOf, flag, goal, newId, newStore, packOf, SERVER_NOW } from './fixtures';
 import { FakeServer } from './server';
 
-const op = (fields: NewOp) => ({ ...fields, opId: newId(), at: SERVER_NOW }) as ScoringOp;
+const op = (fields: NewOp) => ({ at: SERVER_NOW, ...fields, opId: newId() }) as ScoringOp;
 const done = (side: SideKey): NewOp => ({ kind: 'done', side });
 const FINISH: NewOp = { kind: 'finish' };
 const typed = (fields: object = {}): NewOp => ({
@@ -236,6 +236,27 @@ describe('done', () => {
     expect(show({ ...OVER, seats: [covered] }).done).toEqual(['home']);
     expect(show({ ...OVER, seats: [covered] }, [goal(5)]).done).toEqual([]);
     expect(show({ ...OVER, seats: [covered] }, [goal(5), done('home')]).done).toEqual(['home']);
+  });
+
+  it('ends when another period starts after it was said, and with nothing else', () => {
+    const said = Date.parse('2027-04-03T14:50:00.000Z');
+    const at = (time: number, fields: object = {}) =>
+      ({ ...clock({ period: 3, ...fields }), at: time }) as NewOp;
+    const live = { ...OVER, status: 'LIVE', resultSource: null, verification: null } as const;
+    expect(show(live, [at(said + 1)]).done).toEqual([]);
+    expect(show(live, [at(said + 1), done('home')]).done).toEqual(['home']);
+    expect(show(live, [at(said + 1, { period: 2 })]).done).toEqual(['home']);
+    // The clock was on a phone without a signal: the team knew of that period.
+    expect(show(live, [at(said - 1)]).done).toEqual(['home']);
+    // The match is over, and its clock closed.
+    expect(show(OVER, [at(said + 1)]).done).toEqual(['home']);
+  });
+
+  it('ends when an abandoned match goes on', () => {
+    const state = { ...OVER, status: 'ABANDONED', resultSource: null, verification: null } as const;
+    expect(show(state).done).toEqual(['home']);
+    expect(show(state, [clock({ period: 2 })])).toMatchObject({ status: 'LIVE', done: [] });
+    expect(show(state, [done('home')]).done).toEqual(['home']);
   });
 
   it('belongs to its side, and waits like the end of the match while it is called off', () => {
