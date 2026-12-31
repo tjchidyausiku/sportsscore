@@ -462,6 +462,22 @@ describe('discardSide', () => {
   });
 });
 
+describe('discardMatch', () => {
+  it('deletes all that a user has waiting for one match, and nothing else', async () => {
+    const { store, db, time } = await newStore();
+    await store.savePack('u1', 'org', packOf('match'), time.quick());
+    await store.savePack('u1', 'org', packOf('other'), time.quick());
+    await store.addAll('u1', 'match', [clock(), goal(), { kind: 'finish' }]);
+    const theirs = await store.add('u2', 'match', goal());
+    const other = await store.add('u1', 'other', goal());
+    db.failOn('DELETE FROM ops');
+    await expect(store.discardMatch('u1', 'match')).rejects.toThrow(/full/);
+    await store.discardMatch('u1', 'match');
+    expect(await store.pending('match')).toEqual([theirs]);
+    expect(await store.pending('other')).toEqual([other]);
+  });
+});
+
 describe('packs', () => {
   it('what a user may record and whom they may pick is their own, whoever saved the match last', async () => {
     const { store, time } = await newStore();

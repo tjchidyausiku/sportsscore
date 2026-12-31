@@ -35,6 +35,13 @@ export interface SyncMatchInput {
    * it answers with. A free side needs none of this: see `toCover`.
    */
   take?: readonly MatchPart[];
+  /**
+   * Sides to get now if nobody has them, also when nothing waits: another phone then sees who
+   * records them, and the squad of a covered one can be fetched. Never moves a side from another
+   * phone. Name one of the user's own only when their rights were just fetched, or somebody who
+   * lost them would stand in for that team without having chosen to.
+   */
+  join?: readonly SideKey[];
   /** The phone's time, from the same clock as the store's. */
   now: () => number;
 }
@@ -44,6 +51,8 @@ interface Run {
   promise: Promise<SyncOutcome>;
   /** The next request takes these. */
   take: Set<MatchPart>;
+  /** And these, as far as they are free. */
+  join: Set<SideKey>;
   /**
    * What the server did not take in this run. Things may change between two requests, and what
    * was logged later must not arrive first. So all of it is left alone until the next run,
@@ -68,13 +77,13 @@ const running = new WeakMap<ScoringStore, Map<string, Run>>();
  * side that another phone has or that the user may not record, and what is about these. Safe
  * to call at any time: there is one run at a time per match, and a call during a run joins it.
  *
- * It only sends, and makes no request when nothing waits and nothing is to be taken. For the
+ * It only sends, and makes no request when nothing waits and no part is asked for. For the
  * latest state of a match, fetch its pack and save that.
  *
  * Rejects only when the phone's own database fails. Nothing is lost then either.
  */
 export function syncMatch(input: SyncMatchInput): Promise<SyncOutcome> {
-  const { store, fixtureId, userId, take = [] } = input;
+  const { store, fixtureId, userId, take = [], join = [] } = input;
   const runs = running.get(store) ?? new Map<string, Run>();
   running.set(store, runs);
   const current = runs.get(fixtureId);
@@ -85,11 +94,13 @@ export function syncMatch(input: SyncMatchInput): Promise<SyncOutcome> {
   }
   if (current) {
     for (const part of take) current.take.add(part);
+    for (const side of join) current.join.add(side);
     return current.promise;
   }
   const run: Run = {
     userId,
     take: new Set(take),
+    join: new Set(join),
     aside: new Map(),
     behind: new Set(),
     refusals: new Map(),
@@ -116,10 +127,13 @@ async function send(input: SyncMatchInput, run: Run, end: () => void): Promise<S
       // Last: see `syncMatch`. Nothing may come between this look and the end of the run.
       const own = await store.pending(fixtureId, userId);
       const take = [...run.take];
-      if (own.length === 0 && take.length === 0) return outcomeOf(run, own);
+      const join = [...run.join];
+      const asks = take.length + join.length > 0;
+      if (own.length === 0 && !asks) return outcomeOf(run, own);
       if (!pack) throw new Error(`syncMatch: match ${fixtureId} is not saved here`);
 
       run.take.clear();
+      run.join.clear();
       const known = [...all, ...problems.map((p) => p.op)];
       const sidesOf = (op: ScoringOp) => sidesOfOp(pack, op, known);
       bringBack(run, take);
@@ -134,16 +148,17 @@ async function send(input: SyncMatchInput, run: Run, end: () => void): Promise<S
       // The server has these, although its answer never came.
       for (const { clientId } of pack.state.events) if (clientId !== null) waiting.delete(clientId);
       const ops = nextBatch(own, waiting, aside, single > 0 ? 1 : MAX_BATCH);
-      if (ops.length === 0 && take.length === 0) return outcomeOf(run, own);
+      if (ops.length === 0 && !asks) return outcomeOf(run, own);
 
-      const cover = toCover(run, pack, chosen, ops.flatMap(sidesOf));
-      const answer = await request(input, run, pack, { take, cover, ops });
+      const covered = toCover(run, pack, chosen, ops.flatMap(sidesOf));
+      const cover = SIDES.filter((side) => join.includes(side) || covered.includes(side));
+      const answer = await request(input, run, pack, { take, join, cover, ops });
       if (answer === 'malformed') {
         single = ops.length;
         continue;
       }
       // Taking a part was asked for while this request was on its way.
-      if (answer !== 'settled' && run.take.size === 0) return answer;
+      if (answer !== 'settled' && run.take.size + run.join.size === 0) return answer;
       single = Math.max(0, single - 1);
     }
   } finally {
@@ -204,9 +219,10 @@ async function request(
   input: SyncMatchInput,
   run: Run,
   pack: StoredPack,
-  { take, cover, ops }: { take: MatchPart[]; cover: SideKey[]; ops: ScoringOp[] },
+  asked: { take: MatchPart[]; join: SideKey[]; cover: SideKey[]; ops: ScoringOp[] },
 ): Promise<SyncOutcome | 'settled' | 'malformed'> {
   const { store, api, deviceId, fixtureId, now } = input;
+  const { take, join, cover, ops } = asked;
   const sentAt = Math.floor(now());
   const times = (): RequestTimes => ({ sentAt, receivedAt: Math.floor(now()) });
   let result: SyncResult;
@@ -226,6 +242,7 @@ async function request(
     if (ops.length === 0) return 'offline';
     // But the server reads a body before it does anything, so nothing was taken.
     for (const part of take) run.take.add(part);
+    for (const side of join) run.join.add(side);
     if (ops.length > 1) return 'malformed';
     const answers = ops.map(({ opId }) => ({
       opId,

@@ -125,6 +125,8 @@ export interface ScoringStore {
    * about them.
    */
   discardSide(userId: string, fixtureId: string, side: SideKey): Promise<void>;
+  /** The same for all of one match, the clock and its end included. */
+  discardMatch(userId: string, fixtureId: string): Promise<void>;
   /** The sides that the user chose to record in this match. Null: they have not chosen. */
   sides(userId: string, fixtureId: string): Promise<SideKey[] | null>;
   setSides(userId: string, fixtureId: string, sides: readonly SideKey[]): Promise<void>;

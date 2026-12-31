@@ -9,7 +9,9 @@ async function setUp() {
   const { store, time, db } = await newStore();
   await store.savePack('u1', 'org', packOf(), time.quick());
   const server = new FakeServer();
-  const sync = (extra: { userId?: string; take?: MatchPart[] } = {}): Promise<SyncOutcome> =>
+  const sync = (
+    extra: { userId?: string; take?: MatchPart[]; join?: SideKey[] } = {},
+  ): Promise<SyncOutcome> =>
     syncMatch({
       store,
       api: extra.userId === undefined ? server : server.client(extra.userId),
@@ -990,5 +992,33 @@ describe('syncMatch', () => {
     server.faults.push(() => new Error('down'));
     await sync();
     expect(await store.pending('match')).toEqual([op]);
+  });
+});
+
+describe('joining', () => {
+  it('gets a free side before anything is logged for it, and never one of another phone', async () => {
+    const { store, server, sync, time } = await setUp();
+    server.give('u2', 'home');
+    expect(await sync({ join: ['home', 'away'] })).toBe('synced');
+    expect(server.requests).toHaveLength(1);
+    expect(covers(server)).toEqual([['home', 'away']]);
+    expect(takes(server)).toEqual([undefined]);
+    expect(server.seats.get('home')).toMatchObject({ deviceId: 'phone of u2' });
+    expect(server.seats.get('away')).toMatchObject({ deviceId: 'phone' });
+    // The phone knows both from the answer, and asks for nothing more by itself.
+    expect((await store.pack('match', 'u1'))?.state.seats).toHaveLength(2);
+    time.at += MINUTE;
+    expect(await sync()).toBe('synced');
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it('goes with what waits, also when that is sent one by one', async () => {
+    const { store, server, sync, add } = await setUp();
+    const [bad] = [await add(1), await add(2)];
+    server.malformed.add(bad.opId);
+    expect(await sync({ join: ['away'] })).toBe('synced');
+    expect(covers(server).at(1)).toEqual(['away']);
+    expect(server.seats.get('away')).toMatchObject({ deviceId: 'phone' });
+    expect(await store.pending('match')).toEqual([]);
   });
 });

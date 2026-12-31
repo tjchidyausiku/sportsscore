@@ -452,6 +452,15 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
       });
     },
 
+    discardMatch(userId, fixtureId) {
+      return write(async () => {
+        await db.runAsync('DELETE FROM ops WHERE user_id = ? AND fixture_id = ?', [
+          userId,
+          fixtureId,
+        ]);
+      });
+    },
+
     async sides(userId, fixtureId) {
       const row = await first<{ sides: string }>(
         'SELECT sides FROM match_sides WHERE user_id = ? AND fixture_id = ?',
