@@ -22,6 +22,7 @@ import {
   correctionOf,
   findEvent,
   isFinished,
+  SIDES,
   type Correction,
   type Side,
 } from './rules';
@@ -247,21 +248,34 @@ function createOpenMatch(deps: {
       others: theirs.length,
     });
     schedule();
-    squadOfCovered(pack);
+    completeSquads(pack);
   }
 
   /** The sides that this phone covers, as last shown. */
   const covered = new Set<Side>();
-  /** The server gives the squad of another team only to who covers for it: fetches it, once. */
-  function squadOfCovered(pack: StoredPack): void {
+  /** Players whom the match names and the squads do not: each is asked for once. */
+  const nameless = new Set<string>();
+  /**
+   * The server gives the squad of another team only to who covers for it, and otherwise only the
+   * players whom the match names. News of the match has no names: fetches it when some are new.
+   */
+  function completeSquads({ state: { seats, lineups, events }, squads }: StoredPack): void {
     let isNew = false;
-    for (const { side, kind, deviceId: by } of pack.state.seats) {
+    const learn = <T>(known: Set<T>, one: T): void => {
+      if (known.has(one)) return;
+      known.add(one);
+      isNew = true;
+    };
+    for (const { side, kind, deviceId: by } of seats) {
       if (kind !== 'covering' || by !== deviceId) covered.delete(side);
-      else if (!covered.has(side)) {
-        covered.add(side);
-        isNew = true;
-      }
+      else learn(covered, side);
     }
+    const named = new Set(SIDES.flatMap((side) => squads[side].map((p) => p.playerId)));
+    const inMatch = [
+      ...SIDES.flatMap((side) => lineups[side].map((p) => p.playerId)),
+      ...events.flatMap((e) => (e.voided ? [] : [e.playerId, e.secondaryPlayerId])),
+    ];
+    for (const id of inMatch) if (id && !named.has(id)) learn(nameless, id);
     if (!isNew) return;
     needs += 1;
     // Before the first one, `load` is under way. If that began too early, `follow` sees to it.

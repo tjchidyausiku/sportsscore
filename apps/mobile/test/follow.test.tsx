@@ -32,6 +32,7 @@ beforeEach(() => {
 });
 afterEach(() => random.mockRestore());
 
+const PACK = 'GET /orgs/*/scoring/fixtures/*';
 const asked = () => network.sent(STATE).length;
 const status = (next: 'background' | 'active') => act(async () => appState.change(next));
 const homeGoal = {
@@ -94,6 +95,44 @@ describe('asking for the state', () => {
     expect(asked()).toBe(0);
     await advance(1100);
     expect(asked()).toBe(1);
+  });
+
+  // Of the other team the server gives only the players whom the match names. When this phone
+  // fetched the match there were none: that team chose its lineup later.
+  it('fetches the names of players whom the other team brought into the match', async () => {
+    const server = football(running());
+    const { squads } = server.pack;
+    const theirs = squads.away;
+    Object.assign(server.pack, { mySides: ['home'], teamSides: ['home'] });
+    squads.away = [];
+    server.state.lineups.away = [];
+    await start('/live', FOOTBALL, ['home']);
+    const packs = () => network.sent(PACK).length;
+    const before = packs();
+
+    squads.away = theirs;
+    const entries = theirs.map(({ playerId, shirtNumber, position }) => ({
+      ...{ playerId, shirtNumber, position },
+      starter: true,
+    }));
+    const goalOf = { ...homeGoal, teamId: FOOTBALL.away.id, playerId: 'a4' };
+    const lineup = { kind: 'lineup' as const, teamId: FOOTBALL.away.id, entries };
+    server.phoneOf('Tendai', ['away'])([lineup, goalOf]);
+    await advance(13_000);
+    expect(button(/^Disagree: Goal, 4 \w+/)).toBeOnTheScreen();
+    expect(packs() - before).toBe(1);
+  });
+
+  it('does not ask again and again for a name that the server does not give', async () => {
+    const server = football(running());
+    Object.assign(server.pack, { mySides: ['home'], teamSides: ['home'] });
+    await start('/live', FOOTBALL, ['home']);
+    const before = network.sent(PACK).length;
+    const goalOf = { ...homeGoal, teamId: FOOTBALL.away.id, playerId: 'nobody' };
+    server.phoneOf('Tendai', ['away'])([goalOf]);
+    await advance(MINUTE);
+    expect(button(/^Disagree: Goal, Player without a name/)).toBeOnTheScreen();
+    expect(network.sent(PACK).length - before).toBe(1);
   });
 
   it('names the revision that the phone has, and keeps the newer state', async () => {
