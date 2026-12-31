@@ -202,7 +202,10 @@ describe('the score tab', () => {
     await phoneOf();
     await open('/score');
     expect(await screen.findByText("You can't score matches yet")).toBeOnTheScreen();
-    expect(screen.getByText(/Ask an admin of Harare League/)).toBeOnTheScreen();
+    const [why] = screen.getAllByText(/Ask an admin of Harare League/);
+    expect(why?.props.children).toBe(
+      'Scorers, team scorers, team managers and admins can. Ask an admin of Harare League to add you as a scorer for your team, or join one match with a code.',
+    );
     expect(network.sent('GET /orgs/*/scoring/fixtures')).toEqual([]);
   });
 
