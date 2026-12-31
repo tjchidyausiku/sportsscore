@@ -71,11 +71,15 @@ team. `apps/api/src/orgs/team-access.ts` decides it.
 - `TEAM_SCORER` is in `SCORING_ROLES` but not in `LINEUP_ROLES`: it sees no dates of birth.
 - A link gives nothing without a team role. Removing the last such role removes the links,
   and so does deleting the team. An archived team stays linked but cannot be newly linked.
-- Whatever changes roles or links calls `lockMembers` first (`members.service.ts`).
+- Whatever changes roles or links calls `lockMembers` first (`members.service.ts`). So does whatever
+  writes or deletes match codes and grants, and what deletes fixtures. Lock order everywhere: the
+  organisation (`lockMembers`), divisions by id, the fixture. Recording a match needs only the last
+  two, so it never waits for a change of members.
 - `Invitation.teamIds` has no foreign keys: the teams are looked up in the organisation
   when it is created and again when it is accepted.
 - Removing a role deletes all of that person's unused invitations to the organisation, and
-  unlinking a team takes it out of them, so that an old invitation cannot undo either.
+  unlinking a team takes it out of them, so that an old invitation cannot undo either. Match codes
+  follow the same rule (below).
 - Members and their email addresses are shown to `INVITER_ROLES` only.
 
 ### Recording a match
@@ -145,13 +149,23 @@ one match. Using it stores a `MatchGrant`. `apps/api/src/scoring/join.service.ts
   scorer makes none.
 - A team has one code in a match. A new one takes its place and leaves in whoever has joined.
   Cancelling ends the code and every grant for the team.
+- **A removal ends them** (`endCodes` in `members.service.ts`, in the transaction of the removal). When
+  somebody may no longer make codes for a team, by a role or a link that went, the codes that they
+  made for it (`createdById`) are deleted. Their own grants go for each team that they are unlinked
+  from, and all of them in the organisation with their last role. Other people who joined with such
+  a code stay in, so that a manager's exit does not stop a match that is being recorded: an admin
+  can end their access on the page of the match.
 - **Nobody acts for both teams.** One grant per person and match (unique in the database), and none
   for somebody who may record for the other team (409 `scoring.otherTeam`, only once the code
   proved right). Whoever may record for the team anyway gets no grant.
-- **The code is a secret.** Only its SHA-256 is stored, and only the answer that made it has it. It
+- **The code is a secret.** Only an HMAC-SHA-256 of it is stored, with a key derived from
+  `JWT_ACCESS_SECRET`, as a copy of the table alone could be tried against every code there is.
+  Changing that secret ends all open codes, but no access that they gave. Only the answer that made
+  a code has it. It
   goes in a request's body, never in a path or a query, and never into a log, an error, the audit
   data or Redis. Everything wrong with one gets the same 404 `scoring.badCode`, and each attempt
-  counts (`JoinLimitGuard`: 10 a minute per account, 60 an hour per address).
+  counts (`JoinLimitGuard`: 10 a minute per account, 600 an hour per address, as
+  whole mobile networks share one).
 - **Two reads on the unscoped client**, as a code and a person know no organisation: `join` finds
   the organisation and the fixture of a code by its hash; `joined` finds the user's own grants,
   always `where: { userId }`. Whatever follows is on the client of that organisation, and

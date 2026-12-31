@@ -1,10 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, hkdfSync, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { PrismaClient, type Role } from '@ss/db';
 import Redis from 'ioredis';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
+import { JoinService } from '../src/scoring/join.service';
 import { SyncService } from '../src/scoring/sync.service';
 import { bearer, registerUser, uniqueSlug, type RegisteredUser } from './helpers';
 
@@ -240,9 +241,12 @@ describe('Match codes for stand-in scorers', () => {
       const { kickoffAt } = await db.fixture.findUniqueOrThrow({ where: { id: m.fixtureId } });
       expect(expiresAt).toBe(new Date(kickoffAt.getTime() + 24 * HOUR).toISOString());
       const rows = await db.matchJoinCode.findMany({ where: { fixtureId: m.fixtureId } });
-      expect(rows).toMatchObject([
-        { teamId: m.homeId, codeHash: createHash('sha256').update(code).digest('hex') },
-      ]);
+      // Whoever has the table alone can't try all the codes against it.
+      const { JWT_ACCESS_SECRET } = loadConfig();
+      const key = hkdfSync('sha256', JWT_ACCESS_SECRET, '', 'sports-score match code', 32);
+      const codeHash = createHmac('sha256', Buffer.from(key)).update(code).digest('hex');
+      expect(rows).toMatchObject([{ teamId: m.homeId, codeHash, createdById: owner.user.id }]);
+      expect(JSON.stringify(rows)).not.toContain(createHash('sha256').update(code).digest('hex'));
       expect(JSON.stringify(rows)).not.toContain(code);
       const res = await call(m, '/codes', owner).expect(200);
       expect(res.text).not.toContain(code);
@@ -460,9 +464,12 @@ describe('Match codes for stand-in scorers', () => {
       const monitor = await listener.monitor();
       monitor.on('monitor', (_time, args: string[]) => heard.push(args.join(' ')));
       let code: string;
+      let hash = '';
       const u = await outsider('Zqstandin');
       try {
         code = await codeOf(m, 'home');
+        const row = await db.matchJoinCode.findFirst({ where: { fixtureId: m.fixtureId } });
+        hash = row?.codeHash ?? '';
         await join(u, { code }).expect(200);
         await join(u, { code: `${code}X` }).expect(404);
         await cancel(m, 'home').expect(204);
@@ -486,7 +493,7 @@ describe('Match codes for stand-in scorers', () => {
       // Redis did count.
       expect(heard.length).toBeGreaterThan(0);
       const kept = JSON.stringify([audits, heard, written]);
-      const hash = createHash('sha256').update(code).digest('hex');
+      expect(hash).toHaveLength(64);
       for (const secret of [code, code.toLowerCase(), hash, 'Zqstandin']) {
         expect(kept).not.toContain(secret);
       }
@@ -514,17 +521,227 @@ describe('Match codes for stand-in scorers', () => {
         .expect(200);
     });
 
-    it('60 an hour from one address, however many accounts it has', async () => {
+    it('600 an hour from one address, however many accounts it has', async () => {
       const start = Math.ceil(Date.now() / HOUR) * HOUR;
       jest.spyOn(Date, 'now').mockReturnValue(start);
       const ip = address();
-      for (let i = 0; i < 6; i++) {
-        const u = await outsider();
-        for (let j = 0; j < 10; j++) await join(u, { code: 'ABCD2345' }, ip).expect(404);
-      }
+      const { REDIS_URL, QUEUE_PREFIX } = loadConfig();
+      const redis = new Redis(REDIS_URL);
+      // All but one of them were made.
+      await redis.set(`${QUEUE_PREFIX}:rl:join:${ip}:${start / HOUR}`, 599, 'EX', 3600);
+      redis.disconnect();
+      await join(await outsider(), { code: 'ABCD2345' }, ip).expect(404);
       const u = await outsider();
-      await join(u, { code: 'ABCD2345' }, ip).expect(429);
+      const res = await join(u, { code: 'ABCD2345' }, ip).expect(429);
+      expect(res.headers['retry-after']).toBe('3600');
       await join(u, { code: 'ABCD2345' }).expect(404);
+    });
+  });
+
+  describe('removing somebody, a role or a team link', () => {
+    const removeRole = (u: RegisteredUser, role: Role, by = owner) =>
+      http()
+        .delete(`/v1/orgs/${orgId}/members/${u.user.id}/roles/${role}`)
+        .set(...as(by))
+        .then((res) => expect(res.status).toBe(204));
+    const setTeams = (u: RegisteredUser, ...teamIds: string[]) =>
+      http()
+        .put(`/v1/orgs/${orgId}/members/${u.user.id}/teams`)
+        .set(...as(owner))
+        .send({ teamIds })
+        .expect(200);
+    const manager = async (...teamIds: string[]) => {
+      const u = await member('TEAM_MANAGER');
+      for (const teamId of teamIds) await link(u, teamId);
+      return u;
+    };
+    const works = async (code: string) => {
+      const { status } = await join(await outsider(), { code });
+      return status === 200;
+    };
+
+    it('a manager takes no code along for later, and leaves in who has joined', async () => {
+      const [m, later] = [await mkMatch(), await mkMatch()];
+      const u = await manager(m.homeId, later.homeId);
+      const codes = [await codeOf(m, 'home', u), await codeOf(later, 'home', u)];
+      const others = await codeOf(m, 'away');
+      const colleague = await outsider();
+      await join(colleague, { code: codes[0] }).expect(200);
+      await removeRole(u, 'TEAM_MANAGER');
+      for (const code of codes) {
+        await join(u, { code }).expect(404).expect(BAD_CODE);
+        expect(await works(code)).toBe(false);
+      }
+      expect(await works(others)).toBe(true);
+      await call(m, '/state', colleague).expect(200);
+      expect((await codesOf(m))[0]).toMatchObject({ hasCode: false, joined: 1 });
+      // And an admin can still put them out.
+      await cancel(m, 'home').expect(204);
+      await call(m, '/state', colleague).expect(404);
+    });
+
+    it('an access from before a link does not outlive it', async () => {
+      const [m, other] = [await mkMatch(), await mkMatch()];
+      const u = await standIn(m, 'home');
+      await join(u, { code: await codeOf(other, 'home') }).expect(200);
+      await give(u, 'TEAM_SCORER');
+      await setTeams(u, m.homeId);
+      await setTeams(u);
+      await call(m, '', u).expect(403);
+      expect(await grantsOf(m)).toEqual([]);
+      // They were never linked to that team.
+      await call(other, '', u).expect(200);
+    });
+
+    it('nor when the links go with the last team role', async () => {
+      const m = await mkMatch();
+      const u = await standIn(m, 'home');
+      await give(u, 'TEAM_SCORER', 'FAN');
+      await setTeams(u, m.homeId);
+      await removeRole(u, 'TEAM_SCORER');
+      await call(m, '', u).expect(403);
+      expect(await grantsOf(m)).toEqual([]);
+    });
+
+    it('with the last role goes every access here, and none of anybody else', async () => {
+      const [m, second] = [await mkMatch(), await mkMatch()];
+      const u = await standIn(m, 'home');
+      const colleague = await outsider();
+      const code = await codeOf(second, 'away');
+      for (const one of [u, colleague]) await join(one, { code }).expect(200);
+      await give(u, 'FAN', 'REFEREE');
+      await removeRole(u, 'FAN');
+      await call(m, '', u).expect(200);
+      await removeRole(u, 'REFEREE');
+      for (const match of [m, second]) await call(match, '', u).expect(404).expect(NOT_FOUND);
+      expect(await joined(u)).toEqual([]);
+      await call(second, '', colleague).expect(200);
+    });
+
+    it('unlinking a team ends the codes made for that team only', async () => {
+      const m = await mkMatch();
+      const u = await manager(m.homeId, m.awayId);
+      const codes = [await codeOf(m, 'home', u), await codeOf(m, 'away', u)];
+      await setTeams(u, m.awayId);
+      expect(await Promise.all(codes.map(works))).toEqual([false, true]);
+    });
+
+    it('a code that somebody else made in its place stays', async () => {
+      const m = await mkMatch();
+      const u = await manager(m.homeId);
+      await codeOf(m, 'home', u);
+      const code = await codeOf(m, 'home');
+      await removeRole(u, 'TEAM_MANAGER');
+      expect(await works(code)).toBe(true);
+    });
+
+    it('keeps the codes that the roles left still allow', async () => {
+      const m = await mkMatch();
+      const admin = await member('LEAGUE_ADMIN', 'CLUB_ADMIN', 'TEAM_MANAGER', 'TEAM_SCORER');
+      await link(admin, m.homeId);
+      const codes = [await codeOf(m, 'home', admin), await codeOf(m, 'away', admin)];
+      const still = () => Promise.all(codes.map(works));
+      await removeRole(admin, 'CLUB_ADMIN');
+      await setTeams(admin);
+      expect(await still()).toEqual([true, true]);
+      await setTeams(admin, m.homeId);
+      await removeRole(admin, 'LEAGUE_ADMIN');
+      expect(await still()).toEqual([true, false]);
+      // Still linked, but a scorer makes no codes.
+      await removeRole(admin, 'TEAM_MANAGER');
+      expect(await still()).toEqual([false, false]);
+    });
+
+    /** Calls `then` when making a code or joining has checked, and not yet written, anything. */
+    function betweenCheckAndWrite(then: () => Promise<unknown>): void {
+      const service = app.get(JoinService) as unknown as {
+        matchOf(...args: unknown[]): Promise<unknown>;
+      };
+      const matchOf = service.matchOf.bind(service);
+      jest.spyOn(service, 'matchOf').mockImplementationOnce(async (...args) => {
+        await then();
+        return matchOf(...args);
+      });
+    }
+    /** Starts it and goes on after a while, whether it has ended or waits for a lock. */
+    function start(work: () => Promise<unknown>) {
+      const started: { all: Promise<unknown> } = { all: Promise.resolve() };
+      const begin = async () => {
+        started.all = work();
+        await Promise.race([started.all, new Promise((resolve) => setTimeout(resolve, 400))]);
+      };
+      return { begin, ended: () => started.all };
+    }
+
+    it('a code that is being made while the role goes is gone as well', async () => {
+      const m = await mkMatch();
+      const u = await manager(m.homeId);
+      const removal = start(() => removeRole(u, 'TEAM_MANAGER'));
+      betweenCheckAndWrite(removal.begin);
+      const code = await codeOf(m, 'home', u);
+      await removal.ended();
+      expect(await works(code)).toBe(false);
+    });
+
+    it('whoever joins with an own code while the role goes keeps nothing', async () => {
+      const m = await mkMatch();
+      const u = await manager(m.homeId);
+      const code = await codeOf(m, 'home', u);
+      const removal = start(() => removeRole(u, 'TEAM_MANAGER'));
+      betweenCheckAndWrite(removal.begin);
+      await join(u, { code });
+      await removal.ended();
+      expect(await grantsOf(m)).toEqual([]);
+      await call(m, '', u).expect(404);
+    });
+
+    it('nor does a removal that has begun let a code or an access through', async () => {
+      const m = await mkMatch();
+      const u = await manager(m.homeId);
+      const old = await codeOf(m, 'home', u);
+      const admin = await member('LEAGUE_ADMIN');
+      let making: Promise<{ status: number }>;
+      let joining: Promise<{ status: number }>;
+      let removal: Promise<unknown>;
+      const pause = () => new Promise((resolve) => setTimeout(resolve, 400));
+      await db.$transaction(
+        async (tx) => {
+          // The audit row waits for this, when everything else of the removal is written.
+          await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${admin.user.id} FOR UPDATE`;
+          removal = removeRole(u, 'TEAM_MANAGER', admin);
+          await pause();
+          joining = join(u, { code: old }).then((res) => res);
+          making = makeCode(m, 'home', u).then((res) => res);
+          await pause();
+        },
+        { timeout: 10_000 },
+      );
+      await removal!;
+      expect((await making!).status).toBe(403);
+      expect((await joining!).status).toBe(404);
+      expect(await db.matchJoinCode.count({ where: { fixtureId: m.fixtureId } })).toBe(0);
+      expect(await grantsOf(m)).toEqual([]);
+    });
+
+    it('deleting the fixtures of a division waits its turn before it locks any of them', async () => {
+      const m = await mkMatch();
+      await codeOf(m, 'home');
+      const { divisionId } = await db.fixture.findUniqueOrThrow({ where: { id: m.fixtureId } });
+      let deleting: Promise<{ status: number }>;
+      await db.$transaction(async (tx) => {
+        await tx.organisation.update({ where: { id: orgId }, data: { updatedAt: new Date() } });
+        deleting = http()
+          .delete(`/v1/orgs/${orgId}/divisions/${divisionId}/fixtures`)
+          .set(...as(owner))
+          .then((res) => res);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        expect(await tx.fixture.count({ where: { id: m.fixtureId } })).toBe(1);
+        // Throws if somebody has them.
+        await tx.$queryRaw`SELECT 1 FROM "Division" WHERE "id" = ${divisionId} FOR UPDATE NOWAIT`;
+        await tx.$queryRaw`SELECT 1 FROM "Fixture" WHERE "id" = ${m.fixtureId} FOR UPDATE NOWAIT`;
+      });
+      expect((await deleting!).status).toBe(200);
+      expect(await db.matchJoinCode.count({ where: { fixtureId: m.fixtureId } })).toBe(0);
     });
   });
 

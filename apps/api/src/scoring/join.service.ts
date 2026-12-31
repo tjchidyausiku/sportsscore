@@ -1,15 +1,18 @@
-import { createHash, randomInt } from 'node:crypto';
+import { createHmac, hkdfSync, randomInt } from 'node:crypto';
 import {
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { MATCH_CODE_ALPHABET, MATCH_CODE_LENGTH, parseMatchCode } from '@ss/core';
-import { audit, isId, notFound, type ClubCtx, type TenantTx } from '../club/common';
+import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, invalid, lockFixture } from '../competitions/common';
+import { CONFIG, type AppConfig } from '../config';
 import { readFixtureViews } from '../competitions/fixtures.service';
 import { TEAM_NOT_IN_FIXTURE } from '../matches/common';
+import { lockMembers } from '../orgs/members.service';
 import { FORBIDDEN } from '../orgs/org-access.guard';
 import { codeAccessOf, mayActFor } from '../orgs/team-access';
 import { PrismaService } from '../prisma.service';
@@ -50,8 +53,6 @@ export interface JoinedMatch {
   fixture: ScoringFixture;
 }
 
-const hashOf = (code: string): string => createHash('sha256').update(code).digest('hex');
-
 /** `randomInt` favours no character. */
 const newCode = (): string =>
   Array.from(
@@ -71,14 +72,26 @@ function codeIn(body: unknown): string | null {
 
 /**
  * Match codes: they let somebody without a role here record for one team in one match. Making,
- * cancelling and using one all take the fixture's lock, as recording does.
+ * cancelling and using one all take the organisation's lock (`lockMembers`), as a role or link
+ * may be removed at the same moment, and then the fixture's, as recording does.
  */
 @Injectable()
 export class JoinService {
+  /** Codes are few enough to try them all: with it, nobody can who has only the database. */
+  private readonly key: Buffer;
+
   constructor(
+    @Inject(CONFIG) config: AppConfig,
     private readonly prisma: PrismaService,
     private readonly packs: PackService,
-  ) {}
+  ) {
+    const label = 'sports-score match code';
+    this.key = Buffer.from(hkdfSync('sha256', config.JWT_ACCESS_SECRET, '', label, 32));
+  }
+
+  private hashOf(code: string): string {
+    return createHmac('sha256', this.key).update(code).digest('hex');
+  }
 
   /** Both teams for an admin; for a team manager the linked ones. */
   async codes({ db, userId }: ClubCtx, fixtureId: string): Promise<MatchCodeStatus[]> {
@@ -104,11 +117,12 @@ export class JoinService {
         throw new ConflictException({ message: CODE_TOO_LATE });
       }
       const code = newCode();
-      const codeHash = hashOf(code);
+      const codeHash = this.hashOf(code);
+      const maker = { codeHash, createdById: ctx.userId };
       await tx.matchJoinCode.upsert({
         where: { fixtureId_teamId: { fixtureId, teamId } },
-        create: { organisationId: ctx.orgId, fixtureId, teamId, codeHash },
-        update: { codeHash },
+        create: { organisationId: ctx.orgId, fixtureId, teamId, ...maker },
+        update: maker,
       });
       await audit(tx, ctx, 'matchCode.create', 'Fixture', fixtureId, { teamId });
       return { code, expiresAt };
@@ -133,7 +147,7 @@ export class JoinService {
   async join(userId: string, body: unknown): Promise<JoinResult> {
     const code = codeIn(body);
     if (code === null) throw badCode();
-    const codeHash = hashOf(code);
+    const codeHash = this.hashOf(code);
     const found = await this.prisma.matchJoinCode.findFirst({
       where: { codeHash, fixture: stillOpen() },
       select: { organisationId: true, fixtureId: true },
@@ -142,10 +156,14 @@ export class JoinService {
     const { organisationId: orgId, fixtureId } = found;
     const db = this.prisma.forOrg(orgId);
     return db.$transaction(async (tx) => {
-      await lockFixture(tx, fixtureId).catch((err: unknown) => {
+      try {
+        await lockMembers(tx, orgId);
+        await lockFixture(tx, fixtureId);
+      } catch (err) {
         // Deleted in this moment.
-        throw err instanceof NotFoundException ? badCode() : err;
-      });
+        const isGone = err instanceof NotFoundException || prismaCode(err) === 'P2025';
+        throw isGone ? badCode() : err;
+      }
       // Again under the lock: it may have been cancelled, or the match moved.
       const valid = await tx.matchJoinCode.findFirst({
         where: { codeHash, fixtureId, fixture: stillOpen() },
@@ -200,14 +218,15 @@ export class JoinService {
     return matches.sort((a, b) => a.fixture.kickoffAt.getTime() - b.fixture.kickoffAt.getTime());
   }
 
-  /** `work` under the fixture's lock, for somebody who may let others in for the team. */
+  /** `work` under the organisation's and the fixture's lock, for somebody who may let others in for the team. */
   private ofTeam<T>(
-    { db, userId }: ClubCtx,
+    { db, orgId, userId }: ClubCtx,
     fixtureId: string,
     teamId: string,
     work: (tx: TenantTx, kickoffAt: Date) => Promise<T>,
   ): Promise<T> {
     return db.$transaction(async (tx) => {
+      await lockMembers(tx, orgId);
       await lockFixture(tx, fixtureId);
       if (!mayActFor(await codeAccessOf(tx, userId), teamId)) {
         throw new ForbiddenException(FORBIDDEN);

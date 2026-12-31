@@ -19,9 +19,13 @@ import { RedisService } from '../redis.service';
 export const RATE_LIMITED = 'rate.limited';
 const WINDOW_SECONDS = 60;
 const HOUR_SECONDS = 60 * 60;
-/** Attempts to join a match with a code: guessing one must not pay. */
+/** Attempts a minute to join a match with a code. This is what makes guessing one hopeless. */
 const JOINS_PER_ACCOUNT = 10;
-const JOINS_PER_ADDRESS = 60;
+/**
+ * An hour. Whole mobile networks share one address here, so a low limit would let one person
+ * keep everybody else out. It only stops somebody who makes account after account.
+ */
+const JOINS_PER_ADDRESS = 600;
 /**
  * All the phones of one address together may make this many times
  * PUBLIC_RATE_LIMIT: a mobile network puts thousands behind one, but registering
@@ -231,7 +235,7 @@ export class RegistrationLimitGuard extends RedisLimit implements CanActivate {
 }
 
 /**
- * Attempts to join a match, successful ones too: 10 a minute per account and 60 an hour per
+ * Attempts to join a match, successful ones too: 10 a minute per account and 600 an hour per
  * address. Use it after JwtGuard.
  */
 @Injectable()

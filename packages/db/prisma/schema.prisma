@@ -116,6 +116,7 @@ model User {
   matchSeats      MatchSeat[]
   matchSignOffs   MatchSignOff[]
   matchGrants     MatchGrant[]
+  matchJoinCodes  MatchJoinCode[]
   raisedFlags     MatchFlag[]      @relation("MatchFlagRaisedBy")
   decidedFlags    MatchFlag[]      @relation("MatchFlagDecidedBy")
 }
@@ -792,14 +793,18 @@ model MatchJoinCode {
   fixture        Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
   teamId         String
   team           Team         @relation(fields: [organisationId, teamId], references: [organisationId, id], onDelete: Cascade)
-  /// SHA-256. The code itself is shown once and kept nowhere.
+  /// HMAC-SHA-256 with a key of the server. The code itself is shown once and kept nowhere.
   codeHash       String       @unique
+  /// It ends when they may no longer make one for the team.
+  createdById    String?
+  createdBy      User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
   createdAt      DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
 
   @@unique([organisationId, id])
   @@unique([fixtureId, teamId])
   @@index([organisationId, teamId])
+  @@index([createdById])
 }
 
 /// Somebody who joined with a code. Nobody has two in a match, so nobody signs for both teams.

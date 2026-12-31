@@ -8,7 +8,7 @@ import { Role } from '@ss/db';
 import { normaliseEmail } from '../auth/email';
 import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
 import { canGrantRole } from './role-grants';
-import { hasTeamRole } from './team-access';
+import { codeAccessOf, hasTeamRole } from './team-access';
 
 export interface MemberView {
   userId: string;
@@ -25,7 +25,11 @@ const TEAM_NOT_FOUND = 'teams.notFound';
 /**
  * Takes the organisation's row lock until the transaction ends. Whatever changes the roles or
  * links of members does this first, so that two owners cannot remove each other at once and no
- * link is made for a role that is being removed.
+ * link is made for a role that is being removed. So does whatever writes or deletes match codes
+ * and what they gave, since those end with a role or a link.
+ *
+ * Lock order: the organisation, then the divisions by id, then the fixture. A transaction that
+ * needs this lock takes it before any of the others.
  */
 export async function lockMembers(tx: TenantTx, orgId: string): Promise<void> {
   await tx.organisation.update({ where: { id: orgId }, data: { updatedAt: new Date() } });
@@ -51,6 +55,25 @@ export async function linkableTeams(
     throw new BadRequestException({ message: 'teams.archived' });
   }
   return wanted;
+}
+
+/**
+ * Ends what somebody could undo the removal of a role or a link with. Call it under `lockMembers`,
+ * once the roles and links are as they will be.
+ *
+ * - The match codes that they made for teams they may make none for any more. Whoever else has
+ *   joined with one stays in, so that a match that is being recorded goes on.
+ * - What codes gave them: for the `unlinked` teams, or everywhere once they have no role here.
+ */
+async function endCodes(tx: TenantTx, userId: string, unlinked: string[]): Promise<void> {
+  const access = await codeAccessOf(tx, userId);
+  if (!access.all) {
+    const teamId = { notIn: [...access.teamIds] };
+    await tx.matchJoinCode.deleteMany({ where: { createdById: userId, teamId } });
+  }
+  const isMember = (await tx.membership.count({ where: { userId } })) > 0;
+  const teamId = isMember ? { in: unlinked } : undefined;
+  await tx.matchGrant.deleteMany({ where: { userId, teamId } });
 }
 
 @Injectable()
@@ -107,7 +130,7 @@ export class MembersService {
 
   /**
    * Replaces the teams a member is linked to. Only a team role can have any. The other teams
-   * also leave the member's open invitations, which would link them again.
+   * also leave the member's open invitations, which would link them again: see `endCodes` too.
    */
   async setTeams(ctx: ClubCtx, userId: string, teamIds: readonly string[]): Promise<MemberView> {
     try {
@@ -129,6 +152,11 @@ export class MembersService {
             .filter((teamId) => !linked.has(teamId))
             .map((teamId) => ({ organisationId: ctx.orgId, teamId, userId })),
         });
+        await endCodes(
+          tx,
+          userId,
+          [...linked].filter((teamId) => !wanted.includes(teamId)),
+        );
         let invitationsChanged = 0;
         const open = await tx.invitation.findMany({
           where: openInvitations,
@@ -161,7 +189,7 @@ export class MembersService {
   /**
    * Takes one role away. With the last team role go the links, with the last role the
    * membership. Every open invitation of the member goes too, whatever its role: with one they
-   * kept, or sent to themselves, they could undo the removal.
+   * kept, or sent to themselves, they could undo the removal. For match codes see `endCodes`.
    */
   async removeRole(ctx: ClubCtx, userId: string, name: string): Promise<void> {
     const role = Object.values(Role).find((r) => r === name);
@@ -176,9 +204,16 @@ export class MembersService {
         throw new ConflictException({ message: 'members.lastOwner' });
       }
       await tx.membership.deleteMany({ where: { userId, role } });
+      let unlinked: string[] = [];
       if (!hasTeamRole(roles.filter((r) => r !== role))) {
+        const links = await tx.teamAssignment.findMany({
+          where: { userId },
+          select: { teamId: true },
+        });
+        unlinked = links.map((l) => l.teamId);
         await tx.teamAssignment.deleteMany({ where: { userId } });
       }
+      await endCodes(tx, userId, unlinked);
       const cancelled = await tx.invitation.deleteMany({ where: openInvitations });
       await audit(tx, ctx, 'member.removeRole', 'User', userId, {
         role,
