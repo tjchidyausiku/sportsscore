@@ -19,6 +19,20 @@ This repository is a pnpm + Turborepo TypeScript monorepo:
 | `packages/sdk`     | Typed API client                                             |
 | `packages/scoring` | Offline scoring for the mobile app: store, projection, sync  |
 
+## Two-team recording
+
+In a match, each team can record its own side on its own phone: its lineup, goals and cards. One
+phone, usually the home team's, runs the clock. Each phone shows what the other one recorded, and
+keeps working without a signal. A team can say that an entry of the other one is wrong. After the
+match the referee (if the competition asks for it) and then both teams sign the same record. Until
+then the result is shown as provisional, and it already counts in the table. If somebody does not
+sign, the league can confirm the result with a reason.
+
+It works in the API, on the website and in the app. The whole match is tested against the real API
+without a screen (`pnpm --filter @ss/mobile e2e:dry-run`), and there is a flow that plays it in the
+app. It has not been tried at a real match yet.
+[For organisers: a match with two teams](docs/two-team-matches.md) says how it runs.
+
 ## Getting started
 
 See [docs/local-setup.md](docs/local-setup.md) for the full first run
@@ -26,6 +40,8 @@ See [docs/local-setup.md](docs/local-setup.md) for the full first run
 
 ## Docs
 
+- [A match with two teams](docs/two-team-matches.md): for organisers, from the
+  appointment of the referee to the confirmed result.
 - [Tenancy rules](docs/architecture/tenancy.md): read before adding a model or
   an org-scoped route.
 - [Product and technical design](docs/superpowers/specs/2026-12-21-sports-saas-design.md)
