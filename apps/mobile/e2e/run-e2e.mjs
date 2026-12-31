@@ -132,10 +132,20 @@ async function checkPorts() {
   }
 }
 
-/** On the terminal and in the play log. */
+let isLogged = true;
+/**
+ * On the terminal and in the play log. That log is only for reading later: without it, the run
+ * goes on, and still puts everything back at its end.
+ */
 function show(text) {
   process.stdout.write(text);
-  appendFileSync(PLAY, text);
+  if (!isLogged) return;
+  try {
+    appendFileSync(PLAY, text);
+  } catch (err) {
+    isLogged = false;
+    console.error(`the play log ends here, as it could not be written: ${err.message}`);
+  }
 }
 /** A line of our own, with the time: Maestro's steps have none. */
 const mark = (text) => show(`[${new Date().toTimeString().slice(0, 8)}] ${text}\n`);
