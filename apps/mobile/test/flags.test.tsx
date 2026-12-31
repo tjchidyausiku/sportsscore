@@ -200,7 +200,7 @@ describe('something is missing', () => {
     await press('Goal');
     await press('Tell CAPS');
     await advance(700);
-    await press('Take the flag back');
+    await press("Take the flag back: Goal, 13'");
     expect(flags(server)).toMatchObject([{ outcome: 'withdrawn' }]);
     expect(text(/something is missing/)).toBeNull();
   });
@@ -284,7 +284,7 @@ describe('the team that is told', () => {
     expect(said.mock.calls.join()).not.toMatch(/says/);
   });
 
-  it('a flag never disables or moves a button to record', async () => {
+  it('a flag never disables a button to record', async () => {
     const { theirs } = await twoTeams(running(), []);
     theirs([{ kind: 'flag', side: 'away', missing: { type: 'goal', period: 1, clockMs: 0 } }]);
     await news();

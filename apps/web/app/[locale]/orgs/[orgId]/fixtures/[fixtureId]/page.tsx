@@ -4,6 +4,7 @@ import { ActionButton } from '@/components/ActionButton';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { FieldsForm } from '@/components/FieldsForm';
 import { MatchActionButton } from '@/components/MatchActionButton';
+import { MatchFlags } from '@/components/MatchFlags';
 import { ResultForm } from '@/components/ResultForm';
 import { Timeline } from '@/components/site/Timeline';
 import { serverApi } from '@/lib/api';
@@ -12,12 +13,20 @@ import { acceptsResult, statusActions } from '@/lib/fixture-controls';
 import { orLogin, orMissing } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
 import { matchEvents } from '@/lib/match-events';
+import { matchFlags } from '@/lib/match-flags';
 import { recordersOf } from '@/lib/match-guard';
 import { scorerText } from '@/lib/scorer-text';
 import { seenResult } from '@/lib/seen-result';
 import { teamLabels } from '@/lib/team-names';
 import { canEnterResults, canManage, canSeeScoring, loadOrg } from '@/lib/workspace';
-import { abandonMatch, changeStatus, clearResult, rescheduleFixture, saveResult } from '../actions';
+import {
+  abandonMatch,
+  changeStatus,
+  clearResult,
+  decideFlag,
+  rescheduleFixture,
+  saveResult,
+} from '../actions';
 
 export default async function FixturePage({
   params,
@@ -187,6 +196,16 @@ export default async function FixturePage({
             <p className="text-slate-600">{t('fixtures.noEvents')}</p>
           )}
         </section>
+      )}
+      {scoring && scoring.state.flags.length > 0 && (
+        <MatchFlags
+          locale={locale}
+          flags={matchFlags(scoring, { home, away }, org.timezone, t)}
+          decide={
+            manage ? (flagId) => decideFlag.bind(null, locale, org.id, fixture.id, flagId) : null
+          }
+          t={t}
+        />
       )}
       {scoring && (
         <section aria-labelledby="sign-offs" className="flex max-w-2xl flex-col gap-3">

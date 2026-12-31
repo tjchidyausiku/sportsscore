@@ -47,6 +47,7 @@ export function MissingEntries(props: { view: MatchView; words: Words; isMoving:
       <Button
         kind="secondary"
         label={t('mobile.flag.takeBack')}
+        accessibilityLabel={t('mobile.flag.takeBackThis', { action: words.missing(missing) })}
         onPress={() => {
           if (!isMoving()) void save({ kind: 'withdrawFlag', flagOpId: opId });
         }}

@@ -7,6 +7,7 @@ import { serverApi } from '@/lib/api';
 import {
   attempt,
   attemptWith,
+  blankToNull,
   changedOrNull,
   changedValue,
   invalid,
@@ -87,6 +88,43 @@ export async function abandonMatch(
   return changeAndShow([locale, orgId, fixtureId], 'abandon', readForm(form), (api, expected) =>
     api.fixtures.update(orgId, fixtureId, { status: 'ABANDONED' }, expected),
   );
+}
+
+/**
+ * Settles what two teams disagree about. What was missing is the action and the time of the flag
+ * as it is stored; the form only says who did it.
+ */
+export async function decideFlag(
+  locale: string,
+  orgId: string,
+  fixtureId: string,
+  flagId: string,
+  _prev: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const lang = langOf(locale);
+  const values = readForm(form);
+  const outcome = oneOf(values.outcome, ['upheld', 'dismissed'] as const);
+  if (!outcome) return invalid(values);
+  const failed = await attempt(lang, values, async () => {
+    const api = await serverApi({ canSetCookies: true });
+    const { fixture, state } = await api.scoring.pack(orgId, fixtureId);
+    const flag = state.flags.find(({ id }) => id === flagId);
+    const event = outcome === 'upheld' &&
+      flag?.missing && {
+        ...flag.missing,
+        teamId: fixture[flag.bySide === 'home' ? 'away' : 'home'].id,
+        playerId: blankToNull(values.playerId),
+        secondaryPlayerId: blankToNull(values.secondaryPlayerId),
+        position: blankToNull(values.position),
+      };
+    return api.scoring.decideFlag(orgId, fixtureId, flagId, {
+      outcome,
+      ...(event ? { event } : {}),
+    });
+  });
+  if (failed) return failed;
+  redirect(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}`);
 }
 
 /** Every other status move. Abandoning ends a match that a phone may be scoring: `abandonMatch`. */
