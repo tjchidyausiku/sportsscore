@@ -250,6 +250,8 @@ describe('Scoring: the shared record and its signatures', () => {
     clock({ period: 2, running: false, periodEnded: true, elapsedMs: HALF }),
     op('finish'),
   ];
+  /** The same, logged some minutes ago, and not sent then. */
+  const ago = (ops: Op[], minutes = 1) => ops.map((o) => ({ ...o, at: o.at - minutes * 60_000 }));
   /** Played and ended; the away side has sent `away`. It is 1-0 without a goal in that. */
   async function finished(
     away: (m: Match) => Op[] = (m) => [lineup(m, 'away')],
@@ -548,7 +550,7 @@ describe('Scoring: the shared record and its signatures', () => {
     it('is said for each side, before the other phone has finished the match, and stays', async () => {
       const m = await mkMatch();
       // The home phone has no signal, and sends this later.
-      const played = homeOps(m);
+      const played = ago(homeOps(m));
       // A team may have nothing to record: it gets its side with it.
       const first = await theirs(m, [done('away')]);
       expect(outcomes(first)).toEqual(['applied']);
@@ -610,8 +612,8 @@ describe('Scoring: the shared record and its signatures', () => {
 
     it('ends when another period starts after it was said', async () => {
       const m = await mkMatch();
-      const played = homeOps(m).slice(0, -1);
-      await theirs(m, [done('away')]);
+      const played = ago(homeOps(m).slice(0, -1), 2);
+      await theirs(m, ago([done('away')]));
       // The home phone was offline: its two halves were over when the away team said so.
       expect(doneOf((await ours(m, played)).state)).toEqual(['away']);
       expect(doneOf((await ours(m, [done('home')])).state)).toEqual(['home', 'away']);
@@ -893,7 +895,7 @@ describe('Scoring: the shared record and its signatures', () => {
     it('what is no change of the record leaves them', async () => {
       const m = await mkMatch();
       const entry = goal(m, 'away');
-      const played = homeOps(m);
+      const played = ago(homeOps(m));
       await theirs(m, [lineup(m, 'away'), entry, done('away')]);
       const flags = [flagOn(entry.opId, 'home')];
       const { state } = await ours(m, [...played, done('home'), ...flags]);

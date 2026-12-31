@@ -346,8 +346,13 @@ describe('Live scores', () => {
       const [ours, theirs] = phones as [(typeof phones)[0], (typeof phones)[0]];
       const lineup = (teamId: string) =>
         op('lineup', { teamId, entries: [{ playerId: seed.playerId, starter: true }] });
+      // The home phone had no signal while it played.
+      const at = Date.now() - 60_000;
+      const played = [lineup(seed.homeId), clock(), goal(), op('finish')].map((o) => ({
+        ...o,
+        at,
+      }));
       await theirs.send([op('done', { side: 'away' })]);
-      const played = [lineup(seed.homeId), clock(), goal(), op('finish')];
       await ours.send([...played, op('done', { side: 'home' })]);
 
       // The page is opened after full time.
