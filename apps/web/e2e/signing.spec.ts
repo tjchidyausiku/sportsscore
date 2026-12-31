@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { SideKey } from '@ss/sdk';
-import { login } from './helpers';
+import { login, siteAddress } from './helpers';
+import { picture, publish, withoutScripts } from './site-helpers';
 import { twoTeams } from './two-teams';
 
 const REASON = 'The away team left before signing';
@@ -129,4 +130,57 @@ test('a team scorer sees who signed, but confirms nothing and has no waiting lis
   await expect(nav(page).getByRole('link', { name: 'Results to confirm' })).toHaveCount(0);
   await page.goto(match.waiting);
   await expect(page).toHaveURL(`/en/orgs/${match.org.id}`);
+});
+
+test('fans read that a result is provisional, until both teams have signed it', async ({
+  browser,
+}) => {
+  const match = await finished('fans');
+  await publish(match.owner, match.org);
+  const at = (path: string) => siteAddress(match.org.slug, path);
+  await withoutScripts(browser, async (page) => {
+    const main = page.getByRole('main');
+    /** Reads the page again until it says so: its answers are kept for a moment. */
+    const says = (path: string, text: string | RegExp) =>
+      expect
+        .poll(
+          async () => {
+            await page.goto(at(path));
+            return page.locator('body').innerText();
+          },
+          { timeout: 30_000 },
+        )
+        .toMatch(text);
+    const matchPage = `/matches/${match.fixture.id}`;
+    const NOTE = 'Includes provisional results';
+
+    await says(matchPage, /Full time · Provisional/);
+    await expect(main).toContainText('Provisional: the result still has to be confirmed.');
+    await picture(page, 'match-provisional');
+    await says('/results', /Provisional/);
+    await expect(main.getByText('Full time, Provisional')).toBeVisible();
+    await picture(page, 'results-provisional');
+    await says('/tables', NOTE);
+    await picture(page, 'table-provisional');
+    await says('/embed/scoreboard', /Full time · Provisional/);
+    await says('/embed/table', NOTE);
+    // Nor what it waits for, or who is asked.
+    for (const path of [matchPage, '/results', '/tables', '/embed/scoreboard']) {
+      const html = await (await page.goto(at(path)))!.text();
+      expect(html).not.toMatch(/Home Scorer|Away Scorer|has not signed|recordHash/);
+    }
+
+    await match.sign('home');
+    await match.sign('away');
+    await says(matchPage, /Full time · Confirmed/);
+    await expect(main).not.toContainText('Provisional');
+    await says('/embed/scoreboard', /Full time · Confirmed/);
+    for (const path of ['/results', '/tables', '/embed/table']) {
+      await expect
+        .poll(async () => (await page.goto(at(path)))!.text(), { timeout: 30_000 })
+        .not.toMatch(/provisional/i);
+      await expect(page.locator('body')).not.toContainText('Confirmed');
+      await expect(page.locator('body')).toContainText(match.teams.home.name);
+    }
+  });
 });

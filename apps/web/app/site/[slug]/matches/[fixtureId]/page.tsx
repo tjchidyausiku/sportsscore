@@ -1,5 +1,5 @@
 import type { Translator } from '@ss/i18n';
-import type { PublicMatch, PublicTeamRef } from '@ss/sdk';
+import { verificationOf, type PublicMatch, type PublicTeamRef } from '@ss/sdk';
 import type { Metadata } from 'next';
 import { Crest } from '@/components/site/Crest';
 import { FixtureList } from '@/components/site/FixtureList';
@@ -116,7 +116,8 @@ export default async function MatchPage({ params }: { params: Params }) {
             {' · '}
             {t('fixtures.round', { number: match.round })}
           </p>
-          <MatchStatus fixture={match} t={t} />
+          <MatchStatus fixture={match} detailed t={t} />
+          {verificationOf(match) === 'provisional' && <p>{t('public.provisionalHint')}</p>}
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 sm:gap-8">
           {side(match.home, names.home)}

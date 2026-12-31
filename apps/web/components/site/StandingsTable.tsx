@@ -131,7 +131,20 @@ export function StandingsTable({
       </tbody>
     </table>
   );
-  if (compact) return table;
+  // Not in an answer from before the field was added.
+  const note = standings.includesProvisional ? (
+    <p className={`text-xs text-slate-600 ${compact ? 'mt-2' : ''}`}>
+      {t('public.includesProvisional')}
+    </p>
+  ) : null;
+  if (compact) {
+    return (
+      <>
+        {table}
+        {note}
+      </>
+    );
+  }
   return (
     <>
       {/* Focusable, so that a keyboard can scroll it. Relative, or the hidden column
@@ -142,6 +155,7 @@ export function StandingsTable({
       <p aria-hidden="true" className="text-xs text-slate-600">
         {columns.map((column) => `${column.key}: ${t(column.labelKey)}`).join(' · ')}
       </p>
+      {note}
     </>
   );
 }

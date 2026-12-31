@@ -13,6 +13,7 @@ export function FixtureList({
   timezone,
   locale,
   site,
+  detailed,
   t,
 }: {
   fixtures: PublicFixture[];
@@ -20,6 +21,8 @@ export function FixtureList({
   locale: Locale;
   /** In a widget: the site's address without a final slash. Matches then open there, in a new tab. */
   site?: string;
+  /** It is the whole widget for one match: see `MatchStatus`. */
+  detailed?: boolean;
   t: Translator;
 }) {
   const names = teamLabels(
@@ -54,7 +57,7 @@ export function FixtureList({
               <time dateTime={fixture.kickoffAt}>
                 {dates.day(fixture.kickoffAt)} · {dates.time(fixture.kickoffAt)}
               </time>
-              <MatchStatus fixture={fixture} t={t} />
+              <MatchStatus fixture={fixture} detailed={detailed} t={t} />
             </div>
             {side(home, score?.home, score?.away)}
             {side(away, score?.away, score?.home)}

@@ -106,6 +106,7 @@ function content(data: WidgetData): ReactNode {
         timezone={timezone}
         locale={locale}
         site={siteUrl(slug, '')}
+        detailed={data.widget === 'scoreboard'}
         t={t}
       />
       {hint}

@@ -1,8 +1,10 @@
 import { clockWords, type Translator } from '@ss/i18n';
-import type { PublicFixture } from '@ss/sdk';
+import { verificationOf, type PublicFixture } from '@ss/sdk';
 import { sportOf } from '@/lib/sports';
 
-type Match = Pick<PublicFixture, 'status' | 'kickoffAt' | 'sport' | 'live'>;
+type Match = Pick<PublicFixture, 'status' | 'kickoffAt' | 'sport' | 'live' | 'verification'>;
+
+const NEUTRAL = 'bg-slate-200 text-slate-800';
 
 /**
  * "Live, 2nd half", or "Live" while nobody keeps the clock. Never the minute, nor that the
@@ -20,7 +22,7 @@ function note(match: Match, t: Translator): { text: string; className: string } 
   if (status === 'COMPLETED') return null;
   if (status === 'SCHEDULED') {
     if (Date.parse(kickoffAt) > Date.now()) return null;
-    return { text: t('public.awaitingResult'), className: 'bg-slate-200 text-slate-800' };
+    return { text: t('public.awaitingResult'), className: NEUTRAL };
   }
   if (status === 'LIVE') return { text: liveText(match, t), className: 'bg-red-700 text-white' };
   const className = {
@@ -31,12 +33,35 @@ function note(match: Match, t: Translator): { text: string; className: string } 
   return { text: t(`fixtures.status.${status}`), className };
 }
 
-export function MatchStatus({ fixture, t }: { fixture: Match; t: Translator }) {
+/**
+ * `detailed`: the match stands alone, so a finished one also says that its result is confirmed.
+ * A list says only what may still change.
+ */
+export function MatchStatus({
+  fixture,
+  detailed = false,
+  t,
+}: {
+  fixture: Match;
+  detailed?: boolean;
+  t: Translator;
+}) {
+  const look = 'rounded px-2 py-0.5 text-xs font-semibold';
+  if (fixture.status === 'COMPLETED') {
+    const verification = verificationOf(fixture);
+    if (!verification || (!detailed && verification === 'confirmed')) return null;
+    return (
+      <span className={`${look} ${NEUTRAL}`}>
+        {detailed ? (
+          `${t('public.fullTime')} · `
+        ) : (
+          <span className="sr-only">{`${t('public.fullTime')}, `}</span>
+        )}
+        {t(`public.${verification}`)}
+      </span>
+    );
+  }
   const badge = note(fixture, t);
   if (!badge) return null;
-  return (
-    <span className={`rounded px-2 py-0.5 text-xs font-semibold ${badge.className}`}>
-      {badge.text}
-    </span>
-  );
+  return <span className={`${look} ${badge.className}`}>{badge.text}</span>;
 }
