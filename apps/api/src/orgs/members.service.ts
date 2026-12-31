@@ -7,7 +7,7 @@ import {
 import { Role } from '@ss/db';
 import { normaliseEmail } from '../auth/email';
 import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
-import { canGrantRole } from './role-grants';
+import { canGrantRole, SCORING_ROLES } from './role-grants';
 import { codeAccessOf, hasTeamRole } from './team-access';
 
 export interface MemberView {
@@ -63,16 +63,16 @@ export async function linkableTeams(
  *
  * - The match codes that they made for teams they may make none for any more. Whoever else has
  *   joined with one stays in, so that a match that is being recorded goes on.
- * - What codes gave them: for the `unlinked` teams, or everywhere once they have no role here.
+ * - What codes gave them: for the `unlinked` teams, or in every match here (`'all'`) once they lose
+ *   a role that records, or their last one. Taking such a role away takes recording away.
  */
-async function endCodes(tx: TenantTx, userId: string, unlinked: string[]): Promise<void> {
+async function endCodes(tx: TenantTx, userId: string, unlinked: string[] | 'all'): Promise<void> {
   const access = await codeAccessOf(tx, userId);
   if (!access.all) {
     const teamId = { notIn: [...access.teamIds] };
     await tx.matchJoinCode.deleteMany({ where: { createdById: userId, teamId } });
   }
-  const isMember = (await tx.membership.count({ where: { userId } })) > 0;
-  const teamId = isMember ? { in: unlinked } : undefined;
+  const teamId = unlinked === 'all' ? undefined : { in: unlinked };
   await tx.matchGrant.deleteMany({ where: { userId, teamId } });
 }
 
@@ -204,16 +204,10 @@ export class MembersService {
         throw new ConflictException({ message: 'members.lastOwner' });
       }
       await tx.membership.deleteMany({ where: { userId, role } });
-      let unlinked: string[] = [];
-      if (!hasTeamRole(roles.filter((r) => r !== role))) {
-        const links = await tx.teamAssignment.findMany({
-          where: { userId },
-          select: { teamId: true },
-        });
-        unlinked = links.map((l) => l.teamId);
-        await tx.teamAssignment.deleteMany({ where: { userId } });
-      }
-      await endCodes(tx, userId, unlinked);
+      const left = roles.filter((r) => r !== role);
+      if (!hasTeamRole(left)) await tx.teamAssignment.deleteMany({ where: { userId } });
+      const recorded = (SCORING_ROLES as readonly Role[]).includes(role);
+      await endCodes(tx, userId, recorded || left.length === 0 ? 'all' : []);
       const cancelled = await tx.invitation.deleteMany({ where: openInvitations });
       await audit(tx, ctx, 'member.removeRole', 'User', userId, {
         role,

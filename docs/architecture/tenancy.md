@@ -152,7 +152,9 @@ one match. Using it stores a `MatchGrant`. `apps/api/src/scoring/join.service.ts
 - **A removal ends them** (`endCodes` in `members.service.ts`, in the transaction of the removal). When
   somebody may no longer make codes for a team, by a role or a link that went, the codes that they
   made for it (`createdById`) are deleted. Their own grants go for each team that they are unlinked
-  from, and all of them in the organisation with their last role. Other people who joined with such
+  from. All of them in the organisation go with any role in `SCORING_ROLES`, also when the person
+  stays a member by another role, and with the last role: taking a recording role away takes
+  recording away. Links that still stand are not touched, and losing any other role ends nothing. Other people who joined with such
   a code stay in, so that a manager's exit does not stop a match that is being recorded: an admin
   can end their access on the page of the match.
 - **Nobody acts for both teams.** One grant per person and match (unique in the database), and none

@@ -618,6 +618,40 @@ describe('Match codes for stand-in scorers', () => {
       await call(second, '', colleague).expect(200);
     });
 
+    it.each(['SCORER', 'LEAGUE_ADMIN', 'TEAM_SCORER'] as const)(
+      'an access from before does not outlive the role %s, also for who stays a member',
+      async (role) => {
+        const [m, second] = [await mkMatch(), await mkMatch()];
+        const u = await standIn(m, 'home');
+        await join(u, { code: await codeOf(second, 'away') }).expect(200);
+        await give(u, role, 'FAN');
+        await removeRole(u, role);
+        for (const match of [m, second]) {
+          await call(match, '', u).expect(403);
+          expect(await grantsOf(match)).toEqual([]);
+        }
+      },
+    );
+
+    it('a link that still stands is not touched by it', async () => {
+      const m = await mkMatch();
+      const u = await member('TEAM_SCORER', 'SCORER');
+      await link(u, m.homeId);
+      await removeRole(u, 'SCORER');
+      expect(await packOf(m, u)).toMatchObject({ teamSides: ['home'], byCode: false });
+    });
+
+    it.each(['FAN', 'PLAYER', 'REFEREE'] as const)(
+      'the role %s allows no recording, so losing it ends nothing',
+      async (role) => {
+        const m = await mkMatch();
+        const u = await standIn(m, 'home');
+        await give(u, role, 'TEAM_SCORER');
+        await removeRole(u, role);
+        expect(await packOf(m, u)).toMatchObject({ teamSides: ['home'], byCode: true });
+      },
+    );
+
     it('unlinking a team ends the codes made for that team only', async () => {
       const m = await mkMatch();
       const u = await manager(m.homeId, m.awayId);
