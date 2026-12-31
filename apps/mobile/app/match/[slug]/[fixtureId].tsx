@@ -14,7 +14,7 @@ import { Scoreboard } from '@/fan/Scoreboard';
 import { standIn, staleSince, useSite } from '@/fan/SitePage';
 import { Timeline } from '@/fan/Timeline';
 import { useCached } from '@/fan/useCached';
-import { isDue, useLive, useNewest } from '@/fan/useLive';
+import { isDue, isProvisional, useLive, useNewest } from '@/fan/useLive';
 import { useNow } from '@/fan/useNow';
 import { usePull } from '@/fan/usePull';
 import { useScoreNews } from '@/fan/useScoreNews';
@@ -38,7 +38,8 @@ export default function MatchPage() {
   );
   const newest = useNewest();
   const known: Known | null = match.data && newest(match.data);
-  useLive(slug ?? '', known && isDue(known.fixture, now) ? [id] : []);
+  const isWatched = known !== null && (isProvisional(known.fixture) || isDue(known.fixture, now));
+  useLive(slug ?? '', isWatched ? [id] : []);
   useScoreNews(known && known.fixture);
   const pull = usePull(match.loading, () => {
     site.refresh();

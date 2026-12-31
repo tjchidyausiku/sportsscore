@@ -8,7 +8,7 @@ import { openFanCache } from './cache';
 import { createFanData, type FanData, type How } from './data';
 import { createFanDevice, type FanDevice } from './device';
 import { openFollows, type FollowStore } from './follows';
-import { keys, MANY } from './keys';
+import { keys, MANY, type ListView } from './keys';
 import { createLiveHub, type LiveHub } from './live';
 import { cameToFront, wentToBack } from './steady';
 
@@ -185,19 +185,42 @@ export async function openFan({ db, kv, baseUrl, projectId }: FanOptions): Promi
   const loadMatch = (slug: string, id: string, how: How): Promise<void> =>
     data.load(keys.match(slug, id), () => api.site(slug).fixture(id), how);
 
+  /** When each match had its turn to be fetched by itself, counted. */
+  const turns = new Map<string, number>();
+  let turn = 0;
+  /** The matches that have waited longest. */
+  function nextOf(ids: string[]): string[] {
+    const waited = [...ids].sort((a, b) => (turns.get(a) ?? 0) - (turns.get(b) ?? 0));
+    const chosen = waited.slice(0, SINGLE);
+    for (const id of chosen) turns.set(id, ++turn);
+    return chosen;
+  }
+
   async function fetchLive(slug: string, ids: string[]): Promise<void> {
+    const isOver = (id: string) => data.known(id)?.fixture.status === 'COMPLETED';
+    // No list has both.
+    await Promise.all([
+      fetchFrom(
+        slug,
+        'upcoming',
+        ids.filter((id) => !isOver(id)),
+      ),
+      fetchFrom(slug, 'results', ids.filter(isOver)),
+    ]);
+  }
+  async function fetchFrom(slug: string, view: ListView, ids: string[]): Promise<void> {
     if (ids.length <= SINGLE) {
       await Promise.all(ids.map((id) => loadMatch(slug, id, 'poll')));
       return;
     }
-    const key = keys.many(slug, 'upcoming');
-    const query = { ...MANY, view: 'upcoming' } as const;
+    const key = keys.many(slug, view);
+    const query = { ...MANY, view };
     await data.load(key, () => api.site(slug).fixtures(query), 'poll');
     const { data: page, failure } = data.entry<{ items: PublicFixture[] }>(key);
     if (failure !== null || !page) return;
-    // Over by now, or too far down the list.
+    // In the other list by now, or too far down this one.
     const others = ids.filter((id) => !page.items.some((item) => item.id === id));
-    await Promise.all(others.slice(0, SINGLE).map((id) => loadMatch(slug, id, 'poll')));
+    await Promise.all(nextOf(others).map((id) => loadMatch(slug, id, 'poll')));
   }
 
   const live = createLiveHub({

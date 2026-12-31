@@ -9,17 +9,24 @@ import type { Watched } from './live';
 const EARLY_MS = 10 * 60_000;
 /** and so long after it when nobody has started it: it may be late, or nobody scores it. */
 const LATE_MS = 3 * 60 * 60_000;
+/**
+ * A list follows a result that is still to be confirmed until so long after the kickoff. Most
+ * are confirmed soon after the match or not for a long time, and in a league that never does it
+ * every list of results would keep a connection open. The page of a match has no such limit.
+ */
+const CONFIRM_MS = 24 * 60 * 60_000;
 /** The API counts a match that is still in play after this as forgotten. */
 export const FORGOTTEN_MS = 24 * 60 * 60_000;
 
-/**
- * Whether a match is in play, or could be at any moment, or is over with a result that is
- * still to be confirmed.
- */
+/** Whether the match is over with a result that is still to be confirmed. */
+export const isProvisional = (fixture: PublicFixture): boolean =>
+  verificationOf(fixture) === 'provisional';
+
+/** Whether a match is in play, or could be at any moment, or may soon be confirmed. */
 export function isDue(fixture: PublicFixture, now: number): boolean {
   const { status, kickoffAt } = fixture;
-  if (verificationOf(fixture) === 'provisional') return true;
   const since = now - Date.parse(kickoffAt);
+  if (isProvisional(fixture)) return since < CONFIRM_MS;
   if (status === 'LIVE') return since < FORGOTTEN_MS;
   return status === 'SCHEDULED' && since >= -EARLY_MS && since < LATE_MS;
 }

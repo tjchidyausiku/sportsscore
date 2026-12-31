@@ -153,7 +153,7 @@ describe('Home', () => {
 
   it('says which results are provisional, and follows them after what is in play', async () => {
     const at = (day: number) => `2026-12-${day}T13:00:00.000Z`;
-    const old = provisional(match('old', 'Ngezi', 'Triangle', at(20)), [2, 2]);
+    const old = provisional(match('old', 'Ngezi', 'Triangle', at(22)), [2, 2]);
     harare.fixtures = [
       old,
       confirmed(match('sure', 'CAPS', 'Herentals', at(19)), [1, 0]),
@@ -170,6 +170,76 @@ describe('Home', () => {
     await act(async () => live.socket().send(message('harare', confirmed(old, [2, 2], 10))));
     expect(card('Ngezi v Triangle')).not.toMatch(/Provisional/);
     expect([...live.socket().watched.keys()]).toEqual(['now', 'soon']);
+  });
+
+  it('fetches many provisional results without the socket, each of them, and nothing else', async () => {
+    const teams = ['A', 'B', 'C', 'D', 'E'];
+    const all = teams.map((x, i) =>
+      match(`p${i}`, `Home ${x}`, `Away ${x}`, `2026-12-23T0${i}:00:00.000Z`),
+    );
+    harare.fixtures = all.map((m) => provisional(m, [1, 0]));
+    await open('/org/harare');
+    await choose('Results');
+    expect(screen.getAllByText('Provisional')).toHaveLength(5);
+    await act(async () => live.socket().status('offline'));
+    network.requests.length = 0;
+    harare.fixtures = all.map((m) => confirmed(m, [1, 0], 10));
+    await later(45_000);
+    expect(cards()).toHaveLength(5);
+    expect(screen.queryAllByText('Provisional')).toHaveLength(0);
+    expect(network.requests.filter((r) => r.path.includes('upcoming'))).toEqual([]);
+  });
+
+  it('each gets its turn when the list of results does not hold them', async () => {
+    const all = Array.from({ length: 5 }, (_, i) =>
+      match(`p${i}`, `Home ${i}`, `Away ${i}`, `2026-12-23T0${i}:00:00.000Z`),
+    );
+    harare.fixtures = all.map((m) => provisional(m, [1, 0]));
+    await open('/org/harare');
+    await choose('Results');
+    await act(async () => live.socket().status('offline'));
+    // The three that go first, the latest, stay as they are.
+    harare.fixtures = all.map((m, i) => (i < 2 ? confirmed : provisional)(m, [1, 0], 10));
+    network.on(LISTS, { status: 200, body: { items: [], nextCursor: null } });
+    network.requests.length = 0;
+    await later(85_000);
+    expect(screen.queryAllByText('Provisional')).toHaveLength(3);
+    // Three a time.
+    expect(network.sent('GET /public/sites/*/fixtures/*').length).toBeLessThanOrEqual(3 * 4);
+  });
+
+  it('a list follows a provisional result until 24 hours after its kickoff', async () => {
+    const day = provisional(match('day', 'Ngezi', 'Triangle', '2026-12-22T12:10:00.000Z'), [2, 2]);
+    const past = provisional(match('past', 'CAPS', 'Triangle', '2026-12-22T11:00:00.000Z'), [1, 0]);
+    harare.fixtures = [day, past];
+    await open('/org/harare');
+    await choose('Results');
+    expect(screen.getAllByText('Provisional')).toHaveLength(2);
+    expect([...live.socket().watched.keys()]).toEqual(['day']);
+    await later(11 * 60_000);
+    expect(live.open()).toHaveLength(0);
+    network.requests.length = 0;
+    await later(2 * 60_000);
+    expect(network.requests).toEqual([]);
+    // The page of the match goes on.
+    await press(/^Ngezi v Triangle/);
+    expect([...live.socket().watched.keys()]).toEqual(['day']);
+  });
+
+  it('results that nobody confirms do not take the place of a match to come', async () => {
+    const at = '2026-12-20T13:00:00.000Z';
+    const stuck = Array.from({ length: 10 }, (_, i) =>
+      provisional(match(`s${i}`, `Home ${i}`, `Away ${i}`, at), [1, 0]),
+    );
+    harare.fixtures = [...stuck, NEXT];
+    const ids = harare.fixtures.map(({ id }) => id);
+    await following(
+      ...ids.map((targetId) => ({ slug: 'harare', kind: 'FIXTURE' as const, targetId })),
+    );
+    await open('/');
+    // Nothing was known of any of them the first time, so the first ten were asked for.
+    await leaveAndReturn(5 * 60_000);
+    expect(cards().map((label) => label.split(',')[0])).toContain('Dynamos v Ngezi');
   });
 
   it('asks again for a followed match whose result is provisional', async () => {
