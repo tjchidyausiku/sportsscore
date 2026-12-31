@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { localDateTimeToUtc, localParts } from '@ss/core';
 import type {
   FixtureStatus,
+  OfficialRole,
   ResultSource,
   SeatKind,
   SignOffMethod,
@@ -19,6 +20,8 @@ import {
 import { toEventView, type EventView } from '../matches/events.service';
 import { isStale, MatchStateService, type Score } from '../matches/match-state.service';
 import { ResultRenewalService } from '../matches/result-renewal.service';
+import { needsReferee } from '../matches/verification';
+import { readAppointments } from '../officials/appointments.service';
 import { teamAccessOf } from '../orgs/team-access';
 import type { ScoringFixturesQuery } from './dto';
 import { readFlags, type MatchFlag } from './flags.service';
@@ -68,10 +71,17 @@ export interface SignOff {
   method: SignOffMethod;
   /** As it was then. It may be empty. */
   name: string;
-  /** Null for a typed name, and when the account is gone. */
+  /**
+   * Of the referee in a match of two teams: on whose phone the name was typed. Null for a name
+   * typed on the one phone of a match, and when the account is gone.
+   */
   userId: string | null;
   /** Why an admin confirmed the result. */
   reason: string | null;
+  /** Of the referee: who was appointed then. Another name than that is a stand-in's. */
+  appointedName: string | null;
+  /** Of the referee: the team on whose phone it was typed. Null for a league scorer's. */
+  side: SideKey | null;
   signedAt: Date;
 }
 
@@ -103,6 +113,11 @@ export interface ScoringState {
   recordHash: string | null;
   /** How far the result is agreed to. */
   verification: Verification | null;
+  /**
+   * The referee has to sign, before the teams do. As the competition says, until the match has
+   * its result. A result that an admin typed needs nobody.
+   */
+  refereeMustSign: boolean;
   seats: Seat[];
   /** The phone that runs the clock. */
   clockPhone: { deviceId: string; name: string } | null;
@@ -128,6 +143,10 @@ export interface ScoringPack {
   mySides: SideKey[];
   /** Those of a team that the user is linked to: it gets its side back from whoever covers. */
   teamSides: SideKey[];
+  /** An admin or a neutral scorer, who may act for every team, and type the sign-offs. */
+  everyTeam: boolean;
+  /** Who was appointed, by name only, the referee first. */
+  officials: { role: OfficialRole; name: string }[];
   state: ScoringState;
 }
 
@@ -191,6 +210,7 @@ export class PackService {
       const state = await this.readState(tx, fixtureId);
       const { seasonId, home, away } = fixture as ScoringFixture;
       const { lineups, events } = state;
+      const appointments = await readAppointments(tx, fixtureId);
       const squad = (side: SideKey, teamId: string) =>
         this.players(tx, seasonId, teamId, lineups[side], events, full.has(side));
       return {
@@ -202,6 +222,8 @@ export class PackService {
         },
         mySides,
         teamSides: teamSidesOf(rights),
+        everyTeam: rights.all,
+        officials: appointments.map(({ role, name }) => ({ role, name })),
         state,
       };
     });
@@ -339,7 +361,11 @@ export class PackService {
     const fixture = await readFixtureView(tx, fixtureId);
     const agreed = await tx.fixture.findUnique({
       where: { id: fixtureId },
-      select: { verification: true },
+      select: { verification: true, refereeMustSign: true },
+    });
+    const refereeMustSign = await needsReferee(tx, {
+      ...fixture,
+      refereeMustSign: agreed?.refereeMustSign ?? null,
     });
     const state = await tx.matchState.findUnique({ where: { fixtureId } });
     // Matches scored before states were kept have events, but no state until their next change.
@@ -359,6 +385,8 @@ export class PackService {
         name: true,
         userId: true,
         reason: true,
+        appointedName: true,
+        side: true,
         signedAt: true,
       },
       orderBy: { role: 'asc' },
@@ -402,9 +430,10 @@ export class PackService {
       resultProblem: state?.resultProblem ?? null,
       recordHash: hashOfMatch({
         fixture: { ...fixture, homeTeamId: fixture.home.id, awayTeamId: fixture.away.id },
-        ...{ state, lineups, events },
+        ...{ refereeMustSign, signOffs, state, lineups, events },
       }),
       verification: agreed?.verification ?? null,
+      refereeMustSign,
       seats,
       clockPhone,
       twoTeam: state?.twoTeam ?? false,

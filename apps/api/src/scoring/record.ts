@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Fixture, LineupEntry, MatchEvent, MatchState } from '@ss/db';
+import type { Fixture, LineupEntry, MatchEvent, MatchSignOff, MatchState } from '@ss/db';
 import type { SideKey } from './seats';
 
 /** One player of a lineup. */
@@ -34,8 +34,11 @@ export interface MatchRecord {
   entries: readonly RecordEntry[];
   /** How many were played: with extra time, the minutes are others. Null without a clock. */
   periods: number | null;
-  /** The referee's sign-off. */
-  referee: { name: string } | null;
+  /**
+   * The referee's sign-off: the name as typed, who was appointed then, and the team on whose
+   * phone it was typed. So the teams sign it too.
+   */
+  referee: { name: string; appointed: string | null; team: SideKey | null } | null;
 }
 
 /** Raise it when the form changes: an old signature then no longer fits. */
@@ -78,6 +81,9 @@ interface Match {
     Fixture,
     'homeTeamId' | 'awayTeamId' | 'homeResult' | 'awayResult' | 'status' | 'resultSource'
   >;
+  /** Whether the referee must sign: see `needsReferee`. */
+  refereeMustSign: boolean;
+  signOffs: readonly Pick<MatchSignOff, 'role' | 'name' | 'appointedName' | 'side'>[];
   state: Pick<MatchState, 'twoTeam' | 'resultStale' | 'period'> | null;
   lineups: readonly LineupEntry[];
   /** Voided ones included. */
@@ -85,13 +91,16 @@ interface Match {
 }
 
 /**
- * The hash of a match as it is in the database. Null when there is nothing to sign: only a
- * finished match of two teams has a record, while its result is the one that its entries make.
+ * The hash of a match as it is in the database. Null when there is nothing to agree to:
+ * only a finished match of two teams has a record, or one that waits for its referee, while its
+ * result is the one that its entries make.
  */
-export function hashOfMatch({ fixture, state, lineups, events }: Match): string | null {
+export function hashOfMatch(match: Match): string | null {
+  const { fixture, refereeMustSign, signOffs, state, lineups, events } = match;
   const { homeTeamId, awayTeamId, status, resultSource } = fixture;
   if (status !== 'COMPLETED' || resultSource !== 'EVENTS') return null;
-  if (!state?.twoTeam || state.resultStale) return null;
+  if (!(state?.twoTeam || refereeMustSign) || state?.resultStale) return null;
+  const referee = signOffs.find((s) => s.role === 'REFEREE');
   const sideOf = (teamId: string): SideKey => (teamId === homeTeamId ? 'home' : 'away');
   return recordHash({
     teams: { home: homeTeamId, away: awayTeamId },
@@ -114,7 +123,9 @@ export function hashOfMatch({ fixture, state, lineups, events }: Match): string 
         period,
         clockMs,
       })),
-    periods: state.period > 0 ? state.period : null,
-    referee: null,
+    periods: state && state.period > 0 ? state.period : null,
+    referee: referee
+      ? { name: referee.name, appointed: referee.appointedName, team: referee.side }
+      : null,
   });
 }

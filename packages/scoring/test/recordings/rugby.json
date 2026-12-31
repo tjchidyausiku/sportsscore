@@ -33,6 +33,8 @@
     },
     "mySides": ["home", "away"],
     "teamSides": [],
+    "everyTeam": true,
+    "officials": [],
     "state": {
       "revision": 0,
       "status": "SCHEDULED",
@@ -50,6 +52,7 @@
       "resultProblem": null,
       "recordHash": null,
       "verification": null,
+      "refereeMustSign": false,
       "seats": [],
       "clockPhone": null,
       "twoTeam": false,
@@ -115,6 +118,7 @@
         "resultProblem": null,
         "recordHash": null,
         "verification": null,
+        "refereeMustSign": false,
         "seats": [
           {
             "side": "home",
@@ -243,6 +247,7 @@
         "resultProblem": null,
         "recordHash": null,
         "verification": null,
+        "refereeMustSign": false,
         "seats": [
           {
             "side": "home",
@@ -431,6 +436,7 @@
         "resultProblem": null,
         "recordHash": null,
         "verification": "onePhone",
+        "refereeMustSign": false,
         "seats": [
           {
             "side": "home",
@@ -581,6 +587,8 @@
             "name": "Referee",
             "userId": null,
             "reason": null,
+            "appointedName": null,
+            "side": null,
             "signedAt": "2027-04-03T14:34:00.000Z"
           }
         ],

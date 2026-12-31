@@ -3,6 +3,8 @@
  * strings over the wire, so they are typed as `string` here.
  */
 
+import type { OfficialRole } from './scoring';
+
 export const ROLES = [
   'OWNER',
   'LEAGUE_ADMIN',
@@ -293,12 +295,47 @@ export interface ListPlayersQuery {
   includeArchived?: boolean;
 }
 
+// --- officials -------------------------------------------------------------
+
+/** With contact details: only admins get these. */
+export interface OfficialView {
+  id: string;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  archivedAt: string | null;
+}
+
+/** An empty phone or email is stored as null. */
+export interface CreateOfficialInput {
+  fullName: string;
+  phone?: string | null;
+  email?: string | null;
+}
+
+/** Only what is given changes. `archived: false` brings an official back. */
+export interface UpdateOfficialInput extends Partial<CreateOfficialInput> {
+  archived?: boolean;
+}
+
+export interface AppointmentInput {
+  role: OfficialRole;
+  officialId: string;
+}
+
+/** `name` as it is now. */
+export interface AppointmentView extends AppointmentInput {
+  name: string;
+}
+
 // --- competitions ----------------------------------------------------------
 
 export interface CompetitionView {
   id: string;
   name: string;
   sport: string;
+  /** For matches that get their result from now on: the others keep what they had. */
+  refereeMustSign: boolean;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -307,7 +344,11 @@ export interface CompetitionView {
 export interface CreateCompetitionInput {
   name: string;
   sport: string;
+  /** False when left out. */
+  refereeMustSign?: boolean;
 }
+
+export type UpdateCompetitionInput = Pick<CreateCompetitionInput, 'refereeMustSign'>;
 
 export interface SeasonView {
   id: string;

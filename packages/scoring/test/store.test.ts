@@ -521,16 +521,32 @@ describe('packs', () => {
     expect(await store.pack('match', 'u3')).toMatchObject({
       mySides: ['home', 'away'],
       teamSides: [],
+      everyTeam: true,
       squads: { home: [], away: [] },
     });
+  });
+
+  it('whether a user may act for every team is theirs, the officials are the match’s', async () => {
+    const { store, time } = await newStore();
+    const officials = [{ role: 'REFEREE', name: 'T Moyo' } as const];
+    const one = { ...packOf(), everyTeam: false };
+    await store.savePack('u1', 'org', one, time.quick());
+    await store.savePack(
+      'u2',
+      'org',
+      { ...packOf('match', { revision: 2 }), officials },
+      time.quick(),
+    );
+    expect(await store.pack('match', 'u1')).toMatchObject({ everyTeam: false });
+    expect(await store.pack('match', 'u2')).toMatchObject({ everyTeam: true, officials });
   });
 
   it('a match that an earlier version of the app saved can still be shown and scored', async () => {
     const db = openDb();
     await db.execAsync(VERSION_1);
     // As an API gave it that knew one phone for a match.
-    const { state, mySides, teamSides, ...info } = packOf();
-    const { seats, clockPhone, twoTeam, ...old } = state;
+    const { state, mySides, teamSides, everyTeam, officials, ...info } = packOf();
+    const { seats, clockPhone, twoTeam, refereeMustSign, ...old } = state;
     await db.execAsync(`
       INSERT INTO matches VALUES ('match', 'org', '${JSON.stringify(info)}', ${SERVER_NOW},
         '${JSON.stringify(old)}', 1, ${SERVER_NOW}, ${SERVER_NOW});
@@ -542,7 +558,9 @@ describe('packs', () => {
       ...info,
       mySides,
       teamSides,
-      state: { ...old, seats, clockPhone, twoTeam },
+      everyTeam,
+      officials,
+      state: { ...old, seats, clockPhone, twoTeam, refereeMustSign },
       orgId: 'org',
       serverAheadMs: 0,
     });

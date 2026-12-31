@@ -9,8 +9,11 @@ import { TEAM_ROLE } from './signing.service';
 export interface WaitingMatch extends ScoringFixture {
   /** Disagreements that nobody has settled. */
   openFlags: number;
-  /** The sides that have not said that they entered everything. */
+  /** The referee must sign, and has not. */
+  refereeMissing: boolean;
+  /** The sides that have not said that they entered everything. None in a match of one phone. */
   notDone: SideKey[];
+  /** None in a match of one phone. */
   notSigned: SideKey[];
   /** Why the entries make no valid result: an i18n key. */
   resultProblem: string | null;
@@ -32,7 +35,7 @@ export class WaitingService {
   async list(ctx: ClubCtx): Promise<WaitingMatches> {
     const found = await ctx.db.fixture.findMany({
       where: { verification: 'provisional' },
-      select: { id: true },
+      select: { id: true, refereeMustSign: true },
       orderBy: [{ kickoffAt: 'asc' }, { id: 'asc' }],
       take: MAX + 1,
     });
@@ -49,23 +52,27 @@ export class WaitingService {
       select: { fixtureId: true, side: true },
     });
     const signOffs = await ctx.db.matchSignOff.findMany({
-      where: { ...inThese, method: 'account' },
+      where: { ...inThese, method: { not: 'league' } },
       select: { fixtureId: true, role: true },
     });
     const states = await ctx.db.matchState.findMany({
       where: inThese,
-      select: { fixtureId: true, resultProblem: true },
+      select: { fixtureId: true, resultProblem: true, twoTeam: true },
     });
     const items = fixtures.map((fixture): WaitingMatch => {
       const ofThis = (row: { fixtureId: string }) => row.fixtureId === fixture.id;
       const done = seats.filter(ofThis).map((seat) => seat.side);
       const signed = signOffs.filter(ofThis).map((signOff) => signOff.role);
+      const state = states.find(ofThis);
+      const sides = state?.twoTeam ? SIDES : [];
+      const needed = found.some((f) => f.id === fixture.id && f.refereeMustSign);
       return {
         ...fixture,
         openFlags: flags.filter(ofThis).length,
-        notDone: SIDES.filter((side) => !done.includes(side)),
-        notSigned: SIDES.filter((side) => !signed.includes(TEAM_ROLE[side])),
-        resultProblem: states.find(ofThis)?.resultProblem ?? null,
+        refereeMissing: needed && !signed.includes('REFEREE'),
+        notDone: sides.filter((side) => !done.includes(side)),
+        notSigned: sides.filter((side) => !signed.includes(TEAM_ROLE[side])),
+        resultProblem: state?.resultProblem ?? null,
       };
     });
     return { items, more: found.length > MAX };

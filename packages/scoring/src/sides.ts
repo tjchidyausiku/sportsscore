@@ -10,7 +10,18 @@ export const SIDES = ['home', 'away'] as const satisfies readonly SideKey[];
 
 type Match = Pick<ScoringPack, 'fixture' | 'state'>;
 /** With what the signed-in user may record of it. */
-type OwnMatch = Match & Pick<ScoringPack, 'mySides' | 'teamSides'>;
+type OwnMatch = Match & Pick<ScoringPack, 'mySides' | 'teamSides' | 'everyTeam'>;
+
+/**
+ * Whether the user may act for every team, as admins and neutral scorers may. Whoever is linked
+ * to both teams records both as well, and yet may not. A match that an earlier version kept
+ * says only which sides are theirs.
+ */
+export const actsForAll = ({
+  mySides,
+  everyTeam,
+}: Pick<ScoringPack, 'mySides' | 'everyTeam'>): boolean =>
+  everyTeam && mySides.length === SIDES.length;
 
 /** The sides of these, once each, home first. */
 export const inOrder = (sides: Iterable<SideKey>): SideKey[] => {
@@ -199,7 +210,7 @@ export function withoutEffect(
   const otherClock = clockPhone !== null && clockPhone.deviceId !== phone.deviceId;
   const own = new Set(phone.own.map((op) => op.opId));
   // Once an admin has confirmed the result, only admins and neutral scorers change the match.
-  const isSettled = match.state.verification === 'league' && match.mySides.length < SIDES.length;
+  const isSettled = match.state.verification === 'league' && !actsForAll(match);
   return withDependents(pending, (op) => {
     if (isSettled && own.has(op.opId) && CHANGING.includes(op.kind)) return true;
     if (needsClock(op)) return otherClock;

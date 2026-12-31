@@ -9,6 +9,7 @@ import { LiveModule } from './live/live.module';
 import { MatchesModule } from './matches/matches.module';
 import { MediaModule } from './media/media.module';
 import { HealthController } from './health/health.controller';
+import { OfficialsModule } from './officials/officials.module';
 import { OrgsModule } from './orgs/orgs.module';
 import { PublicModule } from './public/public.module';
 import { PrismaService } from './prisma.service';
@@ -32,6 +33,7 @@ export class AppModule {
         CompetitionsModule,
         MatchesModule,
         ScoringModule,
+        OfficialsModule,
         SitesModule,
         MediaModule,
         PublicModule,

@@ -353,6 +353,7 @@
             "resultProblem": null,
             "recordHash": null,
             "verification": null,
+            "refereeMustSign": false,
             "seats": [],
             "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
             "twoTeam": false,
@@ -391,6 +392,7 @@
             "resultProblem": null,
             "recordHash": null,
             "verification": null,
+            "refereeMustSign": false,
             "seats": [],
             "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
             "twoTeam": false,
@@ -442,6 +444,7 @@
             "resultProblem": null,
             "recordHash": null,
             "verification": null,
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -557,6 +560,7 @@
             "resultProblem": null,
             "recordHash": null,
             "verification": null,
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -691,6 +695,7 @@
             "resultProblem": null,
             "recordHash": "record-hash",
             "verification": "provisional",
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -826,6 +831,7 @@
             "resultProblem": null,
             "recordHash": "record-hash",
             "verification": "provisional",
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -1000,6 +1006,7 @@
             "resultProblem": null,
             "recordHash": "record-hash",
             "verification": "provisional",
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -1205,6 +1212,7 @@
             "resultProblem": null,
             "recordHash": "record-hash",
             "verification": "provisional",
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -1431,6 +1439,7 @@
             "resultProblem": null,
             "recordHash": "record-hash",
             "verification": "provisional",
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -1697,6 +1706,7 @@
             "resultProblem": null,
             "recordHash": "record-hash",
             "verification": "provisional",
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -1976,6 +1986,7 @@
             "resultProblem": null,
             "recordHash": "record-hash",
             "verification": "provisional",
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -2276,6 +2287,7 @@
             "resultProblem": null,
             "recordHash": null,
             "verification": null,
+            "refereeMustSign": false,
             "seats": [],
             "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
             "twoTeam": false,
@@ -2314,6 +2326,7 @@
             "resultProblem": null,
             "recordHash": null,
             "verification": null,
+            "refereeMustSign": false,
             "seats": [],
             "clockPhone": { "deviceId": "home-phone", "name": "Home Scorer" },
             "twoTeam": false,
@@ -2360,6 +2373,7 @@
             "resultProblem": null,
             "recordHash": null,
             "verification": null,
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "away",
@@ -2447,6 +2461,7 @@
             "resultProblem": null,
             "recordHash": null,
             "verification": null,
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "away",
@@ -2571,6 +2586,7 @@
             "resultProblem": null,
             "recordHash": null,
             "verification": null,
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -2757,6 +2773,7 @@
             "resultProblem": null,
             "recordHash": null,
             "verification": null,
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -2962,6 +2979,7 @@
             "resultProblem": null,
             "recordHash": null,
             "verification": null,
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -3183,6 +3201,7 @@
             "resultProblem": null,
             "recordHash": "record-hash",
             "verification": "provisional",
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -3409,6 +3428,7 @@
             "resultProblem": null,
             "recordHash": "record-hash",
             "verification": "provisional",
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -3675,6 +3695,7 @@
             "resultProblem": null,
             "recordHash": "record-hash",
             "verification": "provisional",
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -3954,6 +3975,7 @@
             "resultProblem": null,
             "recordHash": "record-hash",
             "verification": "provisional",
+            "refereeMustSign": false,
             "seats": [
               {
                 "side": "home",
@@ -4259,6 +4281,8 @@
       },
       "mySides": ["home"],
       "teamSides": ["home"],
+      "everyTeam": false,
+      "officials": [],
       "state": {
         "revision": 0,
         "status": "SCHEDULED",
@@ -4276,6 +4300,7 @@
         "resultProblem": null,
         "recordHash": null,
         "verification": null,
+        "refereeMustSign": false,
         "seats": [],
         "clockPhone": null,
         "twoTeam": false,
@@ -4314,6 +4339,8 @@
       },
       "mySides": ["away"],
       "teamSides": ["away"],
+      "everyTeam": false,
+      "officials": [],
       "state": {
         "revision": 0,
         "status": "SCHEDULED",
@@ -4331,6 +4358,7 @@
         "resultProblem": null,
         "recordHash": null,
         "verification": null,
+        "refereeMustSign": false,
         "seats": [],
         "clockPhone": null,
         "twoTeam": false,

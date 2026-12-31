@@ -55,6 +55,19 @@ export class SignDto {
   recordHash!: string;
 }
 
+/** `recordHash`: of the state that the person saw. */
+export class RefereeSignDto {
+  @Trim()
+  @IsString()
+  @Length(1, 120)
+  @Matches(NO_CONTROL_CHARS)
+  name!: string;
+
+  @IsString()
+  @Matches(HASH)
+  recordHash!: string;
+}
+
 export class ConfirmDto {
   @Trim()
   @IsString()
@@ -175,7 +188,7 @@ const operation = z
         ...base,
         kind: z.literal('signOff'),
         role: z.enum(TYPED_ROLES),
-        name: z.string().trim().min(1).max(80).regex(NO_CONTROL_CHARS),
+        name: z.string().trim().min(1).max(120).regex(NO_CONTROL_CHARS),
         homeScore: score,
         awayScore: score,
       })

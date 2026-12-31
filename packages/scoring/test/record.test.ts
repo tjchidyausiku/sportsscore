@@ -18,7 +18,7 @@ const seat = (side: SideKey, deviceId: string, doneAt: string | null = null): Se
 });
 const signed = (role: SignOff['role']): SignOff => ({
   ...{ role, method: role === 'LEAGUE' ? 'league' : 'account', name: 'Farai', userId: 'u' },
-  ...{ reason: null, signedAt: '2027-04-03T15:00:00.000Z' },
+  ...{ reason: null, appointedName: null, side: null, signedAt: '2027-04-03T15:00:00.000Z' },
 });
 const HASH = 'a'.repeat(64);
 const OVER: Partial<ScoringState> = {
@@ -46,11 +46,15 @@ function show(
     mySides = ['home'],
     teamSides = mySides,
     def = football,
-  }: { mySides?: SideKey[]; teamSides?: SideKey[]; def?: SportDefinition } = {},
+    officials = [],
+  }: Partial<Pick<StoredPack, 'mySides' | 'teamSides' | 'officials'>> & {
+    def?: SportDefinition;
+  } = {},
 ) {
   const pack: StoredPack = {
     ...packOf('match', state),
-    ...{ mySides, teamSides, orgId: 'org', serverAheadMs: 0 },
+    ...{ mySides, teamSides, everyTeam: mySides.length === 2 && teamSides.length < 2 },
+    ...{ officials, orgId: 'org', serverAheadMs: 0 },
   };
   const own = ops.map(op);
   return project(def, pack, own, [], { deviceId: 'phone', sides: null, localClock: null, own });
@@ -120,6 +124,14 @@ describe('the signatures', () => {
     expect(show(half, [flag({ eventId: 'event-2' })]).signOffs).toHaveLength(1);
   });
 
+  it('of the referee stays with a new flag, and goes with a change', () => {
+    const events = [eventOf(1), eventOf(2, { teamId: 'away', playerId: 'a1' })];
+    const referee: SignOff = { ...signed('REFEREE'), method: 'typed', side: 'away' };
+    const all = { ...CONFIRMED, events, signOffs: [referee, ...CONFIRMED.signOffs!] };
+    expect(show(all, [flag({ eventId: 'event-2' })]).signOffs).toEqual([referee]);
+    expect(show(all, [goal(5)]).signOffs).toEqual([]);
+  });
+
   it('stay with another finish and with `done`', () => {
     const m = show(CONFIRMED, [FINISH, done('home')]);
     expect(m.signOffs).toHaveLength(2);
@@ -140,12 +152,49 @@ describe('the signatures', () => {
   });
 });
 
+describe('one phone, and the referee must sign', () => {
+  const NEUTRAL = { mySides: ['home', 'away'] as SideKey[], teamSides: [] };
+  const WAITS: Partial<ScoringState> = {
+    ...{ ...ONE_PHONE, refereeMustSign: true, signOffs: [], verification: 'provisional' },
+  };
+
+  it('is provisional until the name of the referee is typed', () => {
+    expect(show(WAITS, [], NEUTRAL).record.verification).toBe('provisional');
+    const captain = show(WAITS, [typed({ role: 'HOME_CAPTAIN' })], NEUTRAL);
+    expect(captain.record.verification).toBe('provisional');
+    const officials = [{ role: 'REFEREE', name: 'T Moyo' } as const];
+    const m = show(WAITS, [typed()], { ...NEUTRAL, officials });
+    expect(m.record.verification).toBe('onePhone');
+    expect(m.signOffs).toMatchObject([{ name: 'R Moyo', appointedName: 'T Moyo', side: null }]);
+  });
+
+  it('has no appointed name for a captain, and none when nobody is appointed', () => {
+    const officials = [{ role: 'FOURTH', name: 'S Dube' } as const];
+    const names = [typed({ role: 'HOME_CAPTAIN' }), typed()];
+    const { signOffs } = show(WAITS, names, { ...NEUTRAL, officials });
+    expect(signOffs.map((s) => s.appointedName)).toEqual([null, null]);
+  });
+
+  it('is confirmed by an admin as well, until it changes', () => {
+    const league: Partial<ScoringState> = {
+      ...{ ...WAITS, verification: 'league', signOffs: [signed('LEAGUE')] },
+    };
+    expect(show(league, [], NEUTRAL).record.verification).toBe('league');
+    expect(show(league, [goal(5)], NEUTRAL).record.verification).toBe('provisional');
+  });
+});
+
 describe('confirmed by the league', () => {
   it('what people with limited teams still log has no effect', () => {
     const lineup: NewOp = { kind: 'lineup', teamId: 'home', entries: [] };
     const m = show(LEAGUE, [goal(5), lineup, { kind: 'void', eventId: 'event-1' }]);
     expect(m).toMatchObject({ score: { home: 1, away: 0 }, record: { verification: 'league' } });
     expect(m.lineups.home).toHaveLength(3);
+  });
+
+  it('nor what somebody logs who is linked to both teams', () => {
+    const m = show(LEAGUE, [goal(5)], { mySides: ['home', 'away'] });
+    expect(m).toMatchObject({ score: { home: 1, away: 0 }, record: { verification: 'league' } });
   });
 
   it('a neutral scorer changes it', () => {
@@ -259,6 +308,24 @@ describe('done on its way', () => {
     expect(await waiting()).toEqual(['signOff']);
   });
 
+  it('a refused name is told also when another side waits', async () => {
+    const { server, store, sync, waiting } = await setup(['away']);
+    server.status = 'LIVE';
+    server.give('u2', 'away');
+    await store.addAll('u1', 'match', [typed(), goal(2, { teamId: 'away', playerId: 'a1' })]);
+    expect(await sync()).toEqual({ taken: ['away'], forbidden: [], signOffs: 'notAllowed' });
+    expect(await waiting()).toEqual(['signOff', 'event']);
+  });
+
+  it('a refused name is told also when something waits for another user of the phone', async () => {
+    const { server, store, sync, waiting } = await setup(['away']);
+    server.status = 'LIVE';
+    const theirs = await store.add('u2', 'match', goal(2, { teamId: 'away', playerId: 'a1' }));
+    await store.addAll('u1', 'match', [typed(), { kind: 'void', eventOpId: theirs.opId }]);
+    expect(await sync()).toBe('notAllowed');
+    expect(await waiting()).toEqual(['event', 'signOff', 'void']);
+  });
+
   it('of a match that was called off, it waits for that first', async () => {
     const { server, store, sync, waiting } = await setup(['away']);
     server.status = 'ABANDONED';
@@ -273,6 +340,7 @@ describe('done on its way', () => {
     for (const key of ['recordHash', 'verification', 'resultStale', 'resultProblem'] as const) {
       delete old[key];
     }
+    delete old.refereeMustSign;
     await store.savePack('u1', 'org', { ...packOf(), state: old as ScoringState }, time.quick());
     const pack = (await store.pack('match', 'u1')) as StoredPack;
     expect(project(football, pack, []).record).toEqual({

@@ -24,6 +24,8 @@ const NEW_MODELS = [
   'MatchFlag',
   'ScoringOp',
   'MatchSignOff',
+  'Official',
+  'MatchOfficial',
   'TeamAssignment',
 ];
 
@@ -238,6 +240,28 @@ describe('same-tenant composite foreign keys', () => {
     }
   });
 
+  it('appoints an official of the same org, one per role and in one role, and keeps them', async () => {
+    const mk = (organisationId: string, fullName: string) =>
+      prisma.official.create({ data: { organisationId, fullName } });
+    const [ours, second, foreign] = [
+      await mk(o1.orgId, 'T Moyo'),
+      await mk(o1.orgId, 'T Moyo'),
+      await mk(o2.orgId, 'S Dube'),
+    ];
+    const at = { organisationId: o1.orgId, fixtureId: o1.fixtureId };
+    const appoint = (officialId: string, role: 'REFEREE' | 'FOURTH', data = at) =>
+      prisma.matchOfficial.create({ data: { ...data, officialId, role } });
+    expect(code(await rejection(appoint(foreign.id, 'REFEREE')))).toBe('P2003');
+    const elsewhere = { ...at, fixtureId: o2.fixtureId };
+    expect(code(await rejection(appoint(ours.id, 'REFEREE', elsewhere)))).toBe('P2003');
+    await appoint(ours.id, 'REFEREE');
+    expect(code(await rejection(appoint(second.id, 'REFEREE')))).toBe('P2002');
+    expect(code(await rejection(appoint(ours.id, 'FOURTH')))).toBe('P2002');
+    // Past matches name them: they are archived, never deleted.
+    const gone = prisma.official.delete({ where: { id: ours.id } });
+    expect(code(await rejection(gone))).toBe('P2003');
+  });
+
   it('gives each side of a match one seat (P2002)', async () => {
     const seat = {
       organisationId: o1.orgId,
@@ -373,6 +397,12 @@ describe('deleting an organisation', () => {
     await prisma.matchSignOff.create({
       data: { ...scored, role: 'HOME_CAPTAIN', name: 'C', signedAt: new Date() },
     });
+    const official = await prisma.official.create({
+      data: { organisationId: orgId, fullName: 'T Moyo' },
+    });
+    await prisma.matchOfficial.create({
+      data: { ...scored, officialId: official.id, role: 'REFEREE' },
+    });
     await prisma.playerMatchStat.create({
       data: {
         organisationId: orgId,
@@ -426,7 +456,9 @@ describe('deleting an organisation', () => {
       prisma.matchFlag.count({ where }),
       prisma.scoringOp.count({ where }),
       prisma.matchSignOff.count({ where }),
+      prisma.official.count({ where }),
+      prisma.matchOfficial.count({ where }),
     ]);
-    expect(counts).toEqual(Array(19).fill(0));
+    expect(counts).toEqual(Array(21).fill(0));
   });
 });

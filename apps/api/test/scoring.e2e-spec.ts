@@ -2952,7 +2952,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         }),
         signOff('COACH'),
         signOff('REFEREE', '   '),
-        signOff('REFEREE', 'x'.repeat(81)),
+        signOff('REFEREE', 'x'.repeat(121)),
         signOff('REFEREE', 'a\u0000b'),
         op('signOff', { role: 'REFEREE', name: 'R Moyo' }),
         signOff('REFEREE', 'R Moyo', [-1, 0]),

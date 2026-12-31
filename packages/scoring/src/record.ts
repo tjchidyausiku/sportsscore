@@ -14,6 +14,7 @@ export interface Agreement {
   /** Someone records a side for its team, or covers for it. */
   twoTeam: boolean;
   signOffs: ScoringState['signOffs'];
+  refereeMustSign: boolean;
   /** That both teams or an admin agreed is known only from the server. */
   agreed: 'confirmed' | 'league' | null;
   hash: string | null;
@@ -56,10 +57,9 @@ export function renewed<M extends Agreement>(
 
 export function recordOf(m: Agreement): LocalRecord {
   const { hash, stale, resultProblem: problem } = m;
-  const agreed = m.twoTeam
-    ? (m.agreed ?? ('provisional' as const))
-    : m.signOffs.length > 0
-      ? ('onePhone' as const)
-      : null;
+  const waits =
+    m.twoTeam || (m.refereeMustSign && !m.signOffs.some(({ role }) => role === 'REFEREE'));
+  const typed = m.signOffs.length > 0 ? ('onePhone' as const) : null;
+  const agreed = m.agreed ?? (waits ? ('provisional' as const) : typed);
   return { hash, verification: isMade(m) ? agreed : null, stale, problem };
 }

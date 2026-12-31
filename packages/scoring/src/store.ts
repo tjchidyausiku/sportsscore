@@ -97,12 +97,18 @@ const SELECT_MATCH = `SELECT m.*, u.own, c.min_ahead, c.max_ahead
   LEFT JOIN match_users u ON u.fixture_id = m.fixture_id AND u.user_id = ?`;
 
 /** What a pack says about its user, and not about the match. */
-type Own = Pick<ScoringPack, 'squads' | 'mySides' | 'teamSides'>;
-const UNKNOWN: Own = { squads: { home: [], away: [] }, mySides: [...SIDES], teamSides: [] };
+type Own = Pick<ScoringPack, 'squads' | 'mySides' | 'teamSides' | 'everyTeam'>;
+/** Of somebody whose rights the phone never heard, the server decides. */
+const UNKNOWN: Own = {
+  ...{ squads: { home: [], away: [] }, mySides: [...SIDES], teamSides: [], everyTeam: true },
+};
+/** What a match that an earlier version kept may not have. */
+const OLDER_MATCH: Pick<ScoringPack, 'officials'> = { officials: [] };
 /** What a state that an earlier version kept may not have. */
 const OLDER = {
   ...{ seats: [], clockPhone: null, twoTeam: false, flags: [] },
   ...{ resultStale: false, resultProblem: null, recordHash: null, verification: null },
+  refereeMustSign: false,
 };
 
 interface ProblemRow {
@@ -152,6 +158,7 @@ const toOp = (row: { op: string }) => JSON.parse(row.op) as ScoringOp;
 const toStoredPack = (row: MatchRow): StoredPack => ({
   // An earlier version kept the squads in `info`.
   ...UNKNOWN,
+  ...OLDER_MATCH,
   ...(JSON.parse(row.info) as Omit<ScoringPack, 'state' | keyof Own>),
   ...(row.own === null ? {} : (JSON.parse(row.own) as Own)),
   state: { ...OLDER, ...(JSON.parse(row.state) as ScoringState) },
@@ -310,8 +317,8 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
   return {
     savePack(userId, orgId, pack, times) {
       const at = now();
-      const { state, squads, mySides, teamSides, ...info } = pack;
-      const own: Own = { squads, mySides, teamSides };
+      const { state, squads, mySides, teamSides, everyTeam, ...info } = pack;
+      const own: Own = { squads, mySides, teamSides, everyTeam };
       const ownJson = JSON.stringify(own);
       const fixtureId = pack.fixture.id;
       const infoJson = JSON.stringify(info);

@@ -12,7 +12,7 @@ Follow these rules for every new model and route.
   `Membership`, `TeamAssignment`, `Invitation`, `AuditLog`, and the competition models `Venue`,
   `Team`, `Player`, `Competition`, `Season`, `Division`, `DivisionEntry`,
   `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `MatchState`,
-  `MatchSeat`, `MatchFlag`, `ScoringOp`, `MatchSignOff`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
+  `MatchSeat`, `MatchFlag`, `ScoringOp`, `MatchSignOff`, `Official`, `MatchOfficial`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
   `SiteSettings`, `NewsPost`, and `Follow`. `Organisation` itself is not one, nor is
   `Device` (a fan's phone, which belongs to no organisation).
 - Every model with an `organisationId` field **must** be listed in
@@ -108,15 +108,32 @@ the clock (`MatchState.deviceId`). `apps/api/src/scoring/seats.ts` decides both.
   nobody for both. `POST …/sign` takes the `recordHash` of the state that the person saw and is
   refused under the fixture's lock when the match is another one by then. An admin signs for no
   team without a link to it, but may confirm the result with a reason (`POST …/confirm`).
+- A referee has no account. `POST …/referee-sign` takes the name as typed on the phone of somebody
+  with a seat, or of an admin or neutral scorer, and keeps who typed it, for which team, and who
+  was appointed then. That is part of the record, so it removes the teams' signatures, and they
+  sign after it. With `Competition.refereeMustSign` they cannot sign before (`scoring.refereeFirst`).
+- A match takes that setting over with its result (`Fixture.refereeMustSign`) and loses it when the
+  result is cleared. Ask `needsReferee`, never the competition: a change of the setting must touch no
+  match that has a result.
 - `Fixture.verification` says how far a result is agreed to. Only `refreshVerification`
   (`apps/api/src/matches/verification.ts`) writes it. Call it in every transaction that changes
   the result or its source, the sign-offs or `twoTeam`; after a change of an entry or a lineup
-  call `recordChanged`, which also removes the signatures.
+  call `recordChanged`, which also removes the signatures, the referee's too.
 - Whatever changes a match locks its division first, if it changes the result, and then the
   fixture. Never the other way round.
-- Phones' ids, scorers' and signers' names, the notes of flags, the reason of a confirmation and
+- Phones' ids, scorers', signers' and officials' names, the notes of flags, the reason of a confirmation and
   `recordHash` are for those who may open the match in the scoring routes: never in a public
   answer, a socket message, a log or the audit data.
+
+### Officials
+
+`Official` holds the names and contact details of referees. Only the officials routes
+(`/orgs/:orgId/officials`, `ADMIN_ROLES`) answer with a phone number or an email address.
+
+- Who officiates a match (`MatchOfficial`) is read by every member, by name and role. It is no part
+  of `recordHash` and cancels no signature.
+- Audit rows hold ids, roles and field names: never a name, a phone number or an email address.
+- Nobody is deleted, only archived: past matches keep their officials.
 
 ## Phones and their follows
 

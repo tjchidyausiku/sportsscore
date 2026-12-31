@@ -42,7 +42,7 @@ type Op<Kind extends ScoringOp['kind']> = Extract<ScoringOp, { kind: Kind }>;
 export const MAX_EXTRA_PERIODS = 10;
 const MAX_CLOCK_MS = 24 * 60 * 60 * 1000;
 const MAX_SIDE_VALUE = 99_999;
-const MAX_NAME = 80;
+const MAX_NAME = 120;
 export const MAX_LINEUP = 60;
 const MAX_SHIRT_NUMBER = 999;
 const MAX_PHONE_TIME = Date.UTC(2100, 0, 1);
@@ -88,6 +88,8 @@ interface Context {
   teams: Record<SideKey, string>;
   /** Add it to the phone's time to get the server's. */
   serverAheadMs: number;
+  /** The name of the appointed referee. */
+  referee: string | null;
   /** Whether an operation for this side makes the match one of two teams. */
   isOfTeam: (side: SideKey) => boolean;
 }
@@ -289,9 +291,11 @@ function raiseFlag(ctx: Context, m: Match, op: Op<'flag'>): Match {
   if (entry === undefined || entry?.side === side) return m;
   const flags = raise(m.flags, op, entry);
   if (!flags) return m;
-  // A confirmed result with an open disagreement would be a contradiction.
+  // A confirmed result with an open disagreement would be a contradiction. The record is still
+  // the one that the referee signed.
   const isNew = flags.some((f) => f.opId === op.opId && f.outcome === 'open');
-  return { ...m, flags, ...(isNew && m.agreed ? { agreed: null, signOffs: [] } : {}) };
+  const signOffs = m.signOffs.filter((s) => s.method === 'typed');
+  return { ...m, flags, ...(isNew && m.agreed ? { agreed: null, signOffs } : {}) };
 }
 
 function withdrawFlag(m: Match, op: Op<'withdrawFlag'>): Match {
@@ -329,7 +333,7 @@ export function isSignOffName(name: string): boolean {
   return length > 0 && length <= MAX_NAME && NO_CONTROL_CHARS.test(name);
 }
 
-function signOff({ serverAheadMs }: Context, m: Match, op: Op<'signOff'>): Match {
+function signOff({ serverAheadMs, referee }: Context, m: Match, op: Op<'signOff'>): Match {
   const name = String(op.name ?? '').trim();
   // The teams sign with their accounts, once the server has everything.
   if (m.twoTeam || m.status !== 'COMPLETED' || !SIGN_OFF_ROLES.includes(op.role)) return m;
@@ -341,6 +345,8 @@ function signOff({ serverAheadMs }: Context, m: Match, op: Op<'signOff'>): Match
     name,
     userId: null,
     reason: null,
+    appointedName: op.role === 'REFEREE' ? referee : null,
+    side: null,
     signedAt: new Date(op.at + serverAheadMs).toISOString(),
   };
   const order = ({ role }: SignOff) => (SIGN_OFF_ROLES as readonly string[]).indexOf(role);
@@ -419,7 +425,7 @@ export function project(
   refused: readonly Pick<Problem, 'op' | 'error'>[] = [],
   phone?: ThisPhone,
 ): LocalMatch {
-  const { fixture, state, serverAheadMs } = pack;
+  const { fixture, state, serverAheadMs, officials } = pack;
   const known = [...pending, ...refused.map((p) => p.op)];
   const lost = phone && withoutEffect(pack, phone, pending, known);
   const counting = lost ? pending.filter((op) => !lost.has(op.opId)) : pending;
@@ -427,6 +433,7 @@ export function project(
     def,
     teams: { home: fixture.home.id, away: fixture.away.id },
     serverAheadMs,
+    referee: officials.find(({ role }) => role === 'REFEREE')?.name ?? null,
     isOfTeam: (side) => claimKind(pack, side) !== 'neutral',
   };
   // A sign-off alone goes on with nothing.
@@ -462,6 +469,7 @@ export function project(
       sent: true,
     })),
     signOffs: state.signOffs,
+    refereeMustSign: state.refereeMustSign,
     agreed:
       state.verification === 'confirmed' || state.verification === 'league'
         ? state.verification

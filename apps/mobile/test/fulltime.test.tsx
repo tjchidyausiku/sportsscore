@@ -421,6 +421,8 @@ describe('the report', () => {
         name: 'Tariro',
         userId: null,
         reason: null,
+        appointedName: null,
+        side: null,
         signedAt: NOW.toISOString(),
       },
     ];
@@ -683,9 +685,9 @@ describe('signing off', () => {
     await press('Sign off');
     expect(alerts()).toEqual(['Choose who is signing.']);
     await sign('Referee', '   ');
-    expect(alerts()).toEqual(['Enter your name, with at most 80 characters.']);
+    expect(alerts()).toEqual(['Enter your name, with at most 120 characters.']);
     await sign('Referee', 'A\u0007B');
-    expect(alerts()).toEqual(['Enter your name, with at most 80 characters.']);
+    expect(alerts()).toEqual(['Enter your name, with at most 120 characters.']);
     expect(await pending()).toEqual([]);
   });
 
@@ -856,6 +858,8 @@ describe('after full time', () => {
         name: 'Tariro',
         userId: null,
         reason: null,
+        appointedName: null,
+        side: null,
         signedAt: NOW.toISOString(),
       },
     ];

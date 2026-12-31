@@ -57,6 +57,10 @@ const SENTINELS = {
   'the note of a flag': 'Zqflagnote',
   'why a result was confirmed': 'Zqconfirmedas',
   'the hash of a record': 'Zqrecordhash',
+  'an official': 'Zqofficialname',
+  'the phone number of an official': '0775550188',
+  'the email of an official': uniqueEmail('zqofficial'),
+  'the referee who was appointed': 'Zqappointedname',
 };
 
 /** The title of the published post: news routes must give it, or they were read empty. */
@@ -68,6 +72,9 @@ const ADULT_NAME = 'Zqopenfirst Zqopenlast';
 /** Field names that are never public, whatever they hold. */
 const PRIVATE_FIELDS = [
   'verification',
+  'officials',
+  'refereeMustSign',
+  'appointedName',
   'signOffs',
   'recordHash',
   'resultStale',
@@ -351,6 +358,9 @@ describe('Privacy sweep of the public API', () => {
         ...scored,
         role: 'REFEREE',
         name: SENTINELS['a sign-off name'],
+        appointedName: SENTINELS['the referee who was appointed'],
+        side: 'home',
+        deviceId: SENTINELS['a scoring phone'],
         signedAt: new Date(),
       },
     });
@@ -367,6 +377,14 @@ describe('Privacy sweep of the public API', () => {
       },
     });
     await db.fixture.update({ where: { id: fixtureId }, data: { verification: 'league' } });
+    const officialId = await add(`/${orgId}/officials`, {
+      fullName: SENTINELS['an official'],
+      phone: SENTINELS['the phone number of an official'],
+      email: SENTINELS['the email of an official'],
+    });
+    await send('put', `/${orgId}/fixtures/${fixtureId}/officials`, [
+      { role: 'REFEREE', officialId },
+    ]);
     await add(`/${orgId}/divisions/${divisionId}/adjustments`, {
       teamId: away,
       column: 'PTS',
@@ -421,6 +439,7 @@ describe('Privacy sweep of the public API', () => {
       `/v1/orgs/${orgId}/divisions/${divisionId}/adjustments`,
       `/v1/orgs/${foreignOrgId}/teams`,
       `/v1/orgs/${orgId}/news`,
+      `/v1/orgs/${orgId}/officials`,
     ];
     const pages = await Promise.all(paths.map((p) => raw(p, owner.accessToken)));
     expect(pages.map((p) => p.status)).toEqual(paths.map(() => 200));

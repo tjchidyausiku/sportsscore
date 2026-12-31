@@ -28,6 +28,7 @@ const RECORD: MatchRecord = {
   periods: 2,
   referee: null,
 };
+const REFEREE = { name: 'R Moyo', appointed: 'R Moyo', team: 'home' } as const;
 const of = (change: Partial<MatchRecord>) => recordHash({ ...RECORD, ...change });
 const HASH = recordHash(RECORD);
 
@@ -64,8 +65,16 @@ describe('recordHash', () => {
     ['a shirt number', { lineups: [{ ...p1, shirtNumber: 10 }, q1] }],
     ['a position', { lineups: [{ ...p1, position: 'GK' }, q1] }],
     ['the periods played', { periods: 3 }],
-    ['the referee', { referee: { name: 'R Moyo' } }],
+    ['the referee', { referee: REFEREE }],
   ])('changes with %s', (_, change) => {
     expect(of(change)).not.toBe(HASH);
+  });
+  it.each<[string, Partial<NonNullable<MatchRecord['referee']>>]>([
+    ['another name', { name: 'S Dube' }],
+    ['who was appointed', { appointed: null }],
+    ['the team on whose phone it was typed', { team: 'away' }],
+    ['a league scorer’s phone', { team: null }],
+  ])('of the referee it holds %s', (_, change) => {
+    expect(of({ referee: { ...REFEREE, ...change } })).not.toBe(of({ referee: REFEREE }));
   });
 });

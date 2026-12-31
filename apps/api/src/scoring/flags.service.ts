@@ -9,7 +9,7 @@ import { checkPeriod, EventsService } from '../matches/events.service';
 import { closeFlag } from '../matches/flags';
 import { MatchStateService } from '../matches/match-state.service';
 import { ResultRenewalService } from '../matches/result-renewal.service';
-import { clearSignOffs, refreshVerification } from '../matches/verification';
+import { clearAccountSignOffs, refreshVerification } from '../matches/verification';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import type { FlagDecisionDto, ScoringOp } from './dto';
 import { isTwoTeam, SIDES, sideOf, type Claim, type Phone, type SideKey } from './seats';
@@ -165,14 +165,17 @@ export class FlagsService {
     await this.states.touchState(tx, ctx, fixtureId);
   }
 
-  /** A confirmed result with an open disagreement would be a contradiction. */
+  /**
+   * A confirmed result with an open disagreement would be a contradiction. The record is the one
+   * that the referee signed, so that signature stays.
+   */
   private async reopen(tx: TenantTx, fixtureId: string): Promise<void> {
     const fixture = await tx.fixture.findUnique({
       where: { id: fixtureId },
       select: { verification: true },
     });
     if (fixture?.verification !== 'confirmed' && fixture?.verification !== 'league') return;
-    await clearSignOffs(tx, fixtureId);
+    await clearAccountSignOffs(tx, fixtureId);
     await refreshVerification(tx, fixtureId);
   }
 

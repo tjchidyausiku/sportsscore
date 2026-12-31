@@ -102,6 +102,8 @@ describe('flags that wait', () => {
         name: 'R',
         userId: null,
         reason: null,
+        appointedName: null,
+        side: null,
         signedAt: 'then',
       },
     ];

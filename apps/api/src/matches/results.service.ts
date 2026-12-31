@@ -26,7 +26,7 @@ import {
 } from './result-of-entries';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from './results-version';
 import { StandingsQueueService } from './standings-queue.service';
-import { clearSignOffs, refreshVerification } from './verification';
+import { clearSignOffs, keepSetting, refreshVerification } from './verification';
 
 const NOT_ENTERED = 'results.notEntered';
 
@@ -104,6 +104,7 @@ export class ResultsService {
         },
       });
       await clearSignOffs(tx, fixtureId);
+      await keepSetting(tx, fixtureId);
       await this.states.touchState(tx, ctx, fixtureId);
       await this.states.settleResult(tx, fixtureId);
       await this.states.stopClock(tx, fixtureId);
@@ -236,6 +237,7 @@ export class ResultsService {
       },
     });
     await clearSignOffs(tx, fixtureId);
+    await keepSetting(tx, fixtureId);
     await this.states.touchState(tx, ctx, fixtureId);
     await this.states.settleResult(tx, fixtureId);
     await refreshVerification(tx, fixtureId);
@@ -269,6 +271,7 @@ export class ResultsService {
             awayResult: Prisma.DbNull,
             resultSource: null,
             resultEnteredAt: null,
+            refereeMustSign: null,
           },
         });
         await clearSignOffs(tx, fixtureId);

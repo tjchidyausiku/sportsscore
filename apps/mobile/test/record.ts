@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ScoringFixture, ScoringState, SideKey, SignOff } from '@ss/sdk';
+import type { RefereeSignInput, ScoringFixture, ScoringState, SideKey, SignOff } from '@ss/sdk';
 import { MatchError, reduceMatch } from '@ss/sport-engine';
 import { SPORTS } from '@ss/sports';
 
@@ -30,8 +30,11 @@ export function recordOf(of: ScoringFixture, state: ScoringState) {
 
   function verification(): ScoringState['verification'] {
     if (!isMade()) return null;
-    if (!state.twoTeam) return state.signOffs.length > 0 ? 'onePhone' : null;
     if (signed('LEAGUE')) return 'league';
+    if (!state.twoTeam) {
+      if (state.refereeMustSign && !signed('REFEREE')) return 'provisional';
+      return state.signOffs.length > 0 ? 'onePhone' : null;
+    }
     return signed('HOME_TEAM') && signed('AWAY_TEAM') ? 'confirmed' : 'provisional';
   }
   function hash(): string | null {
@@ -41,21 +44,35 @@ export function recordOf(of: ScoringFixture, state: ScoringState) {
         JSON.stringify([type, teamId, playerId, secondaryPlayerId, position, period, clockMs]),
       )
       .sort();
-    const record = JSON.stringify([state.officialScore, state.lineups, entries]);
+    const { name, appointedName, side } = signed('REFEREE') ?? {};
+    const referee = [name, appointedName, side];
+    const record = JSON.stringify([state.officialScore, state.lineups, entries, referee]);
     return createHash('sha256').update(record).digest('hex');
   }
-  const checkRecord = (recordHash: string): void => {
+  const checkResult = (): void => {
     if (verification() === 'league') throw new Refusal(409, 'scoring.finished');
     if (state.resultSource === 'MANUAL') throw new Refusal(409, 'scoring.resultEntered');
     if (state.status !== 'COMPLETED') throw new Refusal(409, 'scoring.notFinished');
     if (!state.twoTeam) throw new Refusal(409, 'scoring.flagNotTwoTeam');
+  };
+  const checkRecord = (recordHash: string): void => {
+    checkResult();
     if (hash() !== recordHash) throw new Refusal(409, 'scoring.recordChanged');
   };
   const checkFlags = (): void => {
     if (state.flags.some((f) => f.outcome === 'open')) throw new Refusal(409, 'scoring.flagsOpen');
   };
-  const write = (signOff: Pick<SignOff, 'role' | 'method' | 'name' | 'userId' | 'reason'>) => {
-    state.signOffs = [...state.signOffs, { ...signOff, signedAt: new Date().toISOString() }];
+  const checkDone = (): void => {
+    if (SIDES.some((s) => !state.seats.some((seat) => seat.side === s && seat.doneAt))) {
+      throw new Refusal(409, 'scoring.notDone');
+    }
+  };
+  /** Of the referee: the hash that was sent with the name. */
+  let refereeHash: string | null = null;
+  type Written = Pick<SignOff, 'role' | 'method' | 'name' | 'userId' | 'reason'> & Partial<SignOff>;
+  const write = (signOff: Written) => {
+    const signedAt = new Date().toISOString();
+    state.signOffs = [...state.signOffs, { appointedName: null, side: null, signedAt, ...signOff }];
     state.revision += 1;
   };
 
@@ -76,7 +93,8 @@ export function recordOf(of: ScoringFixture, state: ScoringState) {
     },
     /** A new disagreement: it cannot stand next to a confirmed result. */
     flagged(): void {
-      if (['confirmed', 'league'].includes(verification() ?? '')) state.signOffs = [];
+      if (!['confirmed', 'league'].includes(verification() ?? '')) return;
+      state.signOffs = state.signOffs.filter((s) => s.role === 'REFEREE');
     },
     /** The result follows the entries, or stays when they make none. */
     renew(): void {
@@ -116,12 +134,30 @@ export function recordOf(of: ScoringFixture, state: ScoringState) {
       checkRecord(recordHash);
       if (signed(TEAM_ROLE[side])) return;
       checkFlags();
-      if (SIDES.some((s) => !state.seats.some((seat) => seat.side === s && seat.doneAt))) {
-        throw new Refusal(409, 'scoring.notDone');
+      checkDone();
+      if (state.refereeMustSign && !signed('REFEREE')) {
+        throw new Refusal(409, 'scoring.refereeFirst');
       }
       const other = signed(TEAM_ROLE[side === 'home' ? 'away' : 'home']);
       if (other?.userId === userId) throw new Refusal(409, 'scoring.sameSigner');
       write({ role: TEAM_ROLE[side], method: 'account', name, userId, reason: null });
+    },
+    /** `POST …/referee-sign`, on the phone of `side`. */
+    refereeSign(
+      { userId, side }: { userId: string; side: SideKey | null },
+      { name, recordHash }: RefereeSignInput,
+      appointedName: string | null,
+    ): void {
+      checkResult();
+      const before = signed('REFEREE');
+      if (before?.name === name && before.userId === userId && refereeHash === recordHash) return;
+      if (hash() !== recordHash) throw new Refusal(409, 'scoring.recordChanged');
+      checkFlags();
+      checkDone();
+      state.signOffs = [];
+      refereeHash = recordHash;
+      const by = { userId, side, reason: null };
+      write({ role: 'REFEREE', method: 'typed', name, appointedName, ...by });
     },
     /** An admin confirms the result on the website. */
     confirm(name: string, reason: string): void {

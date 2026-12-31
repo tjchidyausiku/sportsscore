@@ -5,6 +5,7 @@ import * as club from './club/dto';
 import * as competitions from './competitions/dto';
 import * as devices from './devices/dto';
 import * as matches from './matches/dto';
+import * as officials from './officials/dto';
 import * as orgs from './orgs/dto';
 import * as scoring from './scoring/dto';
 import * as sites from './sites/dto';
@@ -41,7 +42,17 @@ function messagesOf(dto: Dto): { property: string; message: string }[] {
 }
 
 describe('DTO validation messages', () => {
-  const dtos = [auth, club, competitions, devices, matches, orgs, scoring, sites].flatMap(
+  const dtos = [
+    auth,
+    club,
+    competitions,
+    devices,
+    matches,
+    officials,
+    orgs,
+    scoring,
+    sites,
+  ].flatMap(
     (module) => Object.values(module).filter((value) => typeof value === 'function') as Dto[],
   );
 

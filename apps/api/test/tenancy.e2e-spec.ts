@@ -37,6 +37,8 @@ describe('Tenancy (OrgAccessGuard)', () => {
   let flagA: string;
   /** Two matches that wait for signatures, and what there is to sign. */
   let signA: { id: string; recordHash: string };
+  let refereeA: { id: string; recordHash: string };
+  let officialA: string;
   let confirmA: { id: string; recordHash: string };
   let postA: string;
   let postToDeleteA: string;
@@ -590,6 +592,57 @@ describe('Tenancy (OrgAccessGuard)', () => {
           () => ({ reason: 'Tenancy check', recordHash: confirmA.recordHash }),
         ),
       ],
+      [
+        'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/referee-sign',
+        200,
+        send(
+          'post',
+          () => `/scoring/fixtures/${refereeA.id}/referee-sign`,
+          () => ({ name: 'T Moyo', recordHash: refereeA.recordHash }),
+        ),
+      ],
+      ['GET /v1/orgs/:orgId/officials', 200, get(() => '/officials')],
+      [
+        'POST /v1/orgs/:orgId/officials',
+        201,
+        send(
+          'post',
+          () => '/officials',
+          () => ({ fullName: 'Tenancy' }),
+        ),
+      ],
+      [
+        'PATCH /v1/orgs/:orgId/officials/:officialId',
+        200,
+        send(
+          'patch',
+          () => `/officials/${officialA}`,
+          () => ({ fullName: 'Tenancy' }),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/fixtures/:fixtureId/officials',
+        200,
+        get(() => `/fixtures/${fixtureA}/officials`),
+      ],
+      [
+        'PUT /v1/orgs/:orgId/fixtures/:fixtureId/officials',
+        200,
+        send(
+          'put',
+          () => `/fixtures/${fixtureA}/officials`,
+          () => [{ role: 'REFEREE', officialId: officialA }],
+        ),
+      ],
+      [
+        'PATCH /v1/orgs/:orgId/competitions/:competitionId',
+        200,
+        send(
+          'patch',
+          () => `/competitions/${competitionA}`,
+          () => ({ refereeMustSign: false }),
+        ),
+      ],
       ['GET /v1/orgs/:orgId/scoring/waiting', 200, get(() => '/scoring/waiting')],
       [
         'PATCH /v1/orgs/:orgId/fixtures/:fixtureId',
@@ -725,6 +778,8 @@ describe('Tenancy (OrgAccessGuard)', () => {
     };
     signA = await signable();
     confirmA = await signable();
+    refereeA = await signable();
+    officialA = await post('officials', { fullName: 'Tenancy' });
   });
 
   afterAll(async () => {

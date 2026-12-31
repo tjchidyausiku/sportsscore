@@ -257,14 +257,16 @@ export interface LocalMatch {
  * - `synced`: nothing of this user's waits any more. Some of it may have become problems.
  * - `held`: the rest waits until an admin reinstates the match, or until another user of this
  *   phone has sent what it is about. Try again later, but calmly.
- * - `notAllowed`: only typed sign-offs are left, which the user may not give (any more). They
- *   are kept, but trying again helps only once the user has the right to it.
+ * - `notAllowed`: typed sign-offs are left, which the user may not give (any more). They are
+ *   kept, but trying again helps only once the user has the right to it. Something else may be
+ *   held as well.
  * - `offline`: no usable answer; try again later.
  * - `signedOut`: the user must sign in again.
  * - `forbidden`: the user has no access to the match (any more).
  * - `{ taken, forbidden }`: another phone has the parts in `taken`, and the user may not act for
  *   the sides in `forbidden`. Actions for these sides are kept; what the user did to a clock
- *   that another phone runs is not, so that nothing need be waiting. All else was sent.
+ *   that another phone runs is not, so that nothing need be waiting. All else was sent, but for typed
+ *   sign-offs that the user may not give: `signOffs` is there when some are left.
  *
  * Everything else but `synced` keeps what was not answered.
  */
@@ -275,4 +277,4 @@ export type SyncOutcome =
   | 'offline'
   | 'signedOut'
   | 'forbidden'
-  | { taken: MatchPart[]; forbidden: SideKey[] };
+  | { taken: MatchPart[]; forbidden: SideKey[]; signOffs?: 'notAllowed' };

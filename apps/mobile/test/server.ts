@@ -5,6 +5,7 @@ import type {
   MatchPart,
   Me,
   OrgWithRoles,
+  RefereeSignInput,
   Role,
   ScoringFixture,
   ScoringOp,
@@ -101,6 +102,8 @@ export function pack(of: ScoringFixture): ScoringPack {
     },
     mySides: ['home', 'away'],
     teamSides: [],
+    everyTeam: true,
+    officials: [],
     state: {
       revision: 0,
       status: of.status,
@@ -125,6 +128,7 @@ export function pack(of: ScoringFixture): ScoringPack {
       resultProblem: null,
       recordHash: null,
       verification: null,
+      refereeMustSign: false,
     },
   };
 }
@@ -134,6 +138,9 @@ export const STATE = 'GET /orgs/*/scoring/fixtures/*/state';
 
 /** Where somebody signs for their team. */
 export const SIGN = 'POST /orgs/*/scoring/fixtures/*/sign';
+
+/** Where the name of the referee goes. */
+export const REFEREE_SIGN = 'POST /orgs/*/scoring/fixtures/*/referee-sign';
 
 /** Answers everything the app asks for a scorer of `ORG`. */
 export function serve({ orgs = [ORG], fixtures = [] as ScoringFixture[], me = ME } = {}): void {
@@ -230,6 +237,8 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       position: position ?? null,
     }));
   }
+  /** The name of the appointed one. */
+  const referee = () => start.officials.find((o) => o.role === 'REFEREE')?.name ?? null;
   /** What the actions make. */
   const score = () => {
     const def = SPORTS.get(of.sport);
@@ -357,11 +366,20 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       record.refresh();
       record.sign({ userId, name, teamSides: [side] }, side, state.recordHash ?? '');
     },
+    /** The referee's name is typed on the phone of this team, or on that of a league scorer. */
+    refereeSigns(name: string, side: SideKey | null, userId = 'u2'): void {
+      record.refresh();
+      record.refereeSign({ userId, side }, { name, recordHash: state.recordHash ?? '' }, referee());
+    },
     /** An admin confirms the result on the website. */
     confirm: record.confirm,
     answer(): ScoringPack {
       record.refresh();
-      return { ...start, state: { ...state, serverNow: new Date().toISOString() } };
+      return {
+        ...start,
+        everyTeam: mayAll({ name: '', ...start }),
+        state: { ...state, serverNow: new Date().toISOString() },
+      };
     },
     /** What the server does with an operation. */
     apply(op: ScoringOp): void {
@@ -423,7 +441,10 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
         const signedAt = new Date(op.at).toISOString();
         state.signOffs = [
           ...state.signOffs.filter((s) => s.role !== role),
-          { role, method: 'typed', name, userId: null, reason: null, signedAt },
+          {
+            ...{ role, method: 'typed', name, userId: null, reason: null, side: null, signedAt },
+            appointedName: role === 'REFEREE' ? referee() : null,
+          },
         ];
       }
       if (['event', 'void', 'lineup'].includes(op.kind)) record.changed();
@@ -550,6 +571,16 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     const { id: userId, displayName: name } = ME;
     try {
       record.sign({ userId, name, teamSides: start.teamSides }, side, recordHash);
+    } catch (err) {
+      if (!(err instanceof SignRefusal)) throw err;
+      return { status: err.status, body: { message: err.message } };
+    }
+    return { status: 200, body: server.answer().state };
+  });
+  network.on(REFEREE_SIGN, ({ body }) => {
+    const side = mayAll({ name: '', ...start }) ? null : (start.teamSides[0] ?? null);
+    try {
+      record.refereeSign({ userId: ME.id, side }, body as RefereeSignInput, referee());
     } catch (err) {
       if (!(err instanceof SignRefusal)) throw err;
       return { status: err.status, body: { message: err.message } };

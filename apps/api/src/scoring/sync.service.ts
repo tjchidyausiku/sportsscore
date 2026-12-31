@@ -26,6 +26,7 @@ import { ResultRenewalService } from '../matches/result-renewal.service';
 import { ResultsService } from '../matches/results.service';
 import { StandingsQueueService } from '../matches/standings-queue.service';
 import { assertNotSettled, FINISHED, refreshVerification } from '../matches/verification';
+import { appointedReferee } from '../officials/appointments.service';
 import { FORBIDDEN } from '../orgs/org-access.guard';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import { refOf, syncSchema, type EventRef, type ScoringOp, type SyncInput } from './dto';
@@ -631,7 +632,12 @@ export class SyncService {
     if (official?.home !== op.homeScore || official.away !== op.awayScore) {
       throw new ConflictException({ message: OTHER_SCORE });
     }
-    const signed = { method: 'typed', name: op.name, signedAt: batch.serverTime(op.at) } as const;
+    const signed = {
+      method: 'typed',
+      name: op.name,
+      appointedName: op.role === 'REFEREE' ? await appointedReferee(tx, fixtureId) : null,
+      signedAt: batch.serverTime(op.at),
+    } as const;
     await tx.matchSignOff.upsert({
       where: { fixtureId_role: { fixtureId, role: op.role } },
       create: { organisationId: ctx.orgId, fixtureId, role: op.role, ...signed },

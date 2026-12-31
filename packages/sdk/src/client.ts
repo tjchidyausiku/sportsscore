@@ -13,12 +13,15 @@ import type {
   AdjustmentInput,
   AdjustmentView,
   AuthResult,
+  AppointmentInput,
+  AppointmentView,
   CompetitionView,
   CreateCompetitionInput,
   CreateDivisionInput,
   CreateFixtureInput,
   CreateInvitationInput,
   CreateNewsPostInput,
+  CreateOfficialInput,
   CreateOrgInput,
   CreatePlayerInput,
   CreateSeasonInput,
@@ -58,8 +61,11 @@ import type {
   TableConfig,
   TeamView,
   TokenPair,
+  OfficialView,
+  UpdateCompetitionInput,
   UpdateFixtureInput,
   UpdateNewsPostInput,
+  UpdateOfficialInput,
   UpdatePlayerInput,
   UpdateSiteSettingsInput,
   UpdateTeamInput,
@@ -74,6 +80,7 @@ import type {
   ScoringFixture,
   ScoringFixturesQuery,
   ScoringPack,
+  RefereeSignInput,
   ScoringState,
   SignInput,
   SyncInput,
@@ -284,12 +291,39 @@ export function createApiClient(options: ApiClientOptions) {
       archive: (orgId: string, playerId: string) =>
         request<PlayerView>(`${org(orgId)}/players/${seg(playerId)}/archive`, { method: 'POST' }),
     },
+    /** For admins: referees and other match officials, with their contact details. */
+    officials: {
+      /** By name. Archived ones only when asked for, and last. */
+      list: (orgId: string, query?: { includeArchived?: boolean }) =>
+        request<OfficialView[]>(`${org(orgId)}/officials${qs(query)}`),
+      create: (orgId: string, input: CreateOfficialInput) =>
+        request<OfficialView>(`${org(orgId)}/officials`, { method: 'POST', body: input }),
+      update: (orgId: string, officialId: string, input: UpdateOfficialInput) =>
+        request<OfficialView>(`${org(orgId)}/officials/${seg(officialId)}`, {
+          method: 'PATCH',
+          body: input,
+        }),
+      /** Who has which role in a match, the referee first. For every member. */
+      ofFixture: (orgId: string, fixtureId: string) =>
+        request<AppointmentView[]>(`${org(orgId)}/fixtures/${seg(fixtureId)}/officials`),
+      /** Replaces all of them. */
+      appoint: (orgId: string, fixtureId: string, input: AppointmentInput[]) =>
+        request<AppointmentView[]>(`${org(orgId)}/fixtures/${seg(fixtureId)}/officials`, {
+          method: 'PUT',
+          body: input,
+        }),
+    },
     competitions: {
       list: (orgId: string) => request<CompetitionView[]>(`${org(orgId)}/competitions`),
       get: (orgId: string, competitionId: string) =>
         request<CompetitionView>(`${org(orgId)}/competitions/${seg(competitionId)}`),
       create: (orgId: string, input: CreateCompetitionInput) =>
         request<CompetitionView>(`${org(orgId)}/competitions`, { method: 'POST', body: input }),
+      update: (orgId: string, competitionId: string, input: UpdateCompetitionInput) =>
+        request<CompetitionView>(`${org(orgId)}/competitions/${seg(competitionId)}`, {
+          method: 'PATCH',
+          body: input,
+        }),
       seasons: (orgId: string, competitionId: string) =>
         request<SeasonView[]>(`${org(orgId)}/competitions/${seg(competitionId)}/seasons`),
       createSeason: (orgId: string, competitionId: string, input: CreateSeasonInput) =>
@@ -441,15 +475,26 @@ export function createApiClient(options: ApiClientOptions) {
       /**
        * Signs for a team that the user is linked to, and gives the state from then on. 409:
        * `scoring.recordChanged` when the match is no longer the one with this hash,
-       * `scoring.flagsOpen`, `scoring.notDone`, or `scoring.sameSigner` for whoever signed for
-       * the other team. Do not repeat it unasked: `state` tells whether the signature is there.
+       * `scoring.flagsOpen`, `scoring.notDone`, `scoring.refereeFirst`, or `scoring.sameSigner`
+       * for whoever signed for the other team. Do not repeat it unasked: `state` tells whether the signature is there.
        */
       sign: (orgId: string, fixtureId: string, input: SignInput) =>
         request<ScoringState>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/sign`, {
           method: 'POST',
           body: input,
         }),
-      /** For admins: confirms the result in place of the teams. The same errors, without `notDone`. */
+      /**
+       * The referee's name, typed on a phone that records a match of two teams. It is part of
+       * the match from then on, so the teams sign (again) after it. The same errors as `sign`,
+       * of those that fit. The same request again changes nothing.
+       */
+      refereeSign: (orgId: string, fixtureId: string, input: RefereeSignInput) =>
+        request<ScoringState>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/referee-sign`, {
+          method: 'POST',
+          body: input,
+        }),
+      /** For admins: confirms the result in place of the teams. The same errors, without `notDone`
+       * and `refereeFirst`. Also in place of a referee who must sign a match of one phone. */
       confirm: (orgId: string, fixtureId: string, input: ConfirmInput) =>
         request<ScoringState>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/confirm`, {
           method: 'POST',

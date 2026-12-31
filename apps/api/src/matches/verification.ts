@@ -1,5 +1,5 @@
 import { ConflictException } from '@nestjs/common';
-import type { Verification } from '@ss/db';
+import type { Fixture, Verification } from '@ss/db';
 import type { TenantTx } from '../club/common';
 
 export const FINISHED = 'scoring.finished';
@@ -15,24 +15,89 @@ export async function clearSignOffs(tx: TenantTx, fixtureId: string): Promise<vo
 }
 
 /**
+ * The signatures by account, of the teams or the league. The referee's stays: use it where the
+ * record is still the one that the referee signed.
+ */
+export async function clearAccountSignOffs(tx: TenantTx, fixtureId: string): Promise<void> {
+  await tx.matchSignOff.deleteMany({
+    where: { fixtureId, method: { in: ['account', 'league'] } },
+  });
+}
+
+/** The setting "The referee must sign" of the competition that a division belongs to. */
+async function settingOf(db: TenantTx, divisionId: string): Promise<boolean> {
+  const division = await db.division.findUnique({
+    where: { id: divisionId },
+    select: { seasonId: true },
+  });
+  const season = division
+    ? await db.season.findUnique({
+        where: { id: division.seasonId },
+        select: { competition: { select: { refereeMustSign: true } } },
+      })
+    : null;
+  return season?.competition.refereeMustSign ?? false;
+}
+
+/**
+ * Whether the referee has to sign the match. One with a result keeps the setting that it got its
+ * result with. A result that an admin typed needs nobody.
+ */
+export async function needsReferee(
+  db: TenantTx,
+  {
+    divisionId,
+    resultSource,
+    refereeMustSign,
+  }: Pick<Fixture, 'divisionId' | 'resultSource' | 'refereeMustSign'>,
+): Promise<boolean> {
+  if (resultSource === 'MANUAL') return false;
+  return refereeMustSign ?? settingOf(db, divisionId);
+}
+
+/**
+ * The match has a result now, and takes over the setting, unless it did so with an earlier one.
+ * Whatever removes the result sets it to null.
+ */
+export async function keepSetting(tx: TenantTx, fixtureId: string): Promise<void> {
+  const fixture = await tx.fixture.findUniqueOrThrow({
+    where: { id: fixtureId },
+    select: { divisionId: true, refereeMustSign: true },
+  });
+  if (fixture.refereeMustSign !== null) return;
+  const refereeMustSign = await settingOf(tx, fixture.divisionId);
+  await tx.fixture.update({ where: { id: fixtureId }, data: { refereeMustSign } });
+}
+
+/**
  * The only place that writes `Fixture.verification`. Call it after every write that changes
  * the result or its source, the sign-offs, or whether two teams record the match.
  */
 export async function refreshVerification(tx: TenantTx, fixtureId: string): Promise<void> {
   const fixture = await tx.fixture.findUnique({
     where: { id: fixtureId },
-    select: { status: true, resultSource: true, verification: true },
+    select: {
+      status: true,
+      divisionId: true,
+      resultSource: true,
+      refereeMustSign: true,
+      verification: true,
+    },
   });
   if (!fixture) return;
   const { status, resultSource, verification: before } = fixture;
   const counts = status === 'COMPLETED' && resultSource === 'EVENTS';
-  const now = counts ? await verificationOf(tx, fixtureId) : null;
+  const now = counts ? await verificationOf(tx, fixtureId, await needsReferee(tx, fixture)) : null;
   if (now !== before) {
     await tx.fixture.update({ where: { id: fixtureId }, data: { verification: now } });
   }
 }
 
-async function verificationOf(tx: TenantTx, fixtureId: string): Promise<Verification | null> {
+async function verificationOf(
+  tx: TenantTx,
+  fixtureId: string,
+  needed: boolean,
+): Promise<Verification | null> {
   const signOffs = await tx.matchSignOff.findMany({
     where: { fixtureId },
     select: { role: true, method: true, recordHash: true },
@@ -41,8 +106,11 @@ async function verificationOf(tx: TenantTx, fixtureId: string): Promise<Verifica
     where: { fixtureId },
     select: { twoTeam: true },
   });
-  if (!state?.twoTeam) return signOffs.some((s) => s.method === 'typed') ? 'onePhone' : null;
   if (signOffs.some((s) => s.method === 'league')) return 'league';
+  if (!state?.twoTeam) {
+    if (needed && !signOffs.some((s) => s.role === 'REFEREE')) return 'provisional';
+    return signOffs.some((s) => s.method === 'typed') ? 'onePhone' : null;
+  }
   const by = (role: string) => signOffs.find((s) => s.role === role && s.method === 'account');
   const [home, away] = [by('HOME_TEAM'), by('AWAY_TEAM')];
   return home && away && home.recordHash === away.recordHash ? 'confirmed' : 'provisional';

@@ -207,11 +207,14 @@ function outcomeOf(run: Run, own: readonly ScoringOp[]): SyncOutcome {
     [...SIDES, 'clock' as const].filter((part) => run.refusals.get(part) === why);
   const taken = refused('taken');
   const forbidden = SIDES.filter((side) => run.refusals.get(side) === 'forbidden');
-  if (taken.length + forbidden.length > 0) return { taken, forbidden };
-  if (own.length === 0) return 'synced';
   const reasons = own.map((op) => run.aside.get(op.opId));
+  if (taken.length + forbidden.length > 0) {
+    const isRefused = reasons.includes('notAllowed');
+    return { taken, forbidden, ...(isRefused ? { signOffs: 'notAllowed' as const } : {}) };
+  }
+  if (own.length === 0) return 'synced';
   if (reasons.includes(null)) return 'offline';
-  return reasons.every((reason) => reason === 'notAllowed') ? 'notAllowed' : 'held';
+  return reasons.includes('notAllowed') ? 'notAllowed' : 'held';
 }
 
 /**

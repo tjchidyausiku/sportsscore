@@ -87,6 +87,8 @@ model Organisation {
   newsPosts           NewsPost[]
   follows             Follow[]
   teamAssignments     TeamAssignment[]
+  officials           Official[]
+  matchOfficials      MatchOfficial[]
 
   @@index([countryCode])
   @@index([parentId])
@@ -334,15 +336,17 @@ model Player {
 }
 
 model Competition {
-  id             String       @id @default(cuid())
-  organisationId String
-  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  name           String
-  sport          String
-  archivedAt     DateTime?    @db.Timestamptz(3)
-  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
-  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
-  seasons        Season[]
+  id              String       @id @default(cuid())
+  organisationId  String
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  name            String
+  sport           String
+  archivedAt      DateTime?    @db.Timestamptz(3)
+  /// For new results: a match with a result has its own copy.
+  refereeMustSign Boolean      @default(false)
+  createdAt       DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime     @updatedAt @db.Timestamptz(3)
+  seasons         Season[]
 
   @@unique([organisationId, id])
   @@index([organisationId])
@@ -450,6 +454,8 @@ model Fixture {
   resultEnteredAt DateTime?     @db.Timestamptz(3)
   /// How far the result is agreed to. Only `refreshVerification` in the API writes it.
   verification    Verification?
+  /// The competition's setting as it was when the match got its result. Null without a result.
+  refereeMustSign Boolean?
   createdAt       DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime      @updatedAt @db.Timestamptz(3)
 
@@ -461,6 +467,7 @@ model Fixture {
   matchFlags       MatchFlag[]
   scoringOps       ScoringOp[]
   matchSignOffs    MatchSignOff[]
+  officials        MatchOfficial[]
 
   // DB check homeTeamId <> awayTeamId is added by raw SQL in the migration.
   @@unique([organisationId, id])
@@ -709,6 +716,12 @@ model MatchSignOff {
   /// Why an admin confirmed it. Only for those who record the match, and admins. Never in a
   /// log or audit data.
   reason         String?
+  /// Of the referee: who was appointed then, if anybody.
+  appointedName  String?
+  /// Of the referee: the team on whose phone it was typed. Null for a league scorer's.
+  side           MatchSide?
+  /// That phone. It never leaves the API.
+  deviceId       String?
   signedAt       DateTime      @db.Timestamptz(3)
   createdAt      DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
@@ -716,6 +729,49 @@ model MatchSignOff {
   @@unique([organisationId, id])
   @@unique([fixtureId, role])
   @@index([organisationId])
+}
+
+/// A referee or another match official. Phone and email are for admins, on the officials routes
+/// only: never in a log, audit data or any other answer.
+model Official {
+  id             String          @id @default(cuid())
+  organisationId String
+  organisation   Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  fullName       String
+  phone          String?
+  email          String?
+  archivedAt     DateTime?       @db.Timestamptz(3)
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @db.Timestamptz(3)
+  appointments   MatchOfficial[]
+
+  @@unique([organisationId, id])
+  @@index([organisationId, fullName])
+}
+
+enum OfficialRole {
+  REFEREE
+  ASSISTANT_1
+  ASSISTANT_2
+  FOURTH
+}
+
+model MatchOfficial {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  fixtureId      String
+  fixture        Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
+  officialId     String
+  official       Official     @relation(fields: [organisationId, officialId], references: [organisationId, id], onDelete: NoAction)
+  role           OfficialRole
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([fixtureId, role])
+  @@unique([fixtureId, officialId])
+  @@index([organisationId, officialId])
 }
 
 model PlayerMatchStat {

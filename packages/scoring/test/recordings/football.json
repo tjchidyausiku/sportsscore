@@ -35,6 +35,8 @@
     },
     "mySides": ["home", "away"],
     "teamSides": [],
+    "everyTeam": true,
+    "officials": [],
     "state": {
       "revision": 0,
       "status": "SCHEDULED",
@@ -52,6 +54,7 @@
       "resultProblem": null,
       "recordHash": null,
       "verification": null,
+      "refereeMustSign": false,
       "seats": [],
       "clockPhone": null,
       "twoTeam": false,
@@ -120,6 +123,7 @@
         "resultProblem": null,
         "recordHash": null,
         "verification": null,
+        "refereeMustSign": false,
         "seats": [],
         "clockPhone": { "deviceId": "phone", "name": "Scorer" },
         "twoTeam": false,
@@ -196,6 +200,7 @@
         "resultProblem": null,
         "recordHash": null,
         "verification": null,
+        "refereeMustSign": false,
         "seats": [
           {
             "side": "home",
@@ -336,6 +341,7 @@
         "resultProblem": null,
         "recordHash": null,
         "verification": null,
+        "refereeMustSign": false,
         "seats": [
           {
             "side": "home",
@@ -468,6 +474,7 @@
         "resultProblem": null,
         "recordHash": null,
         "verification": null,
+        "refereeMustSign": false,
         "seats": [
           {
             "side": "home",
@@ -648,6 +655,7 @@
         "resultProblem": null,
         "recordHash": null,
         "verification": "onePhone",
+        "refereeMustSign": false,
         "seats": [
           {
             "side": "home",
@@ -800,6 +808,8 @@
             "name": "Captain",
             "userId": null,
             "reason": null,
+            "appointedName": null,
+            "side": null,
             "signedAt": "2027-04-03T14:53:30.000Z"
           },
           {
@@ -808,6 +818,8 @@
             "name": "Referee",
             "userId": null,
             "reason": null,
+            "appointedName": null,
+            "side": null,
             "signedAt": "2027-04-03T14:53:00.000Z"
           }
         ],
@@ -880,6 +892,7 @@
         "resultProblem": null,
         "recordHash": null,
         "verification": "onePhone",
+        "refereeMustSign": false,
         "seats": [
           {
             "side": "home",
@@ -1048,6 +1061,8 @@
             "name": "Captain",
             "userId": null,
             "reason": null,
+            "appointedName": null,
+            "side": null,
             "signedAt": "2027-04-03T15:03:30.000Z"
           }
         ],
@@ -1089,6 +1104,7 @@
         "resultProblem": null,
         "recordHash": null,
         "verification": "onePhone",
+        "refereeMustSign": false,
         "seats": [
           {
             "side": "home",
@@ -1257,6 +1273,8 @@
             "name": "Referee",
             "userId": null,
             "reason": null,
+            "appointedName": null,
+            "side": null,
             "signedAt": "2027-04-03T15:06:30.000Z"
           }
         ],

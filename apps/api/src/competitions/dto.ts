@@ -42,6 +42,17 @@ export class CreateCompetitionDto {
   @MinLength(1)
   @MaxLength(64)
   sport!: string;
+
+  @ValidateIf((o: CreateCompetitionDto) => o.refereeMustSign !== undefined)
+  @IsBoolean()
+  refereeMustSign?: boolean;
+}
+
+export class UpdateCompetitionDto {
+  /** Counts for matches that get their result from now on. */
+  @ValidateIf((o: UpdateCompetitionDto) => o.refereeMustSign !== undefined)
+  @IsBoolean()
+  refereeMustSign?: boolean;
 }
 
 export class CreateSeasonDto {

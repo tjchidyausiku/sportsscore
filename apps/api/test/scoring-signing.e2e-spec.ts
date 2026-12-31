@@ -20,6 +20,8 @@ interface SignOffBody {
   name: string;
   userId: string | null;
   reason: string | null;
+  appointedName: string | null;
+  side: Side | null;
   signedAt: string;
 }
 interface StateBody {
@@ -39,6 +41,7 @@ interface StateBody {
   seats: { side: Side; deviceId: string; kind: string; doneAt: string | null }[];
   clockPhone: { deviceId: string } | null;
   twoTeam: boolean;
+  refereeMustSign: boolean;
   events: { id: string; clientId: string | null; voided: boolean }[];
   signOffs: SignOffBody[];
   flags: { id: string; outcome: string }[];
@@ -56,10 +59,12 @@ interface WaitingBody {
     openFlags: number;
     notDone: Side[];
     notSigned: Side[];
+    refereeMissing: boolean;
     resultProblem: string | null;
   }[];
 }
 interface Match {
+  competitionId: string;
   divisionId: string;
   homeId: string;
   awayId: string;
@@ -114,8 +119,9 @@ describe('Scoring: the shared record and its signatures', () => {
     db.teamAssignment.create({ data: { organisationId: orgId, teamId, userId: u.user.id } });
 
   /** A match with a scorer linked to each team. */
-  async function mkMatch(sport = 'football'): Promise<Match> {
-    const competitionId = await inOrg('/competitions', { name: uname('Cup'), sport });
+  async function mkMatch(sport = 'football', refereeMustSign = false): Promise<Match> {
+    const cup = { name: uname('Cup'), sport, refereeMustSign };
+    const competitionId = await inOrg('/competitions', cup);
     const seasonId = await inOrg(`/competitions/${competitionId}/seasons`, {
       name: uname('Season'),
       startsOn: '2027-03-01',
@@ -145,7 +151,7 @@ describe('Scoring: the shared record and its signatures', () => {
     await link(home, homeId);
     await link(away, awayId);
     return {
-      ...{ divisionId, homeId, awayId, fixtureId, home, away },
+      ...{ competitionId, divisionId, homeId, awayId, fixtureId, home, away },
       ...{ p1: await mkPlayer(), p2: await mkPlayer(), q1: await mkPlayer(), q2: await mkPlayer() },
     };
   }
@@ -209,6 +215,17 @@ describe('Scoring: the shared record and its signatures', () => {
 
   const sign = (m: Match, side: Side, u: RegisteredUser, recordHash: string | null) =>
     call(m, '/sign', u, { side, recordHash });
+  const refereeSign = (m: Match, u: RegisteredUser, name: unknown, recordHash: unknown) =>
+    call(m, '/referee-sign', u, { name, recordHash });
+  const appoint = async (m: Match, fullName: string) => {
+    const officialId = await inOrg('/officials', { fullName });
+    const body = [{ role: 'REFEREE', officialId }];
+    await web('put', `/fixtures/${m.fixtureId}/officials`, body).expect(200);
+    return officialId;
+  };
+  const setting = (m: Match, refereeMustSign: boolean) =>
+    web('patch', `/competitions/${m.competitionId}`, { refereeMustSign }).expect(200);
+  const refereeOf = (state: StateBody) => state.signOffs.find((s) => s.role === 'REFEREE');
   const confirm = (m: Match, body: object, u = owner) => call(m, '/confirm', u, body);
   /** Whether the answer is this error. */
   const says = (message: string) => (res: request.Response) => {
@@ -234,15 +251,19 @@ describe('Scoring: the shared record and its signatures', () => {
     op('finish'),
   ];
   /** Played and ended; the away side has sent `away`. It is 1-0 without a goal in that. */
-  async function finished(away: (m: Match) => Op[] = (m) => [lineup(m, 'away')], sport?: string) {
-    const m = await mkMatch(sport);
+  async function finished(
+    away: (m: Match) => Op[] = (m) => [lineup(m, 'away')],
+    sport?: string,
+    refereeMustSign?: boolean,
+  ) {
+    const m = await mkMatch(sport, refereeMustSign);
     await theirs(m, away(m));
     await ours(m, homeOps(m));
     return m;
   }
   /** The same, and both have entered everything. */
-  async function ready(): Promise<{ m: Match; hash: string }> {
-    const m = await finished();
+  async function ready(refereeMustSign = false): Promise<{ m: Match; hash: string }> {
+    const m = await finished(undefined, undefined, refereeMustSign);
     await ours(m, [done('home')]);
     const { state } = await theirs(m, [done('away')]);
     return { m, hash: state.recordHash ?? '' };
@@ -638,6 +659,7 @@ describe('Scoring: the shared record and its signatures', () => {
         {
           ...{ role: 'HOME_TEAM', method: 'account', name: 'Home Banda' },
           ...{ userId: m.home.user.id, reason: null, signedAt: expect.any(String) as string },
+          ...{ appointedName: null, side: null },
         },
       ]);
       const second = (await sign(m, 'away', m.away, hash).expect(200)).body as StateBody;
@@ -1030,6 +1052,337 @@ describe('Scoring: the shared record and its signatures', () => {
     });
   });
 
+  describe('the referee signs first', () => {
+    it('a required referee comes before the teams, and is part of what they sign', async () => {
+      const { m, hash } = await ready(true);
+      await appoint(m, 'T Moyo');
+      expect(await stateOf(m)).toMatchObject({ refereeMustSign: true, recordHash: hash });
+      await sign(m, 'home', m.home, hash).expect(409).expect(says('scoring.refereeFirst'));
+      const before = await stateRow(m);
+      const res = await refereeSign(m, m.home, ' T Moyo ', hash).expect(200);
+      const state = res.body as StateBody;
+      expect(refereeOf(state)).toEqual({
+        ...{ role: 'REFEREE', method: 'typed', name: 'T Moyo', userId: m.home.user.id },
+        ...{ reason: null, appointedName: 'T Moyo', side: 'home' },
+        signedAt: expect.any(String) as string,
+      });
+      expect(state.recordHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(state.recordHash).not.toBe(hash);
+      expect(state.verification).toBe('provisional');
+      expect(state.revision).toBe(before.revision + 1);
+      expect(await rowsOf(m)).toMatchObject([
+        { role: 'REFEREE', deviceId: 'phone-home', side: 'home', recordHash: hash },
+      ]);
+      // The hash of before is another record now.
+      await sign(m, 'away', m.away, hash).expect(409).expect(says('scoring.recordChanged'));
+      await sign(m, 'home', m.home, state.recordHash).expect(200);
+      await sign(m, 'away', m.away, state.recordHash).expect(200);
+      expect(await verificationOf(m)).toBe('confirmed');
+    });
+
+    it('the first thing in the way is another: done comes before the referee', async () => {
+      const m = await finished(undefined, undefined, true);
+      const { state } = await ours(m, [done('home')]);
+      await sign(m, 'home', m.home, state.recordHash).expect(409).expect(says('scoring.notDone'));
+    });
+
+    it('without the setting the teams sign without a referee', async () => {
+      const { m } = await confirmed();
+      expect(await stateOf(m)).toMatchObject({ refereeMustSign: false, verification: 'confirmed' });
+    });
+
+    it('a stand-in’s name is kept with the name of the appointed referee', async () => {
+      const { m, hash } = await ready();
+      const official = await appoint(m, 'T Moyo');
+      const { body } = await refereeSign(m, m.away, 'S Dube', hash).expect(200);
+      const first = body as StateBody;
+      expect(refereeOf(first)).toMatchObject({
+        ...{ name: 'S Dube', appointedName: 'T Moyo', side: 'away' },
+      });
+      // What counts is who was appointed then, and another appointment cancels nothing.
+      await web('patch', `/officials/${official}`, { fullName: 'Other' }).expect(200);
+      await web('put', `/fixtures/${m.fixtureId}/officials`, []).expect(200);
+      const now = await stateOf(m);
+      expect(refereeOf(now)).toMatchObject({ appointedName: 'T Moyo' });
+      expect(now.recordHash).toBe(first.recordHash);
+      const again = await refereeSign(m, m.away, 'S Dube', first.recordHash).expect(200);
+      expect(refereeOf(again.body as StateBody)).toMatchObject({ appointedName: null });
+    });
+
+    it('an answer that was lost: the same request again changes nothing', async () => {
+      const { m, hash } = await ready();
+      const { body } = await refereeSign(m, m.home, 'T Moyo', hash).expect(200);
+      const { revision, recordHash } = body as StateBody;
+      await sign(m, 'away', m.away, recordHash).expect(200);
+      const again = await refereeSign(m, m.home, 'T Moyo', hash).expect(200);
+      expect(again.body).toMatchObject({ revision: revision + 1, recordHash });
+      expect((await rowsOf(m)).map((r) => r.role).sort()).toEqual(['AWAY_TEAM', 'REFEREE']);
+      // Another name, or somebody else, is not the same request.
+      for (const [u, name] of [
+        [m.home, 'S Dube'],
+        [m.away, 'T Moyo'],
+      ] as const) {
+        await refereeSign(m, u, name, hash).expect(409).expect(says('scoring.recordChanged'));
+      }
+    });
+
+    it('a new name removes the signatures of both teams', async () => {
+      const { m, hash } = await ready();
+      const { body } = await refereeSign(m, m.home, 'T Moyo', hash).expect(200);
+      const { recordHash } = body as StateBody;
+      await sign(m, 'home', m.home, recordHash).expect(200);
+      await sign(m, 'away', m.away, recordHash).expect(200);
+      expect(await verificationOf(m)).toBe('confirmed');
+      const after = (await refereeSign(m, m.away, 'S Dube', recordHash).expect(200))
+        .body as StateBody;
+      expect(after.signOffs).toMatchObject([{ role: 'REFEREE', name: 'S Dube', side: 'away' }]);
+      expect(after.verification).toBe('provisional');
+      expect(after.recordHash).not.toBe(recordHash);
+    });
+
+    it('a referee who comes after a team did removes that signature', async () => {
+      const { m, hash } = await ready();
+      await sign(m, 'home', m.home, hash).expect(200);
+      const { body } = await refereeSign(m, m.away, 'T Moyo', hash).expect(200);
+      expect((body as StateBody).signOffs.map((s) => s.role)).toEqual(['REFEREE']);
+    });
+
+    it('needs both done, no open flags, and the record that was seen', async () => {
+      const m = await finished((x) => [lineup(x, 'away'), goal(x, 'away')]);
+      const { recordHash } = await stateOf(m);
+      await refereeSign(m, m.home, 'T Moyo', recordHash)
+        .expect(409)
+        .expect(says('scoring.notDone'));
+      await ours(m, [done('home')]);
+      const { state } = await theirs(m, [done('away')]);
+      const about = state.events.find((e) => !e.voided)?.clientId ?? '';
+      const flag = flagOn(about, 'home');
+      await ours(m, [flag]);
+      await refereeSign(m, m.home, 'T Moyo', recordHash)
+        .expect(409)
+        .expect(says('scoring.flagsOpen'));
+      await refereeSign(m, m.home, 'T Moyo', 'b'.repeat(64))
+        .expect(409)
+        .expect(says('scoring.recordChanged'));
+      await ours(m, [op('withdrawFlag', { flagOpId: flag.opId })]);
+      for (const name of ['', '  ', 'x'.repeat(121), 'a\nb', 7, null]) {
+        await refereeSign(m, m.home, name, recordHash).expect(400);
+      }
+      await refereeSign(m, m.home, 'x'.repeat(120), recordHash).expect(200);
+    });
+
+    it('needs a match of two teams that is over, with a result of its entries', async () => {
+      const m = await mkMatch();
+      await ours(m, [clock(), goal(m, 'home')]);
+      const none = 'a'.repeat(64);
+      await refereeSign(m, m.home, 'R', none).expect(409).expect(says('scoring.notFinished'));
+      const one = await mkMatch();
+      const { state } = await neutral(one, homeOps(one));
+      await refereeSign(one, scorer, 'R', state.recordHash ?? none)
+        .expect(409)
+        .expect(says('scoring.flagNotTwoTeam'));
+      const { m: typed, hash } = await ready();
+      const result = { home: { score: 2 }, away: { score: 0 } };
+      await web('put', `/fixtures/${typed.fixtureId}/result`, result).expect(200);
+      await refereeSign(typed, typed.home, 'R', hash)
+        .expect(409)
+        .expect(says('scoring.resultEntered'));
+    });
+
+    it('is for those with a seat, admins and neutral scorers', async () => {
+      const { m, hash } = await ready();
+      const colleague = await member('TEAM_SCORER', 'Colleague');
+      await link(colleague, m.homeId);
+      await refereeSign(m, colleague, 'R', hash).expect(403).expect(says('scoring.teamForbidden'));
+      await refereeSign(m, await member('TEAM_SCORER', 'Nobody'), 'R', hash).expect(403);
+      await refereeSign(m, await member('FAN', 'Fan'), 'R', hash).expect(403);
+      const by = async (u: RegisteredUser, recordHash: string | null) =>
+        (await refereeSign(m, u, 'R', recordHash).expect(200)).body as StateBody;
+      const first = await by(scorer, hash);
+      expect(refereeOf(first)).toMatchObject({ side: null });
+      expect(refereeOf(await by(owner, first.recordHash))).toMatchObject({ side: null });
+      // The link is gone, and with it the right, although the phone still has its seat.
+      await db.teamAssignment.deleteMany({ where: { userId: m.home.user.id } });
+      await refereeSign(m, m.home, 'R', hash).expect(403);
+    });
+
+    it('names the team of whoever records both sides', async () => {
+      const m = await mkMatch();
+      const { state } = await ours(m, [...homeOps(m), done('home'), done('away')], {
+        cover: ['away'],
+      });
+      expect(state.seats.map((s) => s.kind)).toEqual(['team', 'covering']);
+      const { body } = await refereeSign(m, m.home, 'R', state.recordHash).expect(200);
+      expect(refereeOf(body as StateBody)).toMatchObject({ side: 'home' });
+    });
+
+    it('names the team of a phone that only stands in for the other one', async () => {
+      const m = await mkMatch();
+      const second = await member('TEAM_SCORER', 'Second');
+      await link(second, m.homeId);
+      await ours(m, homeOps(m).slice(0, 2));
+      await sync(m, second, { deviceId: 'phone-2' }, [lineup(m, 'away'), goal(m, 'away')], {
+        cover: ['away'],
+      });
+      await ours(m, [...homeOps(m).slice(2), done('home')]);
+      const { state } = await sync(m, second, { deviceId: 'phone-2' }, [done('away')]);
+      const { body } = await refereeSign(m, second, 'R', state.recordHash).expect(200);
+      expect(refereeOf(body as StateBody)).toMatchObject({ side: 'home' });
+      expect(await rowsOf(m)).toMatchObject([{ deviceId: 'phone-2' }]);
+    });
+
+    it('a change of the record removes the referee’s signature too', async () => {
+      const { m, hash } = await ready(true);
+      const { body } = await refereeSign(m, m.home, 'T Moyo', hash).expect(200);
+      await sign(m, 'home', m.home, (body as StateBody).recordHash).expect(200);
+      const { state } = await theirs(m, [goal(m, 'away')]);
+      expect(state).toMatchObject({ signOffs: [], refereeMustSign: true });
+      await sign(m, 'home', m.home, state.recordHash)
+        .expect(409)
+        .expect(says('scoring.refereeFirst'));
+    });
+
+    it('a new flag leaves it: the record is the same', async () => {
+      const { m, hash } = await ready();
+      const { body } = await refereeSign(m, m.home, 'T Moyo', hash).expect(200);
+      const { recordHash, events } = body as StateBody;
+      await sign(m, 'home', m.home, recordHash).expect(200);
+      await sign(m, 'away', m.away, recordHash).expect(200);
+      const flag = flagOn(events.find((e) => !e.voided)?.clientId ?? '', 'away');
+      const { state } = await theirs(m, [flag]);
+      expect(state).toMatchObject({ verification: 'provisional', recordHash });
+      expect(state.signOffs.map((s) => s.role)).toEqual(['REFEREE']);
+    });
+
+    it('after the league confirmed, only admins and neutral scorers change it', async () => {
+      const { m, hash } = await byLeague();
+      await refereeSign(m, m.home, 'R', hash).expect(409).expect(says('scoring.finished'));
+      const { body } = await refereeSign(m, scorer, 'R', hash).expect(200);
+      expect(body).toMatchObject({ verification: 'provisional', signOffs: [{ role: 'REFEREE' }] });
+    });
+
+    it('an admin confirms without a referee', async () => {
+      const { m, hash } = await ready(true);
+      await confirm(m, { reason: 'No referee came', recordHash: hash }).expect(200);
+      expect(await verificationOf(m)).toBe('league');
+    });
+
+    it('a new name and a team’s signature at once: never signed for another referee', async () => {
+      for (let round = 0; round < 4; round++) {
+        const { m, hash } = await ready();
+        const { body } = await refereeSign(m, m.home, 'T Moyo', hash).expect(200);
+        const { recordHash } = body as StateBody;
+        const [signed, named] = await Promise.all([
+          sign(m, 'away', m.away, recordHash),
+          refereeSign(m, m.home, 'S Dube', recordHash),
+        ]);
+        expect(named.status).toBe(200);
+        expect([200, 409]).toContain(signed.status);
+        expect((await rowsOf(m)).map((r) => r.role)).toEqual(['REFEREE']);
+      }
+    });
+  });
+
+  describe('the setting and matches with a result', () => {
+    it('a match keeps the setting that it got its result with', async () => {
+      const { m, hash } = await ready();
+      await setting(m, true);
+      expect(await stateOf(m)).toMatchObject({ refereeMustSign: false });
+      await sign(m, 'home', m.home, hash).expect(200);
+      // Made again from its entries, it is still the same match.
+      const { state } = await theirs(m, [goal(m, 'away')]);
+      expect(state).toMatchObject({ refereeMustSign: false, officialScore: { home: 1, away: 1 } });
+      await sign(m, 'home', m.home, state.recordHash).expect(200);
+
+      const { m: strict, hash: seen } = await ready(true);
+      await setting(strict, false);
+      await sign(strict, 'home', strict.home, seen)
+        .expect(409)
+        .expect(says('scoring.refereeFirst'));
+      // Cleared, it has none, and takes over what is set by then.
+      const path = `/fixtures/${strict.fixtureId}/result`;
+      await web('delete', path).expect(200);
+      expect((await row(strict)).refereeMustSign).toBeNull();
+      expect(await stateOf(strict)).toMatchObject({ refereeMustSign: false });
+      await web('post', `${path}/from-events`, {}).expect(200);
+      expect((await row(strict)).refereeMustSign).toBe(false);
+    });
+
+    it('a typed result never waits for a referee', async () => {
+      const m = await mkMatch('football', true);
+      const result = { home: { score: 2 }, away: { score: 0 } };
+      await web('put', `/fixtures/${m.fixtureId}/result`, result).expect(200);
+      expect(await verificationOf(m)).toBeNull();
+      expect(await stateOf(m)).toMatchObject({ refereeMustSign: false, recordHash: null });
+      // Made from the entries after all, it does.
+      await web('post', `/fixtures/${m.fixtureId}/result/from-events`, {}).expect(200);
+      expect(await verificationOf(m)).toBe('provisional');
+    });
+  });
+
+  describe('one phone, and the referee must sign', () => {
+    const signOff = (role: string, name: string) =>
+      op('signOff', { role, name, homeScore: 1, awayScore: 0 });
+
+    it('is provisional and waits until the referee’s name is typed', async () => {
+      const m = await mkMatch('football', true);
+      await appoint(m, 'T Moyo');
+      const { state } = await neutral(m, [...homeOps(m), signOff('HOME_CAPTAIN', 'C')]);
+      expect(state).toMatchObject({ verification: 'provisional', twoTeam: false });
+      const waiting = await http()
+        .get(`/v1/orgs/${orgId}/scoring/waiting`)
+        .set(...as(owner))
+        .expect(200);
+      const item = (waiting.body as WaitingBody).items.find((i) => i.id === m.fixtureId);
+      expect(item).toMatchObject({
+        ...{ refereeMissing: true, notDone: [], notSigned: [], openFlags: 0 },
+      });
+      const signed = await neutral(m, [signOff('REFEREE', 's  dube')]);
+      expect(signed.state.verification).toBe('onePhone');
+      expect(refereeOf(signed.state)).toMatchObject({ name: 's  dube', appointedName: 'T Moyo' });
+      // A change takes the name away again.
+      expect((await neutral(m, [goal(m, 'home')])).state).toMatchObject({
+        ...{ verification: 'provisional', signOffs: [] },
+      });
+    });
+
+    it('an admin confirms it instead, for what they saw', async () => {
+      const m = await mkMatch('football', true);
+      const { state } = await neutral(m, homeOps(m));
+      const body = { reason: 'No referee came', recordHash: 'a'.repeat(64) };
+      await confirm(m, body).expect(409).expect(says('scoring.recordChanged'));
+      const { recordHash } = state;
+      const res = await confirm(m, { ...body, recordHash }).expect(200);
+      expect(res.body).toMatchObject({ verification: 'league' });
+      expect((await neutral(m, [goal(m, 'home')])).state).toMatchObject({
+        ...{ verification: 'provisional', signOffs: [] },
+      });
+    });
+
+    it('is as before without the setting, and cannot be confirmed', async () => {
+      const m = await mkMatch();
+      const { state } = await neutral(m, homeOps(m));
+      expect(state).toMatchObject({ verification: null, recordHash: null });
+      await confirm(m, { reason: 'Why', recordHash: 'a'.repeat(64) })
+        .expect(409)
+        .expect(says('scoring.flagNotTwoTeam'));
+    });
+  });
+
+  it('the pack has the officials by name, and says who may type sign-offs', async () => {
+    const m = await mkMatch();
+    await appoint(m, 'T Moyo');
+    const both = await member('TEAM_SCORER', 'Both');
+    await link(both, m.homeId);
+    await link(both, m.awayId);
+    const packOf = async (u: RegisteredUser) => (await call(m, '', u).expect(200)).body as object;
+    const officials = [{ role: 'REFEREE', name: 'T Moyo' }];
+    expect(await packOf(m.away)).toMatchObject({ officials, everyTeam: false });
+    expect(await packOf(both)).toMatchObject({ officials, everyTeam: false });
+    expect(await packOf(scorer)).toMatchObject({ officials, everyTeam: true });
+    expect(await packOf(owner)).toMatchObject({ officials, everyTeam: true });
+  });
+
   describe('the waiting list', () => {
     const waiting = async (u = owner, status = 200) =>
       (
@@ -1055,6 +1408,10 @@ describe('Scoring: the shared record and its signatures', () => {
       expect(await itemOf(other)).toMatchObject({ openFlags: 0, notDone: [], notSigned: ['home'] });
       await sign(other, 'home', other.home, hash).expect(200);
       expect(await itemOf(other)).toBeUndefined();
+      const { m: strict, hash: seen } = await ready(true);
+      expect(await itemOf(strict)).toMatchObject({ refereeMissing: true });
+      await refereeSign(strict, strict.home, 'R', seen).expect(200);
+      expect(await itemOf(strict)).toMatchObject({ refereeMissing: false });
     });
 
     it('has the oldest first, at most 100, and says when there are more', async () => {
@@ -1076,7 +1433,7 @@ describe('Scoring: the shared record and its signatures', () => {
         orderBy: { kickoffAt: 'asc' },
         take: 1,
       });
-      expect(full.items[0]).toMatchObject({ id: first?.id, notDone: ['home', 'away'] });
+      expect(full.items[0]).toMatchObject({ id: first?.id, notDone: [] });
       expect(full.more).toBe(true);
       await db.fixture.deleteMany({ where: { divisionId, round: 2 } });
       expect((await waiting()).more).toBe(false);
@@ -1093,6 +1450,7 @@ describe('Scoring: the shared record and its signatures', () => {
     const REASON = 'Zqreason';
     const { m, hash } = await ready();
     await db.user.update({ where: { id: m.home.user.id }, data: { displayName: 'Zqsigner' } });
+    const hashes = [hash];
     const written: string[] = [];
     for (const stream of [process.stdout, process.stderr]) {
       jest.spyOn(stream, 'write').mockImplementation((text) => {
@@ -1105,8 +1463,13 @@ describe('Scoring: the shared record and its signatures', () => {
     listener.on('pmessage', (_pattern, _channel, text: string) => heard.push(text));
     try {
       await listener.psubscribe('*');
-      await sign(m, 'home', m.home, hash).expect(200);
-      await confirm(m, { reason: REASON, recordHash: hash }).expect(200);
+      await appoint(m, 'Zqappointed');
+      const named = await refereeSign(m, m.home, 'Zqreferee', hash).expect(200);
+      hashes.push((named.body as StateBody).recordHash ?? '');
+      // The phone it was typed on stays here too.
+      expect(refereeOf(named.body as StateBody)).not.toHaveProperty('deviceId');
+      await sign(m, 'home', m.home, hashes[1] ?? '').expect(200);
+      await confirm(m, { reason: REASON, recordHash: hashes[1] }).expect(200);
       await sleep(200);
     } finally {
       listener.disconnect();
@@ -1115,10 +1478,12 @@ describe('Scoring: the shared record and its signatures', () => {
     expect(heard.some((text) => text.includes(m.fixtureId))).toBe(true);
     const audits = await db.auditLog.findMany({ where: { organisationId: orgId } });
     const all = JSON.stringify([heard, written, audits, await news.getJobs()]);
-    for (const secret of [REASON, 'Zqsigner', hash]) expect(all).not.toContain(secret);
+    for (const secret of [REASON, 'Zqsigner', 'Zqreferee', 'Zqappointed', ...hashes])
+      expect(all).not.toContain(secret);
     const own = audits.filter((a) => a.entityId === m.fixtureId);
     expect(own.filter((a) => a.action.startsWith('match.')).map((a) => [a.action, a.data])).toEqual(
       expect.arrayContaining([
+        ['match.refereeSign', { side: 'home' }],
         ['match.sign', { side: 'home' }],
         ['match.confirm', { outcome: 'league' }],
       ]),

@@ -2,6 +2,7 @@ import en from './locales/en.json';
 import nd from './locales/nd.json';
 import sn from './locales/sn.json';
 
+export { officialRole, refereeSigned } from './officials';
 export { clockWords, periodName, type PeriodRules } from './periods';
 
 export type Locale = 'en' | 'sn' | 'nd';

@@ -8,12 +8,17 @@ import type {
 
 export type SideKey = 'home' | 'away';
 
+/** What an official does in a match, the referee first. */
+export const OFFICIAL_ROLES = ['REFEREE', 'ASSISTANT_1', 'ASSISTANT_2', 'FOURTH'] as const;
+export type OfficialRole = (typeof OFFICIAL_ROLES)[number];
+
 /** Those whose names are typed on the one phone that recorded a match. */
 export const SIGN_OFF_ROLES = ['HOME_CAPTAIN', 'AWAY_CAPTAIN', 'REFEREE'] as const;
 export type SignOffRole = (typeof SIGN_OFF_ROLES)[number];
 
 /**
- * How far a result is agreed to. `provisional`: of two teams, and not both have signed it.
+ * How far a result is agreed to. `provisional`: of two teams, and not both have signed it, or of
+ * one phone, and the referee who must sign has not.
  * `confirmed`: both signed the match as it is. `league`: an admin confirmed it, with a reason.
  * `onePhone`: names were typed on the phone that recorded it. Null: no result, one that an admin
  * typed, or one phone without a sign-off.
@@ -27,16 +32,32 @@ export interface SignOff {
   method: 'typed' | 'account' | 'league';
   /** As it was then. It may be empty. */
   name: string;
-  /** Null for a typed name, and when the account is gone. */
+  /**
+   * Of the referee in a match of two teams: on whose phone the name was typed. Null for a name
+   * typed on the one phone of a match, and when the account is gone.
+   */
   userId: string | null;
   /** Why an admin confirmed the result. */
   reason: string | null;
+  /**
+   * Of the referee: who was appointed at that time; null for nobody. `isStandIn` of `@ss/core`
+   * says whether somebody else signed.
+   */
+  appointedName: string | null;
+  /** Of the referee: the team on whose phone it was typed. Null for a league scorer's. */
+  side: SideKey | null;
   signedAt: string;
 }
 
 /** `recordHash`: of the state that the person saw. */
 export interface SignInput {
   side: SideKey;
+  recordHash: string;
+}
+
+/** `name`: 1 to 120 characters, without control characters. */
+export interface RefereeSignInput {
+  name: string;
   recordHash: string;
 }
 
@@ -50,8 +71,11 @@ export interface ConfirmInput {
 export interface WaitingMatch extends ScoringFixture {
   /** Disagreements that nobody has settled. */
   openFlags: number;
-  /** The sides that have not said that they entered everything. */
+  /** The referee must sign, and has not. */
+  refereeMissing: boolean;
+  /** The sides that have not said that they entered everything. None in a match of one phone. */
   notDone: SideKey[];
+  /** None in a match of one phone. */
   notSigned: SideKey[];
   /** Why the entries make no valid result: an i18n key. */
   resultProblem: string | null;
@@ -101,6 +125,10 @@ export interface ScoringPack {
   mySides: SideKey[];
   /** Those of a team that the user is linked to: it gets its side back from whoever covers. */
   teamSides: SideKey[];
+  /** An admin or a neutral scorer, who may act for every team, and type the sign-offs. */
+  everyTeam: boolean;
+  /** Who was appointed, the referee first. Names only. */
+  officials: { role: OfficialRole; name: string }[];
   state: ScoringState;
 }
 
@@ -164,7 +192,7 @@ export type ScoringOp = { opId: string; at: number } & (
   | { kind: 'done'; side: SideKey }
   | { kind: 'finish' }
   /**
-   * `name`: 1 to 80 characters. The score is the one that was signed: refused with
+   * `name`: 1 to 120 characters. The score is the one that was signed: refused with
    * `scoring.otherScore` when it is not that of the official result, and with
    * `scoring.signOnline` in a match of two teams: there each team signs with its account.
    */
@@ -299,6 +327,11 @@ export interface ScoringState {
    */
   recordHash: string | null;
   verification: Verification | null;
+  /**
+   * The referee has to sign, before the teams do. As the competition says, until the match has
+   * its result. A result that an admin typed needs nobody.
+   */
+  refereeMustSign: boolean;
   /** Of the sides that somebody records, home first. */
   seats: Seat[];
   /** The phone that runs the clock, until the match is finished. */

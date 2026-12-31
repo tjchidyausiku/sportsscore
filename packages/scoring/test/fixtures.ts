@@ -38,6 +38,7 @@ export function stateOf(fields: Partial<ScoringState> = {}): ScoringState {
     resultProblem: null,
     recordHash: null,
     verification: null,
+    refereeMustSign: false,
     seats: [],
     clockPhone: null,
     twoTeam: false,
@@ -84,6 +85,8 @@ export function packOf(
     squads: { home: [], away: [] },
     mySides: ['home', 'away'],
     teamSides: [],
+    everyTeam: true,
+    officials: [],
     state: stateOf(state),
   };
 }

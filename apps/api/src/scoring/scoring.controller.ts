@@ -7,6 +7,7 @@ import { Roles } from '../orgs/roles.decorator';
 import {
   ConfirmDto,
   FlagDecisionDto,
+  RefereeSignDto,
   ScoringFixturesQuery,
   ScoringStateQuery,
   SignDto,
@@ -88,6 +89,17 @@ export class ScoringController {
     @Body() dto: SignDto,
   ): Promise<ScoringState> {
     return this.signing.sign(ctx, fixtureId, dto);
+  }
+
+  /** The referee's name, typed on a phone that records the match, before the teams sign. */
+  @Post(':fixtureId/referee-sign')
+  @HttpCode(200)
+  refereeSign(
+    @Ctx() ctx: ClubCtx,
+    @Param('fixtureId') fixtureId: string,
+    @Body() dto: RefereeSignDto,
+  ): Promise<ScoringState> {
+    return this.signing.refereeSign(ctx, fixtureId, dto);
   }
 
   /** An admin confirms the result in place of the teams. */
