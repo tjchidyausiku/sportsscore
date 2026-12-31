@@ -422,6 +422,29 @@ describe('syncMatch', () => {
       expect(await store.problems('match')).toMatchObject([{ opId: bad.opId }]);
     });
 
+    it('an undo and its correction are in one request, or someone could take the side between', async () => {
+      const { store, server, sync, add } = await setUp();
+      const wrong = await add();
+      await sync();
+      const replaces = { eventOpId: wrong.opId };
+      await store.addAll('u1', 'match', [
+        ...Array.from({ length: 99 }, () => goal(1, { teamId: 'away' })),
+        { kind: 'void', ...replaces },
+        goal(2, { replaces }),
+      ]);
+      server.afterApply = () => {
+        server.afterApply = null;
+        server.give('Farai', 'home');
+      };
+      expect(await sync()).toEqual({ taken: ['home'], forbidden: [] });
+      expect(server.requests.map((r) => r.ops.length)).toEqual([1, 99, 2]);
+      // The goal still counts as it was, until both arrive.
+      expect(server.state().homeScore).toBe(1);
+      expect(await store.pending('match')).toHaveLength(2);
+      expect(await sync({ take: ['home'] })).toBe('synced');
+      expect(server.state().homeScore).toBe(1);
+    });
+
     it('a correction is not sent without its undo', async () => {
       const { store, server, sync, add } = await setUp();
       const wrong = await add();

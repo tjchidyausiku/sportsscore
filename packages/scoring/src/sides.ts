@@ -85,7 +85,9 @@ export function withDependents(
 /**
  * The next request: the oldest of `own` that may go now. The server knows what an operation is
  * about only from the same request or once it has it. So one about an event that still waits on
- * this phone (`waiting`, whoever logged it) goes only behind that event.
+ * this phone (`waiting`, whoever logged it) goes only behind that event. And a void goes along
+ * with its correction: between two requests another phone could take the side, and the event
+ * would be gone with nothing in its place.
  */
 export function nextBatch(
   own: readonly ScoringOp[],
@@ -103,6 +105,15 @@ export function nextBatch(
     batch.push(op);
     going.add(op.opId);
   }
+  const last = batch.at(-1);
+  const next = last && own[own.indexOf(last) + 1];
+  const isSplit =
+    last?.kind === 'void' &&
+    next?.kind === 'event' &&
+    next.replaces !== undefined &&
+    keyOf(next.replaces) === keyOf(last);
+  // A malformed operation is looked for one by one: then they cannot go together.
+  if (isSplit && batch.length > 1) batch.pop();
   return batch;
 }
 

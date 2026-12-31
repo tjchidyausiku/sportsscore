@@ -137,9 +137,6 @@ describe.each(['neutral', 'teams'] as const)('two phones and the server agree (%
     }
     const phones = [await phoneOf(server, 'A', random), await phoneOf(server, 'B', random)];
 
-    /** Whose last answer may have been lost. */
-    const unsure = new Set<string>();
-
     for (let step = 0; step < 60; step++) {
       const phone = random.of(phones);
       const { store, userId } = phone;
@@ -153,18 +150,16 @@ describe.each(['neutral', 'teams'] as const)('two phones and the server agree (%
         await store.setSides(userId, 'match', random.of([['home'], ['away'], ['home', 'away']]));
       } else {
         const take = random.chance(0.4) ? [random.of(PARTS)] : undefined;
-        if (!take && !unsure.has(userId) && random.chance(0.5)) {
+        if (!take && random.chance(0.5)) {
           // Nothing changes meanwhile, so the phone knows what the server will make of it.
           await phone.hear();
           const expected = comparable(await phone.show());
           await phone.sync();
           expect(comparable(await phone.show()), `step ${step}`).toEqual(expected);
         } else {
-          // A void may have arrived without its correction, and no state says whose void it was.
-          if (lose(server, random)) unsure.add(userId);
-          else {
-            unsure.delete(userId);
-            if (random.chance(0.4)) changeHands(server, userId === 'A' ? 'B' : 'A', random);
+          const isLost = lose(server, random);
+          if (!isLost && random.chance(0.4)) {
+            changeHands(server, userId === 'A' ? 'B' : 'A', random);
           }
           await phone.sync(take);
         }
