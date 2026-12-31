@@ -13,7 +13,7 @@ import { toEventView, type EventView } from '../matches/events.service';
 import { MatchStateService, type Score } from '../matches/match-state.service';
 import { teamAccessOf } from '../orgs/team-access';
 import type { ScoringFixturesQuery } from './dto';
-import { openMatch, scorerName, SIDES, sidesOf, type SideKey } from './seats';
+import { openMatch, scorerName, SIDES, sidesOf, teamSidesOf, type SideKey } from './seats';
 
 export type ScoringTeam = FixtureView['home'] & { logoUrl: string | null };
 
@@ -91,6 +91,8 @@ export interface ScoringPack {
   squads: { home: PackPlayer[]; away: PackPlayer[] };
   /** The sides that the user may record without covering. */
   mySides: SideKey[];
+  /** Those of a team that the user is linked to: it gets its side back from whoever covers. */
+  teamSides: SideKey[];
   state: ScoringState;
 }
 
@@ -161,6 +163,7 @@ export class PackService {
           away: await squad('away', away.id),
         },
         mySides,
+        teamSides: teamSidesOf(rights),
         state,
       };
     }, SNAPSHOT);

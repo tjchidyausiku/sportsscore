@@ -2867,6 +2867,7 @@
         "away": []
       },
       "mySides": ["home"],
+      "teamSides": ["home"],
       "state": {
         "revision": 0,
         "status": "SCHEDULED",
@@ -2915,6 +2916,7 @@
         ]
       },
       "mySides": ["away"],
+      "teamSides": ["away"],
       "state": {
         "revision": 0,
         "status": "SCHEDULED",

@@ -204,7 +204,7 @@ function createOpenMatch(deps: {
       // The operations before the pack: see `ScoringStore.pending`.
       const all = await store.pending(fixtureId);
       const mine = await store.pending(fixtureId, userId);
-      const pack = await store.pack(fixtureId);
+      const pack = await store.pack(fixtureId, userId);
       const allProblems = await store.problems(fixtureId);
       const problems = allProblems.filter((p) => p.userId === userId);
       // A later read knows more.

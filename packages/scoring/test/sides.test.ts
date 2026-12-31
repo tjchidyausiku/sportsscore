@@ -28,15 +28,24 @@ const seat = (side: SideKey, kind: Seat['kind'] = 'team', deviceId = 'other'): S
 const stored = (
   state: Parameters<typeof packOf>[1] = {},
   mySides: SideKey[] = ['home'],
-): StoredPack => ({ ...packOf('match', state), mySides, orgId: 'org', serverAheadMs: -AHEAD });
+  teamSides: SideKey[] = mySides,
+): StoredPack => ({
+  ...packOf('match', state),
+  mySides,
+  teamSides,
+  orgId: 'org',
+  serverAheadMs: -AHEAD,
+});
 const phone = (fields: Partial<ThisPhone> = {}): ThisPhone => ({
   deviceId: 'phone',
   sides: null,
   localClock: null,
+  own: [],
   ...fields,
 });
+/** All that waits is of the signed-in user, unless `own` says otherwise. */
 const show = (pack: StoredPack, pending: ScoringOp[], fields: Partial<ThisPhone> = {}) =>
-  project(football, pack, pending, [], phone(fields));
+  project(football, pack, pending, [], phone({ own: pending, ...fields }));
 
 describe('sideOfOp', () => {
   const pack = stored({ events: [eventOf(1, { teamId: 'away', clientId: 'sent' })] });
@@ -83,6 +92,8 @@ describe('project: what the server would not take from this phone', () => {
     ["another team's, chosen and free", null, ['away'], ['home'], true],
     ["another team's, chosen and taken", seat('home', 'covering'), ['away'], ['home'], false],
     ["another team's, covered here", seat('home', 'covering', 'phone'), ['away'], null, true],
+    // Another user of this phone has it, for the team.
+    ["another team's, on this phone", seat('home', 'team', 'phone'), ['away'], ['home'], false],
   ])('an action of a side that is %s', (_, held, mySides, sides, counts) => {
     const pack = stored({ seats: held ? [held] : [], events: [eventOf(1)] }, mySides);
     expect(score(pack, [op(goal(2))], { sides }).home).toBe(counts ? 2 : 1);
@@ -100,6 +111,30 @@ describe('project: what the server would not take from this phone', () => {
     const lineup = op({ kind: 'lineup', teamId: 'away', entries: [] });
     const m = show(stored({ seats: held ? [held] : [] }), [lineup], { sides });
     expect(m.lineups.away).toHaveLength(counts ? 0 : 1);
+  });
+
+  it('an action of a neutral scorer, while someone covers for the team', () => {
+    const covered = stored({ seats: [seat('home', 'covering')] }, ['home', 'away'], []);
+    const lineup = op({ kind: 'lineup', teamId: 'home', entries: [] });
+    const m = show(covered, [op(goal()), op(away()), lineup]);
+    expect(m.score).toEqual({ home: 0, away: 1 });
+    // It needs no seat.
+    expect(m.lineups.home).toEqual([]);
+    // Once they take the side, it is on this phone.
+    const here = stored({ seats: [seat('home', 'neutral', 'phone')] }, ['home', 'away'], []);
+    expect(score(here, [op(goal())]).home).toBe(1);
+  });
+
+  it('what another user of the phone logged is not judged by the rights of this one', () => {
+    const [theirs, mine] = [op(away()), op(goal())];
+    const at = (...seats: Seat[]) => show(stored({ seats }), [theirs, mine], { own: [mine] }).score;
+    expect(at()).toEqual({ home: 1, away: 1 });
+    // They may be the team that gets it back.
+    expect(at(seat('away', 'covering'))).toEqual({ home: 1, away: 1 });
+    expect(at(seat('away'))).toEqual({ home: 1, away: 0 });
+    const pack = stored({ seats: [seat('away')] });
+    const lineup = op({ kind: 'lineup', teamId: 'away', entries: [] });
+    expect(show(pack, [lineup], { own: [] }).lineups.away).toEqual([]);
   });
 
   it('a lineup of the own team counts, whoever records it', () => {

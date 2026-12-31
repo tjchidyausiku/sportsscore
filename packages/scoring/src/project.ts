@@ -353,7 +353,7 @@ function toLocalEvent(def: SportDefinition, e: MatchEvent, mine: boolean): Local
  *
  * With `phone`, what the server would not take from it has no effect either: actions for a side
  * that another phone has or that its user may not record, and changes of a clock that another
- * phone runs.
+ * phone runs. What another user of the phone logged is not judged by the rights of this one.
  */
 export function project(
   def: SportDefinition,

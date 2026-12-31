@@ -91,6 +91,10 @@ const mayRecord = ({ all, linked }: Rights, side: SideKey): boolean => all || li
 export const sidesOf = (rights: Rights): SideKey[] =>
   SIDES.filter((side) => mayRecord(rights, side));
 
+/** Of those, the ones whose team the person is linked to. */
+export const teamSidesOf = ({ linked }: Rights): SideKey[] =>
+  SIDES.filter((side) => linked.has(side));
+
 const hasRights = (rights: Rights): boolean => sidesOf(rights).length > 0;
 
 function kindFor({ all, linked }: Rights, side: SideKey): SeatKind {

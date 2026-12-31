@@ -130,7 +130,7 @@ describe('refreshing', () => {
     expect(secrets()).toBe('');
     expect(disk.dump()).not.toContain('Rudo Moyo');
     expect(await app.store.unsentCount(ME.id)).toBe(3);
-    expect(await app.store.pack(MATCH.id)).not.toBeNull();
+    expect(await app.store.pack(MATCH.id, ME.id)).not.toBeNull();
   });
 
   it('happens once for everybody who needs it at the same time', async () => {
@@ -213,7 +213,7 @@ describe('keeping a match', () => {
     const kept = app.scoring.savePack(ORG.id, MATCH.id);
     await jest.advanceTimersByTimeAsync(5000);
     await kept;
-    expect((await app.store.pack(MATCH.id))?.serverAheadMs).toBe(0);
+    expect((await app.store.pack(MATCH.id, ME.id))?.serverAheadMs).toBe(0);
   });
 });
 

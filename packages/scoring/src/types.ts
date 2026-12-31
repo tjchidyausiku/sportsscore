@@ -29,7 +29,10 @@ export interface SqlDb {
   withTransactionAsync(task: () => Promise<void>): Promise<void>;
 }
 
-/** A pack as the phone keeps it, with the latest state the server gave. */
+/**
+ * A pack as the phone keeps it, with the latest state the server gave. The squads and the sides
+ * are those of the user it was read for.
+ */
 export interface StoredPack extends ScoringPack {
   orgId: string;
   /**
@@ -72,7 +75,11 @@ export interface Problem {
 export interface ScoringStore {
   /** Keeps the match for this user. Pending operations stay, and so does a newer state. */
   savePack(userId: string, orgId: string, pack: ScoringPack, times: RequestTimes): Promise<void>;
-  pack(fixtureId: string): Promise<StoredPack | null>;
+  /**
+   * The match, with what this user may record of it. Of a user whose rights the phone never
+   * heard: both sides, as the server decides.
+   */
+  pack(fixtureId: string, userId: string): Promise<StoredPack | null>;
   /** The matches kept for this user, by kick-off. */
   packs(userId: string): Promise<StoredPack[]>;
   /** Resolves once the operation is safe in the database. The match must have been saved. */
@@ -149,6 +156,8 @@ export interface ThisPhone {
   sides: readonly SideKey[] | null;
   /** `store.localClock`. */
   localClock: ClockState | null;
+  /** What its user has waiting: `store.pending(fixtureId, userId)`. The rest is of others. */
+  own: readonly ScoringOp[];
 }
 
 export interface LocalEvent {

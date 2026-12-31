@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ScoringOp } from '@ss/sdk';
+import type { ScoringOp, SideKey } from '@ss/sdk';
 import { football } from '@ss/sports';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clockAt, openStore, project, type NewOp, type StoredPack } from '../src';
@@ -66,7 +66,7 @@ describe('openStore', () => {
       const after = await newStore(time, openDb(path));
       const pending = await after.store.pending('match');
       expect(pending).toEqual([started, scored]);
-      const m = project(football, (await after.store.pack('match')) as StoredPack, pending);
+      const m = project(football, (await after.store.pack('match', 'u1')) as StoredPack, pending);
       expect(m.score).toEqual({ home: 1, away: 0 });
       expect(clockAt(football, m.clock, time.now()).label).toBe('32:00');
       after.db.close();
@@ -208,8 +208,11 @@ describe('settle', () => {
     const good = await store.add('u1', 'match', goal(1));
     const bad = await store.add('u1', 'match', goal(2, { playerId: 'gone' }));
     const show = async () =>
-      project(football, (await store.pack('match')) as StoredPack, await store.pending('match'))
-        .score;
+      project(
+        football,
+        (await store.pack('match', 'u1')) as StoredPack,
+        await store.pending('match'),
+      ).score;
     expect(await show()).toEqual({ home: 2, away: 0 });
     time.at += MINUTE;
     await store.settle(
@@ -267,7 +270,7 @@ describe('settle', () => {
       /full/,
     );
     expect(await store.pending('match')).toEqual(ops);
-    expect((await store.pack('match'))?.state.revision).toBe(1);
+    expect((await store.pack('match', 'u1'))?.state.revision).toBe(1);
   });
 
   it('never puts an older state over a newer one, and takes the later of two equal ones', async () => {
@@ -276,7 +279,7 @@ describe('settle', () => {
     const op = await store.add('u1', 'match', goal());
     const held = (name: string) => ({ deviceId: 'phone', name });
     const at = (seconds: number) => iso(SERVER_NOW + seconds * 1_000);
-    const holder = async () => (await store.pack('match'))?.state.clockPhone?.name;
+    const holder = async () => (await store.pack('match', 'u1'))?.state.clockPhone?.name;
 
     time.at += 1_000;
     await store.settle(
@@ -371,7 +374,7 @@ describe('settle: what another phone has', () => {
     await store.settle('match', results, stateOf({ revision: 2 }), time.quick());
     expect((await store.pending('match')).map((o) => o.kind)).toEqual(['event', 'void', 'lineup']);
     expect(await store.problems('match')).toEqual([]);
-    expect((await store.pack('match'))?.state.revision).toBe(2);
+    expect((await store.pack('match', 'u1'))?.state.revision).toBe(2);
   });
 });
 
@@ -460,14 +463,64 @@ describe('discardSide', () => {
 });
 
 describe('packs', () => {
+  it('what a user may record and whom they may pick is their own, whoever saved the match last', async () => {
+    const { store, time } = await newStore();
+    const of = (side: SideKey, revision: number, ms = 0) => {
+      const pack = packOf('match', { revision, serverNow: iso(SERVER_NOW + ms) });
+      pack.squads[side] = [{ playerId: side, name: side, shirtNumber: 1, position: null }];
+      return { ...pack, mySides: [side], teamSides: [side] };
+    };
+    await store.savePack('u1', 'org', of('home', 1), time.quick());
+    await store.savePack('u2', 'org', of('away', 2, 1), time.quick());
+    const [one, two] = [await store.pack('match', 'u1'), await store.pack('match', 'u2')];
+    expect(one).toMatchObject({ mySides: ['home'], teamSides: ['home'], state: { revision: 2 } });
+    expect(two).toMatchObject({ mySides: ['away'], teamSides: ['away'], state: { revision: 2 } });
+    expect([one?.squads.home, one?.squads.away].map((s) => s?.length)).toEqual([1, 0]);
+    expect([two?.squads.home, two?.squads.away].map((s) => s?.length)).toEqual([0, 1]);
+    expect(await store.packs('u1')).toEqual([one]);
+    // An answer that arrives late does not bring old rights back.
+    await store.savePack('u1', 'org', { ...of('away', 3, 5) }, time.quick());
+    await store.savePack('u1', 'org', of('home', 1), time.quick());
+    expect(await store.pack('match', 'u1')).toMatchObject({ mySides: ['away'] });
+    // Of somebody whose rights the phone never heard, the server decides.
+    expect(await store.pack('match', 'u3')).toMatchObject({
+      mySides: ['home', 'away'],
+      teamSides: [],
+      squads: { home: [], away: [] },
+    });
+  });
+
+  it('a match that an earlier version of the app saved can still be shown and scored', async () => {
+    const db = openDb();
+    await db.execAsync(VERSION_1);
+    // As an API gave it that knew one phone for a match.
+    const { state, mySides, teamSides, ...info } = packOf();
+    const { seats, clockPhone, twoTeam, ...old } = state;
+    await db.execAsync(`
+      INSERT INTO matches VALUES ('match', 'org', '${JSON.stringify(info)}', ${SERVER_NOW},
+        '${JSON.stringify(old)}', 1, ${SERVER_NOW}, ${SERVER_NOW});
+      INSERT INTO server_clock VALUES (1, 0, 0);
+      INSERT INTO match_users VALUES ('u1', 'match');
+      PRAGMA user_version = 1;`);
+    const store = await openStore(db, { newId, now: () => SERVER_NOW });
+    expect(await store.pack('match', 'u1')).toEqual({
+      ...info,
+      mySides,
+      teamSides,
+      state: { ...old, seats, clockPhone, twoTeam },
+      orgId: 'org',
+      serverAheadMs: 0,
+    });
+  });
+
   it('saving a pack keeps pending operations and a newer state', async () => {
     const { store, time } = await newStore();
     await store.savePack('u1', 'org', packOf('match', { revision: 3 }), time.quick());
     const op = await store.add('u1', 'match', goal());
     await store.savePack('u1', 'org', packOf('match', { revision: 2, period: 0 }), time.quick());
-    expect((await store.pack('match'))?.state).toMatchObject({ revision: 3, period: 1 });
+    expect((await store.pack('match', 'u1'))?.state).toMatchObject({ revision: 3, period: 1 });
     await store.savePack('u1', 'org', packOf('match', { revision: 4, period: 2 }), time.quick());
-    expect((await store.pack('match'))?.state).toMatchObject({ revision: 4, period: 2 });
+    expect((await store.pack('match', 'u1'))?.state).toMatchObject({ revision: 4, period: 2 });
     expect(await store.pending('match')).toEqual([op]);
   });
 
@@ -484,12 +537,12 @@ describe('packs', () => {
     const player = { playerId: 'h1', name: 'Home 1', shirtNumber: 1, position: null };
     later.squads.home = [player];
     await store.savePack('u1', 'org', later, time.quick());
-    const pack = await store.pack('match');
+    const pack = await store.pack('match', 'u1');
     expect(pack?.squads.home).toEqual([player]);
     expect(pack?.state.revision).toBe(7);
     // But an older one does not take them away.
     await store.savePack('u1', 'org', packOf(), time.quick());
-    expect((await store.pack('match'))?.squads.home).toEqual([player]);
+    expect((await store.pack('match', 'u1'))?.squads.home).toEqual([player]);
   });
 
   it("lists a user's matches by kick-off", async () => {
@@ -502,7 +555,7 @@ describe('packs', () => {
     expect(await store.packs('u2')).toEqual([
       { ...packOf('theirs', {}, at(2)), orgId: 'org-2', serverAheadMs: 0 },
     ]);
-    expect(await store.pack('nothing')).toBeNull();
+    expect(await store.pack('nothing', 'u1')).toBeNull();
   });
 });
 
@@ -517,7 +570,7 @@ describe("the server's time", () => {
     const { store, time } = setUp;
     /** Time played, in ms, as the phone shows it now. */
     const shown = async () => {
-      const pack = (await store.pack('match')) as StoredPack;
+      const pack = (await store.pack('match', 'u1')) as StoredPack;
       return clockAt(football, project(football, pack, []).clock, time.at).elapsedMs;
     };
     /** Saves the server's answer of `serverNow`, given how long each way took. */
@@ -562,7 +615,7 @@ describe("the server's time", () => {
     const { store, db, time } = await started(HOUR);
     await store.savePack('u1', 'org', packAt(SERVER_NOW), time.quick());
     const again = await openStore(db, { newId });
-    expect((await again.pack('match'))?.serverAheadMs).toBe(-HOUR);
+    expect((await again.pack('match', 'u1'))?.serverAheadMs).toBe(-HOUR);
   });
 
   it("a change of the phone's clock during the match is corrected by the next exchange", async () => {
@@ -644,7 +697,7 @@ describe('purge', () => {
     time.at += 1;
     await store.purge('u1', 14);
     expect(await ids('u1')).toEqual(['fresh', 'problem', 'unsent']);
-    expect(await store.pack('done')).toBeNull();
+    expect(await store.pack('done', 'u1')).toBeNull();
     // Another user's list is not this user's to clear.
     expect(await ids('u2')).toEqual(['shared']);
     expect(await store.pending('unsent')).toHaveLength(1);
@@ -660,8 +713,8 @@ describe('purge', () => {
     time.at += 14 * DAY + 1;
     await store.savePack('u2', 'org', packOf('fresh'), time.quick());
     await store.purge(null, 14);
-    expect(await store.pack('one')).toBeNull();
-    expect(await store.pack('two')).toBeNull();
+    expect(await store.pack('one', 'u1')).toBeNull();
+    expect(await store.pack('two', 'u2')).toBeNull();
     const left = (await store.packs('u2')).map((p) => p.fixture.id).sort();
     expect(left).toEqual(['fresh', 'unsent']);
     expect(await store.pending('unsent')).toHaveLength(1);
@@ -675,6 +728,6 @@ describe('purge', () => {
     await store.settle('match', applied(op), stateOf({ revision: 2 }), time.quick());
     time.at += 10 * DAY;
     await store.purge('u1', 14);
-    expect(await store.pack('match')).not.toBeNull();
+    expect(await store.pack('match', 'u1')).not.toBeNull();
   });
 });

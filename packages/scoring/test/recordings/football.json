@@ -34,6 +34,7 @@
       ]
     },
     "mySides": ["home", "away"],
+    "teamSides": [],
     "state": {
       "revision": 0,
       "status": "SCHEDULED",

@@ -1622,7 +1622,7 @@ describe('lineups', () => {
       }
       await press('Save lineups');
       const { store } = await boot();
-      const pack = await store.pack(FOOTBALL.id);
+      const pack = await store.pack(FOOTBALL.id, 'u1');
       if (!pack) throw new Error('no pack');
       const ops = await pending();
       const { lineups } = project(definition, pack, ops);

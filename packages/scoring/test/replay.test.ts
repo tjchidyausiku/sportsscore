@@ -28,10 +28,11 @@ describe.each(['football', 'rugby', 'netball', 'basketball'])('two phones: %s', 
     orgId: 'org',
     serverAheadMs: -phoneAheadMs[side],
   });
-  const phone = (side: SideKey) => ({
+  const phone = (side: SideKey, own: readonly ScoringOp[] = []) => ({
     deviceId: `${side}-phone`,
     sides: null,
     localClock: null,
+    own,
   });
   /** The match without what depends on whose phone shows it. */
   const shared = (side: SideKey, m: LocalMatch) => {
@@ -65,8 +66,8 @@ describe.each(['football', 'rugby', 'netball', 'basketball'])('two phones: %s', 
     const show = async (side: SideKey) => {
       const { store } = phones[side];
       const pending = await store.pending('fixture');
-      const pack = (await store.pack('fixture')) as StoredPack;
-      return project(def, pack, pending, await store.problems('fixture'), phone(side));
+      const pack = (await store.pack('fixture', side)) as StoredPack;
+      return project(def, pack, pending, await store.problems('fixture'), phone(side, pending));
     };
 
     for (const { batch, sentAt, results, state } of sent) {
@@ -120,7 +121,8 @@ describe.each(['football', 'rugby', 'netball', 'basketball'])('two phones: %s', 
       for (let from = -1; from < sent.length; from++) {
         for (let to = from + 1; to < sent.length; to++) {
           const heard = received(side, states[from + 1] as ScoringState);
-          const mine = project(def, heard, opsOf(from + 1, to), [], phone(side));
+          const own = opsOf(from + 1, to);
+          const mine = project(def, heard, own, [], phone(side, own));
           const server = project(
             def,
             received(side, states[to + 1] as ScoringState),
@@ -129,9 +131,9 @@ describe.each(['football', 'rugby', 'netball', 'basketball'])('two phones: %s', 
             phone(side),
           );
           const where = `${side}: ${from} to ${to}`;
-          const own = (m: LocalMatch) =>
+          const ownEvents = (m: LocalMatch) =>
             anyOrder(shared(side, m)).timeline.filter((e) => e.side === side);
-          expect(own(mine), where).toEqual(own(server));
+          expect(ownEvents(mine), where).toEqual(ownEvents(server));
           expect(mine.score[side], where).toBe(server.score[side]);
           expect(mine.lineups[side], where).toEqual(server.lineups[side]);
           // Nothing of the other phone came in between: then it is all the same.

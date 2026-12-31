@@ -40,6 +40,8 @@ export interface ScoringPack {
   squads: { home: PackPlayer[]; away: PackPlayer[] };
   /** The sides that the user may record without covering. */
   mySides: SideKey[];
+  /** Those of a team that the user is linked to: it gets its side back from whoever covers. */
+  teamSides: SideKey[];
   state: ScoringState;
 }
 

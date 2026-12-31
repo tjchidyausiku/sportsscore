@@ -8,7 +8,9 @@ import type { ThisPhone } from './types';
 
 export const SIDES = ['home', 'away'] as const satisfies readonly SideKey[];
 
-type Match = Pick<ScoringPack, 'fixture' | 'mySides' | 'state'>;
+type Match = Pick<ScoringPack, 'fixture' | 'state'>;
+/** With what the signed-in user may record of it. */
+type OwnMatch = Match & Pick<ScoringPack, 'mySides' | 'teamSides'>;
 
 /** The sides of these, once each, home first. */
 export const inOrder = (sides: Iterable<SideKey>): SideKey[] => {
@@ -124,33 +126,55 @@ export const seatOf = ({ state }: Match, side: SideKey): Seat | undefined =>
 export const needsClock = ({ kind }: Pick<ScoringOp, 'kind'>): boolean =>
   kind === 'clock' || kind === 'finish';
 
-/** Whether the server would take this kind of operation for the side from this phone. */
-function takes(match: Match, phone: ThisPhone, side: SideKey, kind: ScoringOp['kind']): boolean {
+/**
+ * Whether the server would take this kind of operation for the side from this phone's user. One
+ * that is free and that they chose to cover is asked for when it is sent.
+ */
+function takes(match: OwnMatch, phone: ThisPhone, side: SideKey, kind: ScoringOp['kind']): boolean {
   const seat = seatOf(match, side);
-  if (seat?.deviceId === phone.deviceId) return true;
-  if (!match.mySides.includes(side)) return !seat && (phone.sides ?? []).includes(side);
+  const isHere = seat?.deviceId === phone.deviceId;
+  const isCovered = seat?.kind === 'covering';
+  if (!match.mySides.includes(side)) {
+    return seat ? isHere && isCovered : (phone.sides ?? []).includes(side);
+  }
   // A lineup needs no seat, and a team gets its side back unasked from whoever covers for it.
-  return !seat || kind === 'lineup' || seat.kind === 'covering';
+  return !seat || isHere || kind === 'lineup' || (isCovered && match.teamSides.includes(side));
+}
+
+/**
+ * The same for another user of this phone. What they may do is not known here, and their goal
+ * must not disappear because someone else signed in. So only a seat that no team gets back
+ * unasked stands in its way.
+ */
+function takesFromOther(
+  match: Match,
+  { deviceId }: ThisPhone,
+  side: SideKey,
+  kind: ScoringOp['kind'],
+): boolean {
+  const seat = seatOf(match, side);
+  return !seat || seat.deviceId === deviceId || kind === 'lineup' || seat.kind === 'covering';
 }
 
 /** The operations that the server would not take from this phone as things are, by id. */
 export function withoutEffect(
-  match: Match,
+  match: OwnMatch,
   phone: ThisPhone,
   pending: readonly ScoringOp[],
   known: readonly ScoringOp[],
 ): Set<string> {
   const { clockPhone } = match.state;
   const otherClock = clockPhone !== null && clockPhone.deviceId !== phone.deviceId;
-  return withDependents(pending, (op) =>
-    needsClock(op)
-      ? otherClock
-      : sidesOfOp(match, op, known).some((side) => !takes(match, phone, side, op.kind)),
-  );
+  const own = new Set(phone.own.map((op) => op.opId));
+  return withDependents(pending, (op) => {
+    if (needsClock(op)) return otherClock;
+    const mayGo = own.has(op.opId) ? takes : takesFromOther;
+    return sidesOfOp(match, op, known).some((side) => !mayGo(match, phone, side, op.kind));
+  });
 }
 
 /** Whether this phone records the side now. */
-export function recordsHere(match: Match, phone: ThisPhone, side: SideKey): boolean {
+export function recordsHere(match: OwnMatch, phone: ThisPhone, side: SideKey): boolean {
   const seat = seatOf(match, side);
   if (seat && seat.deviceId !== phone.deviceId) return false;
   return (phone.sides ?? match.mySides).includes(side);

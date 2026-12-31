@@ -71,6 +71,7 @@ interface PackBody {
     { playerId: string; name: string; shirtNumber: number | null; position: string | null }[]
   >;
   mySides: string[];
+  teamSides: string[];
   state: StateBody;
 }
 interface Match {
@@ -844,7 +845,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       // Covered once, the side needs no asking.
       expect(outcomes(await ours(m, [awayGoal(m), goal(m)]))).toEqual(['applied', 'applied']);
       const pack = await getPack(m, homeScorer);
-      expect(pack.mySides).toEqual(['home']);
+      expect(pack).toMatchObject({ mySides: ['home'], teamSides: ['home'] });
       expect(pack.squads.away).toMatchObject([{ playerId: m.q1, shirtNumber: 4 }]);
       // The league's scorer has to ask.
       expect(outcomes(await sync(m, [awayGoal(m)]))).toEqual(['taken away']);
@@ -2359,7 +2360,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       await db.player.update({ where: { id: gone }, data: { archivedAt: new Date() } });
       await linkManager(m.homeId, m.awayId);
       const pack = await getPack(m, manager);
-      expect(pack.mySides).toEqual(['home', 'away']);
+      expect(pack).toMatchObject({ mySides: ['home', 'away'], teamSides: ['home', 'away'] });
       expect(pack.timezone).toBe('Africa/Harare');
       const competition = await db.competition.findUniqueOrThrow({
         where: { id: m.competitionId },
@@ -2452,7 +2453,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         { playerId: scored, shirtNumber: 6 },
       ]);
       const before = await getPack(m, homeScorer);
-      expect(before.mySides).toEqual(['home']);
+      expect(before).toMatchObject({ mySides: ['home'], teamSides: ['home'] });
       expect(before.squads.home.map((p) => p.playerId).sort()).toEqual([m.p1, mine].sort());
       expect(before.squads.away).toEqual([]);
 
@@ -2467,7 +2468,8 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       expect(JSON.stringify([before, after])).not.toContain(bench);
       expect(JSON.stringify([before, after])).not.toContain(hidden.lastName);
       expect((await getPack(m)).squads.away).toHaveLength(3);
-      expect((await getPack(m)).mySides).toEqual(['home', 'away']);
+      // The league's scorer belongs to neither team.
+      expect(await getPack(m)).toMatchObject({ mySides: ['home', 'away'], teamSides: [] });
     });
 
     it('the pack holds no date of birth', async () => {

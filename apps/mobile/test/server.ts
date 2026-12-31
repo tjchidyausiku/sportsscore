@@ -94,6 +94,7 @@ export function pack(of: ScoringFixture): ScoringPack {
       away: [],
     },
     mySides: ['home', 'away'],
+    teamSides: [],
     state: {
       revision: 0,
       status: of.status,
@@ -215,10 +216,12 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       state.clockPhone = { deviceId, name };
       return;
     }
-    const kind =
-      deviceId === 'other' || start.mySides.includes(part)
-        ? ('neutral' as const)
-        : ('covering' as const);
+    const isTeam = deviceId !== 'other' && start.teamSides.includes(part);
+    const kind: Seat['kind'] = isTeam
+      ? 'team'
+      : deviceId === 'other' || start.mySides.includes(part)
+        ? 'neutral'
+        : 'covering';
     const seat: Seat = { side: part, deviceId, name, kind, doneAt: null };
     const others = state.seats.filter((s) => s.side !== part);
     state.seats = part === 'home' ? [seat, ...others] : [...others, seat];
@@ -353,7 +356,8 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     }
     for (const part of op.kind === 'lineup' ? [] : sides) {
       const seat = seatOf(part);
-      if (seat && seat.deviceId !== deviceId) {
+      const isGivenBack = seat?.kind === 'covering' && start.teamSides.includes(part);
+      if (seat && seat.deviceId !== deviceId && !isGivenBack) {
         return { outcome: 'taken', part, holderName: seat.name };
       }
     }

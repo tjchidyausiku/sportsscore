@@ -2,7 +2,7 @@ import { ApiError, type MatchPart, type ScoringOp, type SideKey, type SyncResult
 import { football } from '@ss/sports';
 import { describe, expect, it } from 'vitest';
 import { project, syncMatch, type NewOp, type StoredPack, type SyncOutcome } from '../src';
-import { clock, goal, MINUTE, newStore, packOf, stateOf } from './fixtures';
+import { clock, goal, MINUTE, newStore, packOf, SERVER_NOW, stateOf } from './fixtures';
 import { FakeServer } from './server';
 
 async function setUp() {
@@ -21,11 +21,12 @@ async function setUp() {
     });
   const score = async () => {
     const pending = await store.pending('match');
-    return project(football, (await store.pack('match')) as StoredPack, pending).score;
+    return project(football, (await store.pack('match', 'u1')) as StoredPack, pending).score;
   };
   const add = (minute = 1, userId = 'u1') => store.add(userId, 'match', goal(minute));
   return { store, time, db, server, sync, score, add };
 }
+const NOW = { sentAt: SERVER_NOW, receivedAt: SERVER_NOW };
 const sentIds = (server: FakeServer) => server.requests.map((r) => r.ops.map((o) => o.opId));
 const takes = (server: FakeServer) => server.requests.map((r) => r.take);
 
@@ -445,6 +446,24 @@ describe('syncMatch', () => {
       expect(server.state().homeScore).toBe(1);
     });
 
+    it('goes when the server has that already, though its answer to the other user was lost', async () => {
+      const { store, server, sync, add } = await setUp();
+      const theirs = await add(1, 'u2');
+      server.afterApply = () => {
+        server.afterApply = null;
+        throw new Error('socket hang up');
+      };
+      expect(await sync({ userId: 'u2' })).toBe('offline');
+      await store.add('u1', 'match', { kind: 'void', eventOpId: theirs.opId });
+      // The phone has not heard of it.
+      expect(await sync()).toBe('held');
+      await store.savePack('u1', 'org', { ...packOf(), state: server.state() }, NOW);
+      expect(await sync()).toBe('synced');
+      expect(server.state().homeScore).toBe(0);
+      expect(await sync({ userId: 'u2' })).toBe('synced');
+      expect(server.state().homeScore).toBe(0);
+    });
+
     it('a correction is not sent without its undo', async () => {
       const { store, server, sync, add } = await setUp();
       const wrong = await add();
@@ -500,7 +519,7 @@ describe('syncMatch', () => {
       server.give('Other', 'home', 'away', 'clock');
       expect(await sync({ take: ['home', 'clock'] })).toBe('synced');
       expect(server.requests).toMatchObject([{ take: ['home', 'clock'], ops: [] }]);
-      const state = (await store.pack('match'))?.state;
+      const state = (await store.pack('match', 'u1'))?.state;
       expect(state?.seats.map((s) => [s.side, s.deviceId])).toEqual([
         ['home', 'phone'],
         ['away', 'phone of Other'],
@@ -577,22 +596,27 @@ describe('syncMatch', () => {
       const all = await setUp();
       const { server, store, time } = all;
       server.rights.set('u1', { linked: ['home'] });
-      const pack = { ...packOf(), mySides: ['home' as const] };
+      const own = ['home' as const];
+      const pack = { ...packOf(), mySides: own, teamSides: own };
       await store.savePack('u1', 'org', pack, time.quick());
       const cover = (fields: object = {}) =>
         store.add('u1', 'match', goal(1, { teamId: 'away', ...fields }));
       return { ...all, cover };
     }
 
-    it('a side chosen without a signal is asked for by itself, while it is free', async () => {
+    it('a free side chosen without a signal is asked for once the server refuses it', async () => {
       const { store, server, sync, add, cover } = await limited();
       await store.setSides('u1', 'match', ['home', 'away']);
-      await add();
+      const first = await cover();
+      const home = await add();
+      const second = await cover();
+      expect(await sync()).toBe('synced');
+      expect(takes(server)).toEqual([undefined, ['away']]);
+      expect(server.applied).toEqual([home, first, second]);
       await cover();
       expect(await sync()).toBe('synced');
-      await cover();
-      expect(await sync()).toBe('synced');
-      expect(takes(server)).toEqual([['away'], undefined]);
+      expect(takes(server)).toHaveLength(3);
+      expect(takes(server)[2]).toBeUndefined();
       expect(server.seats.get('away')).toMatchObject({ deviceId: 'phone', kind: 'covering' });
     });
 
@@ -603,7 +627,85 @@ describe('syncMatch', () => {
       expect(await sync()).toBe('synced');
       await store.add('u1', 'match', { kind: 'lineup', teamId: 'away', entries: [] });
       expect(await sync()).toBe('synced');
+      expect(takes(server)).toEqual([undefined, undefined, ['away']]);
+    });
+
+    it('is asked for once in a run, and again in the next', async () => {
+      const { store, server, sync, cover } = await limited();
+      await store.setSides('u1', 'match', ['away']);
+      const op = await cover();
+      // Somebody gets it after the answer that showed it free.
+      server.afterApply = () => {
+        server.afterApply = null;
+        server.give('Other', 'away');
+      };
+      expect(await sync()).toEqual({ taken: [], forbidden: ['away'] });
       expect(takes(server)).toEqual([undefined, ['away']]);
+      expect(server.seats.get('away')?.userId).toBe('Other');
+      server.seats.delete('away');
+      expect(await sync()).toBe('synced');
+      expect(server.applied).toEqual([op]);
+    });
+
+    it('a malformed operation does not use it up', async () => {
+      const { store, server, sync, cover } = await limited();
+      await store.setSides('u1', 'match', ['away']);
+      await cover();
+      const bad = await cover();
+      const good = await cover();
+      server.afterApply = () => void server.malformed.add(bad.opId);
+      expect(await sync()).toBe('synced');
+      expect(server.applied).toHaveLength(2);
+      expect(server.applied).toContainEqual(good);
+      expect((await store.problems('match')).map((p) => p.opId)).toEqual([bad.opId]);
+    });
+
+    it("does not take the side from the same user's other phone", async () => {
+      const { store, server, sync, cover } = await limited();
+      await store.setSides('u1', 'match', ['away']);
+      const op = await cover();
+      const take = { deviceId: 'tablet', take: ['away' as const], sentAt: SERVER_NOW, ops: [] };
+      await server.scoring.sync('org', 'match', take);
+      expect(await sync()).toEqual({ taken: [], forbidden: ['away'] });
+      expect(server.seats.get('away')).toMatchObject({ deviceId: 'tablet', kind: 'covering' });
+      expect(await store.pending('match')).toEqual([op]);
+      // Only the person can say so.
+      expect(await sync({ take: ['away'] })).toBe('synced');
+      expect(server.seats.get('away')?.deviceId).toBe('phone');
+    });
+
+    it('nor from the team, once an admin has linked the user to it', async () => {
+      const { store, server, sync, cover } = await limited();
+      await store.setSides('u1', 'match', ['away']);
+      const op = await cover();
+      server.rights.set('u1', { linked: ['home', 'away'] });
+      server.rights.set('Coach', { linked: ['away'] });
+      server.give('Coach', 'away');
+      expect(await sync()).toEqual({ taken: ['away'], forbidden: [] });
+      expect(server.seats.get('away')?.userId).toBe('Coach');
+      expect(await store.pending('match')).toEqual([op]);
+    });
+
+    it('nor when another user of the phone saved the match last', async () => {
+      const { store, server, sync, add, cover, time } = await limited();
+      server.rights.set('u2', { linked: ['away'] });
+      server.rights.set('Coach', { linked: ['home'] });
+      const theirs = ['away' as const];
+      await store.savePack(
+        'u2',
+        'org',
+        { ...packOf(), mySides: theirs, teamSides: theirs },
+        time.quick(),
+      );
+      await store.setSides('u1', 'match', ['home', 'away']);
+      const op = await add();
+      await cover();
+      server.give('Coach', 'home');
+      // It covers the free side, and leaves the other one where it is.
+      expect(await sync()).toEqual({ taken: ['home'], forbidden: [] });
+      expect(server.seats.get('home')?.userId).toBe('Coach');
+      expect(server.seats.get('away')).toMatchObject({ userId: 'u1', kind: 'covering' });
+      expect(await store.pending('match')).toEqual([op]);
     });
 
     it('a side that somebody has, or that was not chosen, is not asked for', async () => {
@@ -616,8 +718,7 @@ describe('syncMatch', () => {
       expect(await sync()).toEqual({ taken: [], forbidden: ['away'] });
       expect(server.seats.get('away')?.userId).toBe('Other');
       expect(await store.pending('match')).toEqual([op]);
-      // The first request of a run that knows the seat does not name it.
-      expect(takes(server).at(-1)).toBeUndefined();
+      expect(takes(server)).toEqual([undefined, ['clock'], undefined]);
     });
   });
 
@@ -663,7 +764,7 @@ describe('syncMatch', () => {
       expect(await store.problems('match')).toEqual([]);
       expect(await store.unsentCount('u1')).toBe(3);
       // The scorer goes on seeing what they logged.
-      expect((await store.pack('match'))?.state.status).toBe('POSTPONED');
+      expect((await store.pack('match', 'u1'))?.state.status).toBe('POSTPONED');
       expect(await score()).toEqual({ home: 1, away: 0 });
 
       server.status = 'SCHEDULED';
@@ -762,7 +863,7 @@ describe('syncMatch', () => {
       time.at += 20 * MINUTE;
     };
     await sync();
-    expect((await store.pack('match'))?.serverAheadMs).toBe(0);
+    expect((await store.pack('match', 'u1'))?.serverAheadMs).toBe(0);
   });
 
   it('operations discarded during a sync stay discarded, and their answers are taken in', async () => {

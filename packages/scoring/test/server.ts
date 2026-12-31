@@ -65,6 +65,8 @@ export class FakeServer {
   readonly rights = new Map<string, Rights>();
   readonly seats = new Map<SideKey, { deviceId: string; userId: string; kind: Seat['kind'] }>();
   clockPhone: { deviceId: string; userId: string } | null = null;
+  /** Every time that a phone got a side which another phone had. */
+  readonly moves: { side: SideKey; from: Seat['kind']; to: Seat['kind']; deviceId: string }[] = [];
   private clock: Partial<ScoringState> = { period: 1 };
   private official: ScoringState['officialScore'] = null;
   private readonly voidedBy = new Map<string, string | null>();
@@ -88,6 +90,8 @@ export class FakeServer {
   }
 
   mySides = (userId: string): SideKey[] => SIDES.filter((side) => this.mayRecord(userId, side));
+  teamSides = (userId: string): SideKey[] =>
+    SIDES.filter((side) => this.rights.get(userId)?.linked?.includes(side));
 
   state(): ScoringState {
     const score = liveScore(
@@ -140,6 +144,9 @@ export class FakeServer {
     const kind = linked ? 'team' : this.mayRecord(userId, part) ? 'neutral' : 'covering';
     const seat = this.seats.get(part);
     this.seats.set(part, { deviceId, userId, kind });
+    if (seat && seat.deviceId !== deviceId) {
+      this.moves.push({ side: part, from: seat.kind, to: kind, deviceId });
+    }
     return seat?.deviceId !== deviceId || seat.userId !== userId || seat.kind !== kind;
   }
 

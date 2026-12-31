@@ -76,6 +76,7 @@ export function packOf(
     timezone: 'Africa/Harare',
     squads: { home: [], away: [] },
     mySides: ['home', 'away'],
+    teamSides: [],
     state: stateOf(state),
   };
 }

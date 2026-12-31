@@ -486,6 +486,8 @@ it('makes the tab bar higher for large text', async () => {
 
 describe('signing out', () => {
   it('can be cancelled while it is sending, which stops that', async () => {
+    // The app tries again after a pause that is partly random: here always the same.
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0.5);
     await phoneOf(2);
     const SYNC = 'POST /orgs/*/scoring/fixtures/*/sync';
     const normal = network.routes.get(SYNC);
@@ -512,6 +514,7 @@ describe('signing out', () => {
     expect(screen.getByRole('button', { name: 'Log out' })).toBeEnabled();
     // That one, and then the app's own again.
     expect(network.sent(SYNC)).toHaveLength(before + 2);
+    random.mockRestore();
   });
 
   it('says so when the phone cannot look for unsent actions', async () => {
