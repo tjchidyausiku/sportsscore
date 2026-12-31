@@ -1,8 +1,9 @@
 import type { Translator } from '@ss/i18n';
+import { actsForAll } from '@ss/scoring';
 import { useState } from 'react';
 import { useI18n, writeMoment } from '@/i18n';
 import { Banner, ConfirmSheet, type BannerProps } from '@/ui';
-import { SIDES, type Closure, type Side } from './rules';
+import { isSettled, SIDES, type Closure, type Side } from './rules';
 import { holderOf, mayTake } from './seating';
 import { TakeSheet } from './TakeSheet';
 import type { MatchView, SyncView } from './useMatch';
@@ -37,6 +38,12 @@ export type Notice = BannerProps & { key: string; asks?: Question[] };
 const entriesKey = (count: number) =>
   count === 1 ? 'mobile.part.entries.one' : 'mobile.part.entries.many';
 
+/**
+ * The league has confirmed the result. Then nobody of a team gets a side back, and what waits
+ * here does not count either way.
+ */
+const isClosed = ({ match, pack }: MatchView): boolean => isSettled(match, actsForAll(pack));
+
 /** What arrives by itself about this phone and its connection, most urgent first. */
 export function useNotices(view: MatchView): Notice[] {
   const { t, locale } = useI18n();
@@ -59,7 +66,7 @@ export function useNotices(view: MatchView): Notice[] {
         key: `side ${side}`,
         tone: 'warning',
         text: [t('mobile.part.taken', { name, team }), entries].filter(Boolean).join(' '),
-        asks: mayTake(pack, side) ? [{ kind: 'take', side }, ...remove] : remove,
+        asks: mayTake(pack, side) && !isClosed(view) ? [{ kind: 'take', side }, ...remove] : remove,
       };
     }
     if (count === 0) return null;
@@ -192,7 +199,7 @@ function askDelete(t: Translator, { pack }: MatchView, what: Deleted, count: num
 /** Whether there still is something to ask. */
 export const isOpen = (question: Question, view: MatchView): boolean =>
   question.kind === 'take'
-    ? holderOf(view.pack, view.seat.deviceId, question.side) !== null
+    ? !isClosed(view) && holderOf(view.pack, view.seat.deviceId, question.side) !== null
     : countOf(view, question.what) > 0;
 
 /** Asks before this phone takes a side back, or deletes what does not count. */

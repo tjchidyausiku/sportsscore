@@ -469,9 +469,11 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     const isDecided = !event.voided && before.some((f) => f.outcome === 'dismissed');
     return isDecided ? 'scoring.flagDecided' : null;
   }
+  /** The league has confirmed the result, and they may not act for every team. */
+  const isSettled = (who: Who): boolean => record.verification() === 'league' && !mayAll(who);
   const broken = (op: ScoringOp, deviceId: string, who: Who): string | null => {
-    const changes = ['lineup', 'event', 'void', 'flag', 'finish'].includes(op.kind);
-    if (changes && record.verification() === 'league' && !mayAll(who)) return 'scoring.finished';
+    const changes = ['lineup', 'event', 'void', 'flag', 'finish', 'done'].includes(op.kind);
+    if (changes && isSettled(who)) return 'scoring.finished';
     if (op.kind === 'done' && !state.twoTeam && !who.teamSides.includes(op.side)) {
       return 'scoring.flagNotTwoTeam';
     }
@@ -595,7 +597,7 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
   });
   function receive({ ops, take = [], cover = [], deviceId }: SyncInput, who: Who): SyncResult {
     const mine = (part: MatchPart) => claim(part, deviceId, who);
-    if (!['POSTPONED', 'CANCELLED'].includes(state.status)) {
+    if (!['POSTPONED', 'CANCELLED'].includes(state.status) && !isSettled(who)) {
       const free = cover.filter((side) => !seatOf(side) && !take.includes(side));
       for (const part of [...take, ...free]) {
         const seat = part === 'clock' ? undefined : seatOf(part);

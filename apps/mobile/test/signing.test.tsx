@@ -17,6 +17,7 @@ import {
   open,
   pending,
   press,
+  signedIn,
   start,
   twice,
 } from './play';
@@ -660,6 +661,42 @@ describe('after full time, with two teams', () => {
     server.confirm('Chipo', 'Checked with the referee');
     await start('/report', FOOTBALL, ['home']);
     expect(await pictureText(false)).not.toMatch(/Chipo|Checked|league has|Provisional/i);
+  });
+
+  it('a team takes nothing back once the league has confirmed, but can delete its rest', async () => {
+    const { server } = await match({ done: false });
+    server.confirm('Chipo', 'Checked with the referee');
+    const store = (await boot()).store;
+    await signedIn(['home']);
+    offline();
+    server.give('Farai', 'home');
+    const now = Date.now();
+    await store.savePack(ME.id, 'o1', server.answer(), { sentAt: now, receivedAt: now });
+    await store.addAll(ME.id, FOOTBALL.id, [LATE_GOAL, DONE('home')]);
+    await open('');
+    expect(
+      text("Farai now records Dynamos on another phone. 2 entries on this phone don't count."),
+    ).toBeOnTheScreen();
+    expect(find('Take back')).toBeNull();
+    await press('Delete them');
+    await press('Yes, delete');
+    expect(await store.pending(FOOTBALL.id)).toEqual([]);
+  });
+
+  it('a late "everything is entered" is refused with its reason, and changes nothing', async () => {
+    const { server } = await match({ done: false });
+    server.confirm('Chipo', 'Checked with the referee');
+    await signedIn(['home']);
+    const { store } = await boot();
+    const now = Date.now();
+    await store.savePack(ME.id, 'o1', server.answer(), { sentAt: now, receivedAt: now });
+    await store.addAll(ME.id, FOOTBALL.id, [DONE('home')]);
+    await open('');
+    await advance(1000);
+    expect(server.state.verification).toBe('league');
+    await press(/^Needs attention/);
+    expect(text(/Saying that everything is entered/)).toBeOnTheScreen();
+    expect(text('This match is over, so that can no longer change')).toBeOnTheScreen();
   });
 
   it('nobody of a team changes anything once the league has confirmed', async () => {
