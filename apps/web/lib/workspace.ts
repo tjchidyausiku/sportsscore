@@ -1,5 +1,12 @@
 import 'server-only';
-import { ADMIN_ROLES, LINEUP_ROLES, RESULT_ROLES, type OrgWithRoles, type Role } from '@ss/sdk';
+import {
+  ADMIN_ROLES,
+  INVITER_ROLES,
+  LINEUP_ROLES,
+  RESULT_ROLES,
+  type OrgWithRoles,
+  type Role,
+} from '@ss/sdk';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
 import { serverApi } from './api';
@@ -28,9 +35,20 @@ export function canEnterResults(roles: readonly Role[]): boolean {
   return roles.some((r) => (RESULT_ROLES as readonly string[]).includes(r));
 }
 
-/** Whether the squad editor and its player search are shown. The API enforces it too. */
-export function canEditSquads(roles: readonly Role[]): boolean {
-  return roles.some((r) => (LINEUP_ROLES as readonly string[]).includes(r));
+/**
+ * Whether the squad editor of a team and its player search are shown: a team manager has
+ * them for linked teams only. The API enforces it too.
+ */
+export function canEditSquad(
+  { roles, teamIds }: Pick<OrgWithRoles, 'roles' | 'teamIds'>,
+  teamId: string,
+): boolean {
+  return canEnterResults(roles) || (roles.includes('TEAM_MANAGER') && teamIds.includes(teamId));
+}
+
+/** Whether the People page is shown: members, their roles and teams. The API enforces it too. */
+export function canSeePeople(roles: readonly Role[]): boolean {
+  return roles.some((r) => (INVITER_ROLES as readonly string[]).includes(r));
 }
 
 /** Whether the scorer, the events and the sign-offs of a match are shown. The API enforces it too. */

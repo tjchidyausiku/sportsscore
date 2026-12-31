@@ -22,6 +22,7 @@ enum Role {
   LEAGUE_ADMIN
   CLUB_ADMIN
   TEAM_MANAGER
+  TEAM_SCORER
   SCORER
   REFEREE
   PLAYER
@@ -83,6 +84,7 @@ model Organisation {
   siteSettings        SiteSettings?
   newsPosts           NewsPost[]
   follows             Follow[]
+  teamAssignments     TeamAssignment[]
 
   @@index([countryCode])
   @@index([parentId])
@@ -103,6 +105,8 @@ model User {
   memberships   Membership[]
   refreshTokens RefreshToken[]
   auditLogs     AuditLog[]
+
+  teamAssignments TeamAssignment[]
 }
 
 model Membership {
@@ -125,6 +129,9 @@ model Invitation {
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   email          String
   role           Role
+  // Teams to link when it is accepted, for a team role only. No foreign keys: they are
+  // looked up again in the organisation then, and the ones that are gone are left out.
+  teamIds        String[]     @default([])
   tokenHash      String       @unique
   expiresAt      DateTime     @db.Timestamptz(3)
   acceptedAt     DateTime?    @db.Timestamptz(3)
@@ -133,6 +140,24 @@ model Invitation {
 
   @@index([organisationId])
   @@index([email])
+}
+
+// The teams that a TEAM_MANAGER or TEAM_SCORER acts for. It gives nothing without such a role.
+model TeamAssignment {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  teamId         String
+  team           Team         @relation(fields: [organisationId, teamId], references: [organisationId, id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([teamId, userId])
+  @@index([organisationId, teamId])
+  @@index([organisationId, userId])
+  @@index([userId])
 }
 
 model RefreshToken {
@@ -252,6 +277,7 @@ model Team {
   matchEvents         MatchEvent[]
   playerMatchStats    PlayerMatchStat[]
   standingAdjustments StandingAdjustment[]
+  assignments         TeamAssignment[]
 
   @@unique([organisationId, id])
   @@unique([organisationId, name, sport, gender, ageGroup])

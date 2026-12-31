@@ -10,13 +10,14 @@ const SOURCES = [
   'devices',
   'live',
   'matches',
+  'orgs',
   'sites',
   'media',
   'public',
   'scoring',
 ].flatMap((dir) =>
   readdirSync(join(__dirname, '..', dir))
-    .filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && f !== 'dto.ts')
+    .filter((f) => f.endsWith('.ts') && !/^dto\.ts$|\.(spec|decorator)\.ts$/.test(f))
     .map((f) => readFileSync(join(__dirname, '..', dir, f), 'utf8')),
 );
 
@@ -38,6 +39,8 @@ describe('club, sports and competitions error keys', () => {
       'teams.notFound',
       'teams.duplicate',
       'players.notFound',
+      'members.lastOwner',
+      'orgs.teamsNotForRole',
       'players.invalidCursor',
       'players.invalidDateOfBirth',
       'competitions.notFound',

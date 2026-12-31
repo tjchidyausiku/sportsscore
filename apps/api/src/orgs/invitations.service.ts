@@ -17,7 +17,9 @@ import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma.service';
 import type { CreateInvitationDto } from './dto';
 import type { OrgContext } from './org-access.guard';
+import { linkableTeams, lockMembers } from './members.service';
 import { canGrantRole, roleFitsOrgType } from './role-grants';
+import { hasTeamRole } from './team-access';
 
 export const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -81,12 +83,18 @@ export class InvitationsService {
     if (!canGrantRole(org.roles, dto.role)) {
       throw new ForbiddenException({ message: 'orgs.roleNotGrantable' });
     }
+    const teams = dto.teamIds ?? [];
+    if (teams.length > 0 && !hasTeamRole([dto.role])) {
+      throw new BadRequestException({ message: 'orgs.teamsNotForRole' });
+    }
+    const teamIds = await linkableTeams(db, teams);
     const token = randomBytes(32).toString('base64url');
     const invitation = await db.invitation.create({
       data: {
         organisationId: org.id, // pinned by the tenant client regardless
         email: normaliseEmail(dto.email),
         role: dto.role,
+        teamIds,
         tokenHash: hashInvitationToken(token),
         expiresAt: new Date(Date.now() + INVITATION_TTL_MS),
       },
@@ -109,7 +117,7 @@ export class InvitationsService {
         action: 'invitation.create',
         entity: 'Invitation',
         entityId: invitation.id,
-        data: { email: invitation.email, role: invitation.role },
+        data: { email: invitation.email, role: invitation.role, teamIds },
       },
     });
     return invitation;
@@ -132,6 +140,7 @@ export class InvitationsService {
         organisationId: true,
         email: true,
         role: true,
+        teamIds: true,
         expiresAt: true,
         acceptedAt: true,
       },
@@ -159,10 +168,24 @@ export class InvitationsService {
           data: { acceptedAt: now },
         });
         if (claimed.count !== 1) throw new AlreadyUsed();
+        await lockMembers(tx, invitation.organisationId);
         // ON CONFLICT DO NOTHING: holding the role already is fine, and a
         // P2002 here would abort the Postgres transaction.
         await tx.membership.createMany({
           data: [{ userId, organisationId: invitation.organisationId, role: invitation.role }],
+          skipDuplicates: true,
+        });
+        // A team that was archived or deleted since the invitation is left out.
+        const teams = await tx.team.findMany({
+          where: { id: { in: invitation.teamIds }, archivedAt: null },
+          select: { id: true },
+        });
+        await tx.teamAssignment.createMany({
+          data: teams.map(({ id: teamId }) => ({
+            organisationId: invitation.organisationId,
+            teamId,
+            userId,
+          })),
           skipDuplicates: true,
         });
         await tx.auditLog.create({

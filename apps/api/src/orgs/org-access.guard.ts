@@ -13,7 +13,7 @@ import { PrismaService } from '../prisma.service';
 import { ROLES_KEY } from './roles.decorator';
 
 export const ORG_NOT_FOUND = { message: 'orgs.notFound' };
-const FORBIDDEN = { message: 'orgs.forbidden' };
+export const FORBIDDEN = { message: 'orgs.forbidden' };
 
 /** The organisation a guarded request is scoped to, and the caller's roles in it. */
 export interface OrgContext {

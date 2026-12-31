@@ -42,10 +42,13 @@ export interface FormState {
   invalidFields?: string[];
 }
 
-/** The division teams form's state: a failed save hands back the ticked team ids. */
+/** The state of a form that sets a list of teams: a failed save hands back the ticked team ids. */
 export interface EntriesState extends Pick<FormState, 'error'> {
   teamIds?: string[];
 }
+
+/** The invitation form's state. */
+export interface InviteState extends Pick<FormState, 'error' | 'values'>, EntriesState {}
 
 export function langOf(locale: string): Locale {
   return isLocale(locale) ? locale : 'en';

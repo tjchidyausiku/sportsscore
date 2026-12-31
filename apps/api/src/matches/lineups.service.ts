@@ -5,6 +5,7 @@ import { markIfAgeGroup } from '../club/age-group';
 import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
 import { FIXTURE_NOT_FOUND, invalid, lockFixture, PLAYER_NOT_FOUND } from '../competitions/common';
 import { LivePublisher } from '../live/live-publisher.service';
+import { requireTeamAccess } from '../orgs/team-access';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import { sportDefinitionOfDivision, TEAM_NOT_IN_FIXTURE } from './common';
 import type { SetLineupDto } from './dto';
@@ -83,7 +84,7 @@ export class LineupsService {
     return lineup;
   }
 
-  /** `replace` inside the caller's transaction. */
+  /** `replace` inside the caller's transaction. 403 for a team the caller may not act for. */
   async replaceLineupIn(
     tx: TenantTx,
     ctx: ClubCtx,
@@ -92,6 +93,7 @@ export class LineupsService {
     entries: SetLineupDto['entries'],
   ): Promise<LineupView> {
     await lockFixture(tx, fixtureId);
+    await requireTeamAccess(tx, ctx, teamId);
     const fixture = await tx.fixture.findUnique({
       where: { id: fixtureId },
       select: { divisionId: true, homeTeamId: true, awayTeamId: true },

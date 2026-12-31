@@ -6,7 +6,7 @@ import { loadSeason } from '@/lib/competitions';
 import { orLogin, orMissing } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
 import { teamDetail } from '@/lib/team-names';
-import { canEditSquads, loadOrg } from '@/lib/workspace';
+import { canEditSquad, loadOrg } from '@/lib/workspace';
 import { saveSquad } from '../../../actions';
 
 type Query = { q?: string | string[]; saved?: string | string[] };
@@ -24,7 +24,7 @@ export default async function SquadPage({
   const { locale, t } = await localeParams(params);
   const { orgId, seasonId, teamId } = await params;
   const org = await loadOrg(locale, orgId);
-  const canEdit = canEditSquads(org.roles);
+  const canEdit = canEditSquad(org, teamId);
   const query = await searchParams;
   const q = first(query.q)?.trim() || undefined;
   const saved = first(query.saved) === '1';

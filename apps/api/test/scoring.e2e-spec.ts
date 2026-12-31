@@ -282,6 +282,12 @@ describe('Scoring: fixtures, offline pack and sync', () => {
     ];
   };
 
+  /** Team managers act only for the teams they are linked to. */
+  const linkManager = (...teamIds: string[]) =>
+    db.teamAssignment.createMany({
+      data: teamIds.map((teamId) => ({ organisationId: orgId, teamId, userId: manager.user.id })),
+    });
+
   beforeAll(async () => {
     const config = loadConfig();
     expect(config.QUEUE_PREFIX).toBe(PREFIX);
@@ -698,6 +704,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
 
     it("a team manager's lineup neither takes the match nor is refused", async () => {
       const m = await mkMatch();
+      await linkManager(m.homeId, m.awayId);
       const phone = { deviceId: 'phone-m' };
       const free = await sync(m, [lineup(m)], phone, manager);
       expect(outcomes(free)).toEqual(['applied']);
@@ -714,6 +721,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
 
     it('a team manager may set lineups; an event from one is rejected with orgs.forbidden', async () => {
       const m = await mkMatch();
+      await linkManager(m.homeId, m.awayId);
       const ops = [lineup(m), goal(m), clock(), op('finish'), signOff(), lineup(m, 'away')];
       const expected = [
         'applied',
@@ -735,6 +743,15 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       expect(outcomes(mixed)).toEqual(['rejected orgs.forbidden', 'applied']);
       expect(mixed.state).toMatchObject({ homeScore: 1, holder: { deviceId: 'phone-a' } });
       await send(m, [lineup(m)], {}, fan).expect(403);
+    });
+
+    it("a team manager's lineup for a team without a link is rejected with orgs.forbidden", async () => {
+      const m = await mkMatch();
+      await linkManager(m.homeId);
+      const body = await sync(m, [lineup(m, 'away'), lineup(m)], {}, manager);
+      expect(outcomes(body)).toEqual(['rejected orgs.forbidden', 'applied']);
+      const teams = await db.lineupEntry.findMany({ where: { fixtureId: m.fixtureId } });
+      expect(new Set(teams.map((l) => l.teamId))).toEqual(new Set([m.homeId]));
     });
 
     it('finishing again after a correction takes the match and releases it', async () => {
@@ -1707,6 +1724,7 @@ describe('Scoring: fixtures, offline pack and sync', () => {
 
     it('takes the largest batch there can be, but only on this route', async () => {
       const m = await mkMatch();
+      await linkManager(m.homeId);
       const entries = Array.from({ length: 60 }, (_, i) => ({
         playerId: `${'x'.repeat(30)}${i}`,
         starter: true,

@@ -8,6 +8,7 @@ export const ROLES = [
   'LEAGUE_ADMIN',
   'CLUB_ADMIN',
   'TEAM_MANAGER',
+  'TEAM_SCORER',
   'SCORER',
   'REFEREE',
   'PLAYER',
@@ -32,8 +33,30 @@ export const LINEUP_ROLES = [
   'SCORER',
 ] as const satisfies readonly Role[];
 
+/** Roles that act only for the teams they are linked to (mirrors the API's TEAM_ROLES). */
+export const TEAM_ROLES = ['TEAM_MANAGER', 'TEAM_SCORER'] as const satisfies readonly Role[];
+
+/** Roles that record a match, a team role for its own side only (mirrors the API's SCORING_ROLES). */
+export const SCORING_ROLES = [...LINEUP_ROLES, 'TEAM_SCORER'] as const satisfies readonly Role[];
+
+/** Roles that see the members and invite others (mirrors the API's INVITER_ROLES). */
+export const INVITER_ROLES = ADMIN_ROLES;
+
 export const ORG_TYPES = ['FEDERATION', 'LEAGUE', 'CLUB'] as const;
 export type OrgType = (typeof ORG_TYPES)[number];
+
+/** Whether someone holding `held` may give the role to others and take it away. The API checks it too. */
+export function canGrantRole(held: readonly Role[], role: Role): boolean {
+  if (held.includes('OWNER')) return true;
+  if (held.includes('LEAGUE_ADMIN')) return role !== 'OWNER';
+  return held.includes('CLUB_ADMIN') && role !== 'OWNER' && role !== 'LEAGUE_ADMIN';
+}
+
+/** Whether the role exists in an organisation of this type. The API checks it too. */
+export function roleFitsOrgType(role: Role, type: OrgType): boolean {
+  if (role === 'LEAGUE_ADMIN') return type !== 'CLUB';
+  return role !== 'CLUB_ADMIN' || type === 'CLUB';
+}
 
 export interface PublicUser {
   id: string;
@@ -72,6 +95,18 @@ export interface Org {
 
 export interface OrgWithRoles extends Org {
   roles: Role[];
+  /** The teams the user is linked to: a team role acts for these only. */
+  teamIds: string[];
+}
+
+/** Someone with a role in an organisation, as INVITER_ROLES see them. */
+export interface Member {
+  userId: string;
+  displayName: string;
+  email: string;
+  roles: Role[];
+  /** The linked teams, archived ones too. */
+  teamIds: string[];
 }
 
 export interface Invitation {
@@ -111,6 +146,8 @@ export interface CreateOrgInput {
 export interface CreateInvitationInput {
   email: string;
   role: Role;
+  /** Teams to link once it is accepted; only for one of TEAM_ROLES. */
+  teamIds?: string[];
 }
 
 // --- sports ----------------------------------------------------------------

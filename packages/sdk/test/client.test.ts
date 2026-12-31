@@ -62,6 +62,20 @@ describe('createApiClient', () => {
     });
   });
 
+  it('reads members, links their teams and takes a role away', async () => {
+    const { fetch, calls } = mockFetch((c) => (c.method === 'DELETE' ? res(204) : res(200, [])));
+    const api = createApiClient({ baseUrl: 'http://api.test', getAccessToken: () => 'A1', fetch });
+    await api.orgs.members('o1');
+    await api.orgs.setMemberTeams('o1', 'u/1', ['t1']);
+    await api.orgs.removeMemberRole('o1', 'u1', 'TEAM_SCORER');
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'GET http://api.test/v1/orgs/o1/members',
+      'PUT http://api.test/v1/orgs/o1/members/u%2F1/teams',
+      'DELETE http://api.test/v1/orgs/o1/members/u1/roles/TEAM_SCORER',
+    ]);
+    expect(JSON.parse(String(calls[1]?.body))).toEqual({ teamIds: ['t1'] });
+  });
+
   it('reads and patches site settings', async () => {
     const { fetch, calls } = mockFetch(() => res(200, { published: false }));
     const api = createApiClient({ baseUrl: 'http://api.test', getAccessToken: () => 'A1', fetch });

@@ -7,6 +7,7 @@ function org(id: string, type: OrgType, roles: Role[]): OrgWithRoles {
     id,
     type,
     roles,
+    teamIds: [],
     name: id,
     slug: id,
     countryCode: 'ZW',

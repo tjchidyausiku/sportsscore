@@ -2,6 +2,8 @@ import { normaliseSlug } from '@ss/core';
 import { OrgType, Role } from '@ss/db';
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsEmail,
   IsEnum,
   IsOptional,
@@ -14,6 +16,9 @@ import { normaliseEmail, PlainEmail } from '../auth/email';
 
 /** No C0/C1 control characters (incl. \\r \\n \\t) anywhere. */
 const NO_CONTROL_CHARS = /^[^\p{Cc}\p{Cs}]*$/u;
+
+/** Teams one member can be linked to. */
+const MAX_MEMBER_TEAMS = 64;
 
 export class CreateOrgDto {
   @IsEnum(OrgType)
@@ -62,4 +67,19 @@ export class CreateInvitationDto {
 
   @IsEnum(Role)
   role!: Role;
+
+  /** Linked when it is accepted. For a team role only: checked by the service. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_MEMBER_TEAMS)
+  @IsString({ each: true })
+  teamIds?: string[] | null;
+}
+
+export class SetMemberTeamsDto {
+  /** Existing teams: checked by the service. */
+  @IsArray()
+  @ArrayMaxSize(MAX_MEMBER_TEAMS)
+  @IsString({ each: true })
+  teamIds!: string[];
 }

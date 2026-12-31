@@ -41,6 +41,7 @@ export const TENANT_MODELS = [
   'SiteSettings',
   'NewsPost',
   'Follow',
+  'TeamAssignment',
 ] as const;
 export type TenantModel = (typeof TENANT_MODELS)[number];
 

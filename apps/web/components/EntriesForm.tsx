@@ -3,20 +3,24 @@
 import { createTranslator, type Locale } from '@ss/i18n';
 import { useActionState } from 'react';
 import type { EntriesState } from '@/lib/forms';
+import { TeamTicks, type TeamChoice } from './TeamTicks';
 
 interface Props {
   locale: Locale;
   action: (state: EntriesState, form: FormData) => Promise<EntriesState>;
   label: string;
+  /** Shown when there is no team to tick. */
+  empty: string;
   /**
-   * Every team that can be ticked: the sport's active teams plus any entered team
-   * that is archived. The form posts the ticked ones as the division's whole list.
+   * Every team that can be ticked: the active ones plus any ticked one that is
+   * archived. The form posts the ticked ones as the whole new list.
    */
-  teams: { id: string; name: string; detail: string; entered: boolean; archived: boolean }[];
+  teams: TeamChoice[];
   saved: boolean;
 }
 
-export function EntriesForm({ locale, action, label, teams, saved }: Props) {
+/** Sets a list of teams: those of a division, or those a member is linked to. */
+export function EntriesForm({ locale, action, label, empty, teams, saved }: Props) {
   const t = createTranslator(locale);
   const [state, formAction, pending] = useActionState(action, {});
 
@@ -33,29 +37,10 @@ export function EntriesForm({ locale, action, label, teams, saved }: Props) {
         </p>
       )}
       {teams.length === 0 ? (
-        <p className="text-slate-600">{t('divisions.noTeams')}</p>
+        <p className="text-slate-600">{empty}</p>
       ) : (
-        <ul className="grid gap-2 sm:grid-cols-2">
-          {teams.map((team) => (
-            <li key={team.id}>
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  name="teamId"
-                  value={team.id}
-                  // After a failed save: the ticks as posted, not the stored entries.
-                  defaultChecked={state.teamIds?.includes(team.id) ?? team.entered}
-                />
-                {team.name} <span className="text-slate-500">{team.detail}</span>
-                {team.archived && (
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                    {t('common.archived')}
-                  </span>
-                )}
-              </label>
-            </li>
-          ))}
-        </ul>
+        // After a failed save: the ticks as posted, not the stored entries.
+        <TeamTicks locale={locale} teams={teams} ticked={state.teamIds} />
       )}
       <div>
         <button type="submit" className="btn" disabled={pending}>

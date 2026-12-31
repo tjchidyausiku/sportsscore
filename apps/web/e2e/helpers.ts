@@ -70,8 +70,14 @@ export async function inviteAndReadLink(
   orgId: string,
   email: string,
   role: Role,
+  teamIds?: string[],
 ): Promise<string> {
-  await api.orgs.invite(orgId, { email, role });
+  await api.orgs.invite(orgId, { email, role, teamIds });
+  return readInviteLink(email);
+}
+
+/** The path of the link in the invitation that was sent to this address. */
+export async function readInviteLink(email: string): Promise<string> {
   let id: string | undefined;
   await expect
     .poll(

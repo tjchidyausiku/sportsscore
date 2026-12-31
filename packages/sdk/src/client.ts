@@ -40,12 +40,14 @@ import type {
   LoginInput,
   LogoResult,
   Me,
+  Member,
   NewsPostView,
   Org,
   OrgWithRoles,
   PlayerPage,
   PlayerView,
   RegisterInput,
+  Role,
   SeasonView,
   SetResultInput,
   SiteSettingsView,
@@ -192,6 +194,15 @@ export function createApiClient(options: ApiClientOptions) {
       create: (input: CreateOrgInput) => request<Org>('/orgs', { method: 'POST', body: input }),
       invite: (orgId: string, input: CreateInvitationInput) =>
         request<Invitation>(`/orgs/${seg(orgId)}/invitations`, { method: 'POST', body: input }),
+      members: (orgId: string) => request<Member[]>(`${org(orgId)}/members`),
+      /** Replaces the teams the member is linked to. */
+      setMemberTeams: (orgId: string, userId: string, teamIds: string[]) =>
+        request<Member>(`${org(orgId)}/members/${seg(userId)}/teams`, {
+          method: 'PUT',
+          body: { teamIds },
+        }),
+      removeMemberRole: (orgId: string, userId: string, role: Role) =>
+        request<void>(`${org(orgId)}/members/${seg(userId)}/roles/${role}`, { method: 'DELETE' }),
       acceptInvite: (token: string) =>
         request<AcceptInvitationResult>(`/invitations/${seg(token)}/accept`, { method: 'POST' }),
     },

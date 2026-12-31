@@ -9,7 +9,7 @@ Follow these rules for every new model and route.
 ## Tenant models
 
 - A **tenant model** is any model whose rows belong to one organisation. Today:
-  `Membership`, `Invitation`, `AuditLog`, and the competition models `Venue`,
+  `Membership`, `TeamAssignment`, `Invitation`, `AuditLog`, and the competition models `Venue`,
   `Team`, `Player`, `Competition`, `Season`, `Division`, `DivisionEntry`,
   `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `MatchState`,
   `ScoringOp`, `MatchSignOff`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
@@ -58,6 +58,23 @@ check is missed.
 - Add every new org-scoped route to the `routes` table in
   `apps/api/test/tenancy.e2e-spec.ts`; it checks 404 for foreign and missing
   orgs, and 401 without a token, for each route.
+
+## Roles that act for some teams only
+
+A `TEAM_MANAGER` and a `TEAM_SCORER` act for the teams they are linked to
+(`TeamAssignment`), and for none without a link. Admins and a `SCORER` act for every
+team. `apps/api/src/orgs/team-access.ts` decides it.
+
+- `@Roles(...)` only says that a role may call the route. Whatever writes something of one
+  team must also call `requireTeamAccess(tx, ctx, teamId)` (403 `orgs.forbidden`), inside
+  the transaction that writes and after its locks, so that a removed link counts at once.
+- `TEAM_SCORER` is in `SCORING_ROLES` but not in `LINEUP_ROLES`: it sees no dates of birth.
+- A link gives nothing without a team role. Removing the last such role removes the links,
+  and so does deleting the team. An archived team stays linked but cannot be newly linked.
+- Whatever changes roles or links calls `lockMembers` first (`members.service.ts`).
+- `Invitation.teamIds` has no foreign keys: the teams are looked up in the organisation
+  when it is created and again when it is accepted.
+- Members and their email addresses are shown to `INVITER_ROLES` only.
 
 ## Phones and their follows
 

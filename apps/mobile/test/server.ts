@@ -46,6 +46,7 @@ export function org(id: string, name: string, roles: Role[], timezone = 'Africa/
     timezone,
     createdAt: '2026-01-01T00:00:00.000Z',
     roles,
+    teamIds: [],
   } satisfies OrgWithRoles;
 }
 export const ORG = org('o1', 'Harare League', ['SCORER']);

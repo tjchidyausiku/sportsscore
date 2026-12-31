@@ -36,6 +36,8 @@ describe('Tenancy (OrgAccessGuard)', () => {
   let eventA: string;
   let postA: string;
   let postToDeleteA: string;
+  // A member of orgA whose teams are set and whose role is removed.
+  let memberA: string;
   // Uploads go to a directory of their own, removed afterwards.
   let mediaDir: string;
   let png: Buffer;
@@ -72,6 +74,31 @@ describe('Tenancy (OrgAccessGuard)', () => {
           .post(`/v1/orgs/${orgId}/invitations`)
           .set(...bearer(token))
           .send({ email: uniqueEmail('ten'), role: 'FAN' }),
+    ],
+    [
+      'GET /v1/orgs/:orgId/members',
+      200,
+      (orgId, token) =>
+        http()
+          .get(`/v1/orgs/${orgId}/members`)
+          .set(...bearer(token)),
+    ],
+    [
+      'PUT /v1/orgs/:orgId/members/:userId/teams',
+      200,
+      (orgId, token) =>
+        http()
+          .put(`/v1/orgs/${orgId}/members/${memberA}/teams`)
+          .set(...bearer(token))
+          .send({ teamIds: [teamA] }),
+    ],
+    [
+      'DELETE /v1/orgs/:orgId/members/:userId/roles/:role',
+      204,
+      (orgId, token) =>
+        http()
+          .delete(`/v1/orgs/${orgId}/members/${memberA}/roles/TEAM_SCORER`)
+          .set(...bearer(token)),
     ],
     [
       'GET /v1/orgs/:orgId/site',
@@ -571,6 +598,10 @@ describe('Tenancy (OrgAccessGuard)', () => {
     teamA = await post('teams', { name: 'Fixture team', sport: 'netball', gender: 'WOMEN' });
     playerA = await post('players', { firstName: 'Fix', lastName: 'Ture', gender: 'FEMALE' });
     postA = await post('news', { title: 'Fixture news', body: 'Body' });
+    memberA = (await registerUser(app)).user.id;
+    await db.membership.create({
+      data: { userId: memberA, organisationId: orgA, role: 'TEAM_SCORER' },
+    });
     postToDeleteA = await post('news', { title: 'Doomed news', body: 'Body' });
     const put = async (path: string, body: object): Promise<void> => {
       await http()
@@ -655,7 +686,7 @@ describe('Tenancy (OrgAccessGuard)', () => {
       .expect(404);
   });
 
-  it.each<Role>(['TEAM_MANAGER', 'SCORER', 'REFEREE', 'PLAYER', 'FAN'])(
+  it.each<Role>(['TEAM_MANAGER', 'TEAM_SCORER', 'SCORER', 'REFEREE', 'PLAYER', 'FAN'])(
     'lets a %s member read the org but not invite (403)',
     async (role) => {
       const member = await registerUser(app);

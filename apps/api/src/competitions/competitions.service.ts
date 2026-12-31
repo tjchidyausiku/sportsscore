@@ -14,6 +14,7 @@ import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '
 import { toTeamView, type TeamView } from '../club/teams.service';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
 import { StandingsQueueService } from '../matches/standings-queue.service';
+import { requireTeamAccess } from '../orgs/team-access';
 import { requireSport, SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import {
   COMPETITION_NOT_FOUND,
@@ -423,7 +424,10 @@ export class CompetitionsService {
     };
   }
 
-  /** Replaces a team's squad for a season; members already present keep their rows. */
+  /**
+   * Replaces a team's squad for a season; members already present keep their rows. 403 for a
+   * team the caller may not act for.
+   */
   async setSquad(
     ctx: ClubCtx,
     seasonId: string,
@@ -432,6 +436,7 @@ export class CompetitionsService {
   ): Promise<SquadView> {
     return ctx.db.$transaction(async (tx) => {
       await lockSeason(tx, seasonId);
+      await requireTeamAccess(tx, ctx, teamId);
       const sportKey = await sportOfSeason(tx, seasonId);
       const sport = requireSport(this.registry, sportKey);
       if (!isId(teamId)) throw notFound(TEAM_NOT_FOUND);

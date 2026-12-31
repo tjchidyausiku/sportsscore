@@ -22,6 +22,7 @@ const NEW_MODELS = [
   'MatchState',
   'ScoringOp',
   'MatchSignOff',
+  'TeamAssignment',
 ];
 
 function code(err: unknown): string | undefined {
@@ -167,6 +168,24 @@ describe('same-tenant composite foreign keys', () => {
       }),
     );
     expect(code(err)).toBe('P2003');
+  });
+
+  it('links a user to a team of the same org once, until the team is deleted', async () => {
+    const user = await prisma.user.create({
+      data: { email: `link-${run}@example.com`, passwordHash: 'x', displayName: 'Link' },
+    });
+    const team = await prisma.team.create({
+      data: { organisationId: o1.orgId, name: 'Linked', sport: 'football', gender: 'MEN' },
+    });
+    const link = { userId: user.id, teamId: team.id };
+    const foreign = prisma.teamAssignment.create({ data: { ...link, organisationId: o2.orgId } });
+    expect(code(await rejection(foreign))).toBe('P2003');
+    await prisma.teamAssignment.create({ data: { ...link, organisationId: o1.orgId } });
+    const again = prisma.teamAssignment.create({ data: { ...link, organisationId: o1.orgId } });
+    expect(code(await rejection(again))).toBe('P2002');
+    await prisma.team.delete({ where: { id: team.id } });
+    expect(await prisma.teamAssignment.count({ where: { userId: user.id } })).toBe(0);
+    await prisma.user.delete({ where: { id: user.id } });
   });
 
   it('rejects a Fixture that uses another org venue (P2003)', async () => {

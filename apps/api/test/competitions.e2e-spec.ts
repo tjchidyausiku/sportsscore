@@ -995,6 +995,10 @@ describe('Competitions, seasons, divisions, squads and fixtures', () => {
 
     it('LINEUP_ROLES may write, others get 403, every member may read', async () => {
       const p = await mkPlayer();
+      // A team manager may do so for linked teams only.
+      await db.teamAssignment.create({
+        data: { organisationId: orgId, teamId: team.id, userId: members.TEAM_MANAGER.user.id },
+      });
       for (const role of ['TEAM_MANAGER', 'SCORER', 'CLUB_ADMIN', 'LEAGUE_ADMIN'] as const) {
         await putSquad(season.id, team.id, [{ playerId: p.id }], members[role]).expect(200);
       }

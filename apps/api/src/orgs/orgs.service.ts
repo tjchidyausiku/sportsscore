@@ -30,7 +30,8 @@ type OrgRow = Prisma.OrganisationGetPayload<{ select: typeof ORG_SELECT }>;
 
 /** Public organisation shape; `timezone` is the country's. Never spread an Organisation row into a response. */
 export type OrgView = Omit<OrgRow, 'country'> & { timezone: string };
-export type OrgWithRoles = OrgView & { roles: Role[] };
+/** `teamIds`: the teams the user is linked to, for a team role. */
+export type OrgWithRoles = OrgView & { roles: Role[]; teamIds: string[] };
 
 export function toOrgView({ country, ...org }: OrgRow): OrgView {
   return { ...org, timezone: country.timezone };
@@ -138,7 +139,7 @@ export class OrgsService {
     }
   }
 
-  /** Orgs the user belongs to, once each, with all of the user's roles there. */
+  /** Orgs the user belongs to, once each, with all of the user's roles and teams there. */
   async listForUser(userId: string): Promise<OrgWithRoles[]> {
     const memberships = await this.prisma.membership.findMany({
       where: { userId },
@@ -149,8 +150,20 @@ export class OrgsService {
     for (const m of memberships) {
       const existing = byId.get(m.organisation.id);
       if (existing) existing.roles.push(m.role);
-      else byId.set(m.organisation.id, { ...toOrgView(m.organisation), roles: [m.role] });
+      else {
+        byId.set(m.organisation.id, {
+          ...toOrgView(m.organisation),
+          roles: [m.role],
+          teamIds: [],
+        });
+      }
     }
+    const links = await this.prisma.teamAssignment.findMany({
+      where: { userId },
+      select: { organisationId: true, teamId: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    for (const link of links) byId.get(link.organisationId)?.teamIds.push(link.teamId);
     return [...byId.values()];
   }
 
