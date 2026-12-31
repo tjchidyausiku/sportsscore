@@ -42,8 +42,9 @@ record says who stood in.
 
 **Without a signal** you record as usual. Everything is saved on the phone and sent by itself when
 the signal is back, also after the match, and the result follows. If the phone has no news of the
-clock, tap **Run the clock here** and go on with the next half on this phone only. Leave the app
-installed and stay logged in until it says **Up to date**.
+clock, tap **Run the clock here**, then **Start 2nd half on this phone only**. The clock of the match
+replaces yours when it arrives. Leave the app installed and stay logged in until it says **Up to
+date**.
 
 ## After the match: check and sign
 
