@@ -245,7 +245,78 @@
     {
       "phone": "home",
       "ops": [
+        {
+          "opId": "00000000-0000-4000-8000-000000000024",
+          "at": 1806774250000,
+          "kind": "flag",
+          "side": "home",
+          "about": { "eventOpId": "00000000-0000-4000-8000-000000000018" },
+          "note": "Never crossed the line"
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000025",
+          "at": 1806774255000,
+          "kind": "flag",
+          "side": "home",
+          "about": { "eventOpId": "00000000-0000-4000-8000-000000000018" }
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000026",
+          "at": 1806774260000,
+          "kind": "flag",
+          "side": "home",
+          "about": { "eventOpId": "00000000-0000-4000-8000-000000000016" }
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000027",
+          "at": 1806774270000,
+          "kind": "flag",
+          "side": "home",
+          "missing": { "type": "try", "period": 1, "clockMs": 300000 },
+          "note": "Just after the start"
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000028",
+          "at": 1806774280000,
+          "kind": "flag",
+          "side": "home",
+          "missing": { "type": "try", "period": 1, "clockMs": 300000 }
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000029",
+          "at": 1806774290000,
+          "kind": "withdrawFlag",
+          "flagOpId": "00000000-0000-4000-8000-000000000028"
+        },
         { "opId": "00000000-0000-4000-8000-000000000023", "at": 1806774300000, "kind": "finish" }
+      ]
+    },
+    {
+      "phone": "away",
+      "ops": [
+        {
+          "opId": "00000000-0000-4000-8000-000000000030",
+          "at": 1806762480000,
+          "kind": "void",
+          "eventOpId": "00000000-0000-4000-8000-000000000018"
+        },
+        {
+          "opId": "00000000-0000-4000-8000-000000000031",
+          "at": 1806762510000,
+          "kind": "event",
+          "type": "try",
+          "teamId": "away",
+          "playerId": "away-1",
+          "period": 1,
+          "clockMs": 300000,
+          "answers": "flag-3"
+        }
+      ]
+    },
+    {
+      "phone": "home",
+      "ops": [
+        { "opId": "00000000-0000-4000-8000-000000000032", "at": 1806774660000, "kind": "finish" }
       ]
     }
   ],
@@ -284,7 +355,8 @@
               "away": []
             },
             "events": [],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -318,7 +390,8 @@
               ]
             },
             "events": [],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -434,7 +507,8 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -557,7 +631,8 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -683,7 +758,8 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -849,7 +925,8 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -1047,7 +1124,8 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -1260,15 +1338,24 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
           "batch": 8,
           "sentAt": 1806774360000,
-          "results": [{ "opId": "00000000-0000-4000-8000-000000000023", "outcome": "applied" }],
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000024", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000025", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000026", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000027", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000028", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000029", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000023", "outcome": "applied" }
+          ],
           "state": {
-            "revision": 23,
+            "revision": 28,
             "status": "COMPLETED",
             "period": 2,
             "running": false,
@@ -1470,7 +1557,600 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": [
+              {
+                "id": "flag-1",
+                "opId": "00000000-0000-4000-8000-000000000024",
+                "bySide": "home",
+                "about": "event-8",
+                "missing": null,
+                "note": "Never crossed the line",
+                "outcome": "open",
+                "decidedBy": null,
+                "decidedAt": null
+              },
+              {
+                "id": "flag-2",
+                "opId": "00000000-0000-4000-8000-000000000026",
+                "bySide": "home",
+                "about": "event-9",
+                "missing": null,
+                "note": null,
+                "outcome": "corrected",
+                "decidedBy": null,
+                "decidedAt": "2027-04-03T14:37:00.000Z"
+              },
+              {
+                "id": "flag-3",
+                "opId": "00000000-0000-4000-8000-000000000027",
+                "bySide": "home",
+                "about": null,
+                "missing": { "type": "try", "period": 1, "clockMs": 300000 },
+                "note": "Just after the start",
+                "outcome": "open",
+                "decidedBy": null,
+                "decidedAt": null
+              },
+              {
+                "id": "flag-4",
+                "opId": "00000000-0000-4000-8000-000000000028",
+                "bySide": "home",
+                "about": null,
+                "missing": { "type": "try", "period": 1, "clockMs": 300000 },
+                "note": null,
+                "outcome": "withdrawn",
+                "decidedBy": "Home Scorer",
+                "decidedAt": "2027-04-03T14:46:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "batch": 9,
+          "sentAt": 1806762540000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000030", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000031", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 30,
+            "status": "COMPLETED",
+            "period": 2,
+            "running": false,
+            "periodEnded": true,
+            "elapsedMs": 2400000,
+            "serverNow": "2027-04-03T14:49:00.000Z",
+            "anchorAt": "2027-04-03T14:45:00.000Z",
+            "homeScore": 15,
+            "awayScore": 10,
+            "resultSource": "EVENTS",
+            "officialScore": { "home": 15, "away": 10 },
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              },
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": null,
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "PROP" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "FLYHALF" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "HOOKER" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "FULLBACK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:46:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:46:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 2580000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-6",
+                "fixtureId": "fixture",
+                "seq": 6,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:36:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-7",
+                "fixtureId": "fixture",
+                "seq": 7,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:35:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-8",
+                "fixtureId": "fixture",
+                "seq": 8,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 390000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000018",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:49:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-9",
+                "fixtureId": "fixture",
+                "seq": 9,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 2700000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000016",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:37:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-10",
+                "fixtureId": "fixture",
+                "seq": 10,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 2910000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000021",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-11",
+                "fixtureId": "fixture",
+                "seq": 11,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 300000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000031",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": [],
+            "flags": [
+              {
+                "id": "flag-1",
+                "opId": "00000000-0000-4000-8000-000000000024",
+                "bySide": "home",
+                "about": "event-8",
+                "missing": null,
+                "note": "Never crossed the line",
+                "outcome": "corrected",
+                "decidedBy": "Away Scorer",
+                "decidedAt": "2027-04-03T14:49:00.000Z"
+              },
+              {
+                "id": "flag-2",
+                "opId": "00000000-0000-4000-8000-000000000026",
+                "bySide": "home",
+                "about": "event-9",
+                "missing": null,
+                "note": null,
+                "outcome": "corrected",
+                "decidedBy": null,
+                "decidedAt": "2027-04-03T14:37:00.000Z"
+              },
+              {
+                "id": "flag-3",
+                "opId": "00000000-0000-4000-8000-000000000027",
+                "bySide": "home",
+                "about": null,
+                "missing": { "type": "try", "period": 1, "clockMs": 300000 },
+                "note": "Just after the start",
+                "outcome": "corrected",
+                "decidedBy": "Away Scorer",
+                "decidedAt": "2027-04-03T14:49:00.000Z"
+              },
+              {
+                "id": "flag-4",
+                "opId": "00000000-0000-4000-8000-000000000028",
+                "bySide": "home",
+                "about": null,
+                "missing": { "type": "try", "period": 1, "clockMs": 300000 },
+                "note": null,
+                "outcome": "withdrawn",
+                "decidedBy": "Home Scorer",
+                "decidedAt": "2027-04-03T14:46:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "batch": 10,
+          "sentAt": 1806774720000,
+          "results": [{ "opId": "00000000-0000-4000-8000-000000000032", "outcome": "applied" }],
+          "state": {
+            "revision": 31,
+            "status": "COMPLETED",
+            "period": 2,
+            "running": false,
+            "periodEnded": true,
+            "elapsedMs": 2400000,
+            "serverNow": "2027-04-03T14:52:00.000Z",
+            "anchorAt": "2027-04-03T14:51:00.000Z",
+            "homeScore": 15,
+            "awayScore": 10,
+            "resultSource": "EVENTS",
+            "officialScore": { "home": 15, "away": 10 },
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              },
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": null,
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "PROP" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "FLYHALF" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "HOOKER" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "FULLBACK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:46:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:46:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 2580000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-6",
+                "fixtureId": "fixture",
+                "seq": 6,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:36:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-7",
+                "fixtureId": "fixture",
+                "seq": 7,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:35:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-8",
+                "fixtureId": "fixture",
+                "seq": 8,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 390000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000018",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:49:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-9",
+                "fixtureId": "fixture",
+                "seq": 9,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 2700000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000016",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:37:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-10",
+                "fixtureId": "fixture",
+                "seq": 10,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 2910000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000021",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-11",
+                "fixtureId": "fixture",
+                "seq": 11,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 300000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000031",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": [],
+            "flags": [
+              {
+                "id": "flag-1",
+                "opId": "00000000-0000-4000-8000-000000000024",
+                "bySide": "home",
+                "about": "event-8",
+                "missing": null,
+                "note": "Never crossed the line",
+                "outcome": "corrected",
+                "decidedBy": "Away Scorer",
+                "decidedAt": "2027-04-03T14:49:00.000Z"
+              },
+              {
+                "id": "flag-2",
+                "opId": "00000000-0000-4000-8000-000000000026",
+                "bySide": "home",
+                "about": "event-9",
+                "missing": null,
+                "note": null,
+                "outcome": "corrected",
+                "decidedBy": null,
+                "decidedAt": "2027-04-03T14:37:00.000Z"
+              },
+              {
+                "id": "flag-3",
+                "opId": "00000000-0000-4000-8000-000000000027",
+                "bySide": "home",
+                "about": null,
+                "missing": { "type": "try", "period": 1, "clockMs": 300000 },
+                "note": "Just after the start",
+                "outcome": "corrected",
+                "decidedBy": "Away Scorer",
+                "decidedAt": "2027-04-03T14:49:00.000Z"
+              },
+              {
+                "id": "flag-4",
+                "opId": "00000000-0000-4000-8000-000000000028",
+                "bySide": "home",
+                "about": null,
+                "missing": { "type": "try", "period": 1, "clockMs": 300000 },
+                "note": null,
+                "outcome": "withdrawn",
+                "decidedBy": "Home Scorer",
+                "decidedAt": "2027-04-03T14:46:00.000Z"
+              }
+            ]
           }
         }
       ],
@@ -1529,7 +2209,8 @@
               "away": []
             },
             "events": [],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -1563,7 +2244,8 @@
               ]
             },
             "events": [],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -1642,7 +2324,8 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -1753,7 +2436,8 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -1940,7 +2624,8 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -2134,7 +2819,8 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -2347,7 +3033,8 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
@@ -2560,15 +3247,24 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": []
           }
         },
         {
           "batch": 8,
           "sentAt": 1806774360000,
-          "results": [{ "opId": "00000000-0000-4000-8000-000000000023", "outcome": "applied" }],
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000024", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000025", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000026", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000027", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000028", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000029", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000023", "outcome": "applied" }
+          ],
           "state": {
-            "revision": 23,
+            "revision": 28,
             "status": "COMPLETED",
             "period": 2,
             "running": false,
@@ -2770,7 +3466,600 @@
                 "createdAt": "2027-04-03T13:00:00.000Z"
               }
             ],
-            "signOffs": []
+            "signOffs": [],
+            "flags": [
+              {
+                "id": "flag-1",
+                "opId": "00000000-0000-4000-8000-000000000024",
+                "bySide": "home",
+                "about": "event-3",
+                "missing": null,
+                "note": "Never crossed the line",
+                "outcome": "open",
+                "decidedBy": null,
+                "decidedAt": null
+              },
+              {
+                "id": "flag-2",
+                "opId": "00000000-0000-4000-8000-000000000026",
+                "bySide": "home",
+                "about": "event-4",
+                "missing": null,
+                "note": null,
+                "outcome": "corrected",
+                "decidedBy": null,
+                "decidedAt": "2027-04-03T14:27:00.000Z"
+              },
+              {
+                "id": "flag-3",
+                "opId": "00000000-0000-4000-8000-000000000027",
+                "bySide": "home",
+                "about": null,
+                "missing": { "type": "try", "period": 1, "clockMs": 300000 },
+                "note": "Just after the start",
+                "outcome": "open",
+                "decidedBy": null,
+                "decidedAt": null
+              },
+              {
+                "id": "flag-4",
+                "opId": "00000000-0000-4000-8000-000000000028",
+                "bySide": "home",
+                "about": null,
+                "missing": { "type": "try", "period": 1, "clockMs": 300000 },
+                "note": null,
+                "outcome": "withdrawn",
+                "decidedBy": "Home Scorer",
+                "decidedAt": "2027-04-03T14:46:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "batch": 9,
+          "sentAt": 1806762540000,
+          "results": [
+            { "opId": "00000000-0000-4000-8000-000000000030", "outcome": "applied" },
+            { "opId": "00000000-0000-4000-8000-000000000031", "outcome": "applied" }
+          ],
+          "state": {
+            "revision": 30,
+            "status": "COMPLETED",
+            "period": 2,
+            "running": false,
+            "periodEnded": true,
+            "elapsedMs": 2400000,
+            "serverNow": "2027-04-03T14:49:00.000Z",
+            "anchorAt": "2027-04-03T14:45:00.000Z",
+            "homeScore": 15,
+            "awayScore": 10,
+            "resultSource": "EVENTS",
+            "officialScore": { "home": 15, "away": 10 },
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              },
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": null,
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "PROP" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "FLYHALF" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "HOOKER" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "FULLBACK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:51:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:08:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 390000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000018",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:49:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 2700000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000016",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:27:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-6",
+                "fixtureId": "fixture",
+                "seq": 6,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:53:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-7",
+                "fixtureId": "fixture",
+                "seq": 7,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:53:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-8",
+                "fixtureId": "fixture",
+                "seq": 8,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-9",
+                "fixtureId": "fixture",
+                "seq": 9,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 2580000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-10",
+                "fixtureId": "fixture",
+                "seq": 10,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 2910000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000021",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-11",
+                "fixtureId": "fixture",
+                "seq": 11,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 300000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000031",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": [],
+            "flags": [
+              {
+                "id": "flag-1",
+                "opId": "00000000-0000-4000-8000-000000000024",
+                "bySide": "home",
+                "about": "event-3",
+                "missing": null,
+                "note": "Never crossed the line",
+                "outcome": "corrected",
+                "decidedBy": "Away Scorer",
+                "decidedAt": "2027-04-03T14:49:00.000Z"
+              },
+              {
+                "id": "flag-2",
+                "opId": "00000000-0000-4000-8000-000000000026",
+                "bySide": "home",
+                "about": "event-4",
+                "missing": null,
+                "note": null,
+                "outcome": "corrected",
+                "decidedBy": null,
+                "decidedAt": "2027-04-03T14:27:00.000Z"
+              },
+              {
+                "id": "flag-3",
+                "opId": "00000000-0000-4000-8000-000000000027",
+                "bySide": "home",
+                "about": null,
+                "missing": { "type": "try", "period": 1, "clockMs": 300000 },
+                "note": "Just after the start",
+                "outcome": "corrected",
+                "decidedBy": "Away Scorer",
+                "decidedAt": "2027-04-03T14:49:00.000Z"
+              },
+              {
+                "id": "flag-4",
+                "opId": "00000000-0000-4000-8000-000000000028",
+                "bySide": "home",
+                "about": null,
+                "missing": { "type": "try", "period": 1, "clockMs": 300000 },
+                "note": null,
+                "outcome": "withdrawn",
+                "decidedBy": "Home Scorer",
+                "decidedAt": "2027-04-03T14:46:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "batch": 10,
+          "sentAt": 1806774720000,
+          "results": [{ "opId": "00000000-0000-4000-8000-000000000032", "outcome": "applied" }],
+          "state": {
+            "revision": 31,
+            "status": "COMPLETED",
+            "period": 2,
+            "running": false,
+            "periodEnded": true,
+            "elapsedMs": 2400000,
+            "serverNow": "2027-04-03T14:52:00.000Z",
+            "anchorAt": "2027-04-03T14:51:00.000Z",
+            "homeScore": 15,
+            "awayScore": 10,
+            "resultSource": "EVENTS",
+            "officialScore": { "home": 15, "away": 10 },
+            "seats": [
+              {
+                "side": "home",
+                "deviceId": "home-phone",
+                "name": "Home Scorer",
+                "kind": "team",
+                "doneAt": null
+              },
+              {
+                "side": "away",
+                "deviceId": "away-phone",
+                "name": "Away Scorer",
+                "kind": "team",
+                "doneAt": null
+              }
+            ],
+            "clockPhone": null,
+            "twoTeam": true,
+            "lineups": {
+              "home": [
+                { "playerId": "home-1", "starter": true, "shirtNumber": 1, "position": "PROP" },
+                { "playerId": "home-2", "starter": true, "shirtNumber": 2, "position": "FLYHALF" }
+              ],
+              "away": [
+                { "playerId": "away-1", "starter": true, "shirtNumber": 1, "position": "HOOKER" },
+                { "playerId": "away-2", "starter": true, "shirtNumber": 2, "position": "FULLBACK" }
+              ]
+            },
+            "events": [
+              {
+                "id": "event-1",
+                "fixtureId": "fixture",
+                "seq": 1,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 360000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000012",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:51:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-2",
+                "fixtureId": "fixture",
+                "seq": 2,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 420000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000013",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:08:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-3",
+                "fixtureId": "fixture",
+                "seq": 3,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 390000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000018",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:49:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-4",
+                "fixtureId": "fixture",
+                "seq": 4,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 2700000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000016",
+                "voided": true,
+                "voidedAt": "2027-04-03T14:27:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-5",
+                "fixtureId": "fixture",
+                "seq": 5,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 120000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000004",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-6",
+                "fixtureId": "fixture",
+                "seq": 6,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 180000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000005",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:53:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-7",
+                "fixtureId": "fixture",
+                "seq": 7,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 240000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000007",
+                "voided": true,
+                "voidedAt": "2027-04-03T13:53:00.000Z",
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-8",
+                "fixtureId": "fixture",
+                "seq": 8,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 270000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000009",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-9",
+                "fixtureId": "fixture",
+                "seq": 9,
+                "type": "try",
+                "teamId": "home",
+                "playerId": "home-1",
+                "secondaryPlayerId": null,
+                "clockMs": 2580000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000015",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-10",
+                "fixtureId": "fixture",
+                "seq": 10,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 2910000,
+                "period": 2,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000021",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              },
+              {
+                "id": "event-11",
+                "fixtureId": "fixture",
+                "seq": 11,
+                "type": "try",
+                "teamId": "away",
+                "playerId": "away-1",
+                "secondaryPlayerId": null,
+                "clockMs": 300000,
+                "period": 1,
+                "position": null,
+                "clientId": "00000000-0000-4000-8000-000000000031",
+                "voided": false,
+                "voidedAt": null,
+                "createdAt": "2027-04-03T13:00:00.000Z"
+              }
+            ],
+            "signOffs": [],
+            "flags": [
+              {
+                "id": "flag-1",
+                "opId": "00000000-0000-4000-8000-000000000024",
+                "bySide": "home",
+                "about": "event-3",
+                "missing": null,
+                "note": "Never crossed the line",
+                "outcome": "corrected",
+                "decidedBy": "Away Scorer",
+                "decidedAt": "2027-04-03T14:49:00.000Z"
+              },
+              {
+                "id": "flag-2",
+                "opId": "00000000-0000-4000-8000-000000000026",
+                "bySide": "home",
+                "about": "event-4",
+                "missing": null,
+                "note": null,
+                "outcome": "corrected",
+                "decidedBy": null,
+                "decidedAt": "2027-04-03T14:27:00.000Z"
+              },
+              {
+                "id": "flag-3",
+                "opId": "00000000-0000-4000-8000-000000000027",
+                "bySide": "home",
+                "about": null,
+                "missing": { "type": "try", "period": 1, "clockMs": 300000 },
+                "note": "Just after the start",
+                "outcome": "corrected",
+                "decidedBy": "Away Scorer",
+                "decidedAt": "2027-04-03T14:49:00.000Z"
+              },
+              {
+                "id": "flag-4",
+                "opId": "00000000-0000-4000-8000-000000000028",
+                "bySide": "home",
+                "about": null,
+                "missing": { "type": "try", "period": 1, "clockMs": 300000 },
+                "note": null,
+                "outcome": "withdrawn",
+                "decidedBy": "Home Scorer",
+                "decidedAt": "2027-04-03T14:46:00.000Z"
+              }
+            ]
           }
         }
       ],
@@ -2844,7 +4133,8 @@
         "twoTeam": false,
         "lineups": { "home": [], "away": [] },
         "events": [],
-        "signOffs": []
+        "signOffs": [],
+        "flags": []
       }
     },
     "away": {
@@ -2893,7 +4183,8 @@
         "twoTeam": false,
         "lineups": { "home": [], "away": [] },
         "events": [],
-        "signOffs": []
+        "signOffs": [],
+        "flags": []
       }
     }
   }

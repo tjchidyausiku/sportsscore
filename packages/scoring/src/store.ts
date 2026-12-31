@@ -100,7 +100,7 @@ const SELECT_MATCH = `SELECT m.*, u.own, c.min_ahead, c.max_ahead
 type Own = Pick<ScoringPack, 'squads' | 'mySides' | 'teamSides'>;
 const UNKNOWN: Own = { squads: { home: [], away: [] }, mySides: [...SIDES], teamSides: [] };
 /** What a state from before two phones could record a match does not have. */
-const ONE_PHONE = { seats: [], clockPhone: null, twoTeam: false };
+const ONE_PHONE = { seats: [], clockPhone: null, twoTeam: false, flags: [] };
 
 interface ProblemRow {
   op_id: string;

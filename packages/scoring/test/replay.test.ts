@@ -36,11 +36,17 @@ describe.each(['football', 'rugby', 'netball', 'basketball'])('two phones: %s', 
   });
   /** The match without what depends on whose phone shows it. */
   const shared = (side: SideKey, m: LocalMatch) => {
-    const { timeline, clock, ...rest } = m;
+    const { timeline, clock, flags, ...rest } = m;
     return {
       ...rest,
+      flagsFor: null,
       clock: { ...clock, anchorAt: clock.anchorAt - phoneAheadMs[side] },
       timeline: timeline.map(({ mine: _, sent: __, eventId: ___, ...e }) => e),
+      // Who ended a flag is only known from the server, and so are its ids.
+      flags: flags.map(({ flagId: _, sent: __, decidedBy: ___, about, ...f }) => ({
+        ...f,
+        about: about?.opId ?? null,
+      })),
     };
   };
   /** Without the order in which the actions arrived. */
@@ -136,6 +142,15 @@ describe.each(['football', 'rugby', 'netball', 'basketball'])('two phones: %s', 
           expect(ownEvents(mine), where).toEqual(ownEvents(server));
           expect(mine.score[side], where).toBe(server.score[side]);
           expect(mine.lineups[side], where).toEqual(server.lineups[side]);
+          // Only the home phone raises any, and only about what it has heard of.
+          const raised = (m: LocalMatch) => m.flags.map((f) => f.opId);
+          const hasHeard = own.every(
+            (op) =>
+              op.kind !== 'flag' ||
+              !op.about ||
+              heard.state.events.some((e) => e.clientId === op.about?.eventOpId),
+          );
+          if (side === 'home' && hasHeard) expect(raised(mine), where).toEqual(raised(server));
           // Nothing of the other phone came in between: then it is all the same.
           const alone = sent.every((_, i) => i <= from || i > to || isOwn(i));
           if (alone) {

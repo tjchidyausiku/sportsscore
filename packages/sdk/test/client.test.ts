@@ -746,6 +746,13 @@ describe('resource groups', () => {
         `${base}/scoring/fixtures/f1/sync`,
         { deviceId: 'd1', sentAt: 2, ops: [FINISH] },
       ],
+      [
+        'scoring.decideFlag',
+        () => api.scoring.decideFlag('o1', 'f1', 'g/1', { outcome: 'dismissed' }),
+        'POST',
+        `${base}/scoring/fixtures/f1/flags/g%2F1/decision`,
+        { outcome: 'dismissed' },
+      ],
     ];
     for (const [name, call, method, url, body] of table) {
       calls.length = 0;

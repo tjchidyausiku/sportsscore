@@ -13,6 +13,7 @@ import { toEventView, type EventView } from '../matches/events.service';
 import { MatchStateService, type Score } from '../matches/match-state.service';
 import { teamAccessOf } from '../orgs/team-access';
 import type { ScoringFixturesQuery } from './dto';
+import { readFlags, type MatchFlag } from './flags.service';
 import { openMatch, scorerName, SIDES, sidesOf, teamSidesOf, type SideKey } from './seats';
 
 export type ScoringTeam = FixtureView['home'] & { logoUrl: string | null };
@@ -79,6 +80,8 @@ export interface ScoringState {
   /** Voided ones included, in seq order. */
   events: EventView[];
   signOffs: { role: SignOffRole; name: string; signedAt: Date }[];
+  /** Where the teams disagree, settled ones included. */
+  flags: MatchFlag[];
 }
 
 export interface ScoringPack {
@@ -337,6 +340,7 @@ export class PackService {
       lineups: { home: lineupOf(fixture.home.id), away: lineupOf(fixture.away.id) },
       events: events.map(toEventView),
       signOffs,
+      flags: await readFlags(tx, fixtureId),
     };
   }
 }

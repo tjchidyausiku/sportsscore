@@ -97,6 +97,10 @@ export const teamSidesOf = ({ linked }: Rights): SideKey[] =>
 
 const hasRights = (rights: Rights): boolean => sidesOf(rights).length > 0;
 
+/** Whether two teams record the match, once the phone has what it claims. */
+export const isTwoTeam = ({ board, sides }: Claim): boolean =>
+  board.twoTeam || sides.some((side) => kindFor(board.rights, side) !== 'neutral');
+
 function kindFor({ all, linked }: Rights, side: SideKey): SeatKind {
   if (linked.has(side)) return 'team';
   return all ? 'neutral' : 'covering';
@@ -206,13 +210,13 @@ export class SeatsService {
    * Writes who has what from now on. Call it after the operation's own writes: when they have
    * raised the match's revision, a new seat raises it no further.
    */
-  async save(tx: TenantTx, phone: Phone, { board, sides, clock }: Claim): Promise<void> {
+  async save(tx: TenantTx, phone: Phone, claim: Claim): Promise<void> {
+    const { board, sides, clock } = claim;
     const { ctx, deviceId, match } = phone;
     const { fixtureId } = match;
     const mine = (held: { deviceId: string; userId: string | null } | null | undefined) =>
       held?.deviceId === deviceId && held.userId === ctx.userId;
     const takesClock = clock && !mine(board.clock);
-    let { twoTeam } = board;
     let changed = takesClock;
     for (const side of sides) {
       const seat = board.seats[side];
@@ -226,7 +230,6 @@ export class SeatsService {
         update: seat?.deviceId === deviceId ? holder : { ...holder, doneAt: null },
       });
       changed = true;
-      twoTeam ||= kind !== 'neutral';
     }
     if (!changed) return;
     const state = await tx.matchState.findUnique({
@@ -236,7 +239,10 @@ export class SeatsService {
     if ((state?.revision ?? 0) === board.revision) await this.states.touchState(tx, ctx, fixtureId);
     await tx.matchState.update({
       where: { fixtureId },
-      data: { twoTeam, ...(takesClock ? { deviceId, scorerUserId: ctx.userId } : {}) },
+      data: {
+        twoTeam: isTwoTeam(claim),
+        ...(takesClock ? { deviceId, scorerUserId: ctx.userId } : {}),
+      },
     });
   }
 

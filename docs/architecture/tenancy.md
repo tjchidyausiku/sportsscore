@@ -12,7 +12,7 @@ Follow these rules for every new model and route.
   `Membership`, `TeamAssignment`, `Invitation`, `AuditLog`, and the competition models `Venue`,
   `Team`, `Player`, `Competition`, `Season`, `Division`, `DivisionEntry`,
   `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `MatchState`,
-  `MatchSeat`, `ScoringOp`, `MatchSignOff`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
+  `MatchSeat`, `MatchFlag`, `ScoringOp`, `MatchSignOff`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
   `SiteSettings`, `NewsPost`, and `Follow`. `Organisation` itself is not one, nor is
   `Device` (a fan's phone, which belongs to no organisation).
 - Every model with an `organisationId` field **must** be listed in
@@ -96,8 +96,12 @@ the clock (`MatchState.deviceId`). `apps/api/src/scoring/seats.ts` decides both.
 - `take` moves a side or the clock from another phone, for a person who has said so. `cover`
   gives only what nobody has: no seat, or a covering seat whose holder may record nothing here
   any more. It leaves every other phone alone, also another one of the same person.
-- Phones' ids and scorers' names are for those who may open the match in the scoring routes:
-  never in a public answer, a socket message, a log or the audit data.
+- A flag (`MatchFlag`) says that an entry of the other team is wrong, or that one is missing.
+  It needs the seat of the side that flags, and changes nothing of the match. It ends when the
+  other team corrects, removes or adds the entry, when the flagging side takes it back, or when
+  someone in `ADMIN_ROLES` decides. `apps/api/src/scoring/flags.service.ts` has the rules.
+- Phones' ids, scorers' names and the notes of flags are for those who may open the match in
+  the scoring routes: never in a public answer, a socket message, a log or the audit data.
 
 ## Phones and their follows
 

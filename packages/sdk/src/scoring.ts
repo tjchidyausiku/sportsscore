@@ -1,4 +1,10 @@
-import type { EventView, FixtureStatus, FixtureView, LineupEntryInput } from './types';
+import type {
+  EventView,
+  FixtureStatus,
+  FixtureView,
+  LineupEntryInput,
+  LogEventInput,
+} from './types';
 
 export type SideKey = 'home' | 'away';
 
@@ -51,6 +57,25 @@ export interface EventRef {
   eventId?: string;
 }
 
+/** An action that one team misses in what the other has recorded. */
+export interface MissingEntry {
+  type: string;
+  period: number;
+  clockMs: number;
+}
+
+/**
+ * The team of `side` disagrees with the other one: an entry of it is wrong, or one is missing.
+ * It changes nothing of the match. It needs the seat of `side`, in a match of two teams whose
+ * sides are on two phones. `note`: 1 to 200 characters, without control characters.
+ *
+ * `flagOpId`: the `opId` of the flag, which its own side takes back.
+ */
+export type FlagOps =
+  | { kind: 'flag'; side: SideKey; about: EventRef; missing?: undefined; note?: string }
+  | { kind: 'flag'; side: SideKey; missing: MissingEntry; about?: undefined; note?: string }
+  | { kind: 'withdrawFlag'; flagOpId: string };
+
 /** `opId` is a UUID made on the phone; `at` is the phone's time in epoch milliseconds. */
 export type ScoringOp = { opId: string; at: number } & (
   | { kind: 'lineup'; teamId: string; entries: LineupEntryInput[] }
@@ -71,8 +96,14 @@ export type ScoringOp = { opId: string; at: number } & (
        * had voided it already.
        */
       replaces?: EventRef;
+      /**
+       * The id of the flag about something missing that this action settles. The action counts
+       * whatever has become of the flag.
+       */
+      answers?: string;
     }
   | ({ kind: 'void' } & EventRef)
+  | FlagOps
   | { kind: 'finish' }
   /**
    * `name`: 1 to 80 characters. The score is the one that was signed: refused with
@@ -111,13 +142,13 @@ export interface SyncOpResult {
    * `held`: an admin has postponed, cancelled or abandoned the match (`state.status`). Nothing
    * was stored: keep the operation, and send it again later. It is applied once the match is
    * reinstated. Once a clock change, a finish or a sign-off is held, send no later one of
-   * these before it; once an event or a void is held, nothing but lineups. Keep an operation
+   * these before it; once anything else but a lineup is held, nothing but lineups. Keep an operation
    * with any other outcome too.
    *
    * `taken`: another phone has the `part` that the operation needs, and `holderName` is its
    * user. `forbidden`: the user may not act for the team of `part`, and does not cover for it
    * (any more). Nothing was stored for these either. Everything about an operation that was
-   * not applied for such a reason (`eventOpId`) must be sent with it or after it, never before.
+   * not applied for such a reason (`eventOpId`, `flagOpId`) must be sent with it or after it, never before.
    */
   outcome: 'applied' | 'duplicate' | 'rejected' | 'held' | 'taken' | 'forbidden';
   /** Of `taken` and `forbidden`; the latter is always about a side. */
@@ -143,6 +174,33 @@ export interface Seat {
   /** team: linked to it. neutral: admin or league scorer. covering: stands in for it. */
   kind: 'team' | 'neutral' | 'covering';
   doneAt: string | null;
+}
+
+/** Where one team disagrees with the other. */
+export interface MatchFlag {
+  id: string;
+  /** The id that the phone gave it. */
+  opId: string;
+  /** The side that flags. It is about the other one. */
+  bySide: SideKey;
+  /** The id of the event that is wrong; null when one is `missing`. */
+  about: string | null;
+  missing: MissingEntry | null;
+  note: string | null;
+  /**
+   * `corrected`: the other team removed or corrected the entry, or added it. `upheld` and
+   * `dismissed`: an admin agreed, or let the match stand.
+   */
+  outcome: 'open' | 'corrected' | 'withdrawn' | 'upheld' | 'dismissed';
+  /** The name of whoever ended it, if it is known. */
+  decidedBy: string | null;
+  decidedAt: string | null;
+}
+
+/** `event`: only to uphold a flag about something missing, and then required. */
+export interface FlagDecisionInput {
+  outcome: 'upheld' | 'dismissed';
+  event?: LogEventInput;
 }
 
 export interface ScoringState {
@@ -176,4 +234,6 @@ export interface ScoringState {
   /** Voided ones included, in seq order. */
   events: EventView[];
   signOffs: { role: SignOffRole; name: string; signedAt: string }[];
+  /** Settled ones included, in the order in which they arrived. */
+  flags: MatchFlag[];
 }

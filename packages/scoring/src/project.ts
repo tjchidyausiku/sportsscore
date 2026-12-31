@@ -21,8 +21,18 @@ import {
   type SportDefinition,
 } from '@ss/sport-engine';
 import { elapsedAt, shownClock } from './clock';
+import {
+  fromServer,
+  isNote,
+  NO_CONTROL_CHARS,
+  raise,
+  settleAbout,
+  settleAnswered,
+  withdraw,
+  type Flag,
+} from './flags';
 import { isHeld } from './held';
-import { recordsHere, withoutEffect } from './sides';
+import { claimKind, recordsHere, SIDES, sidesOfOp, withoutEffect } from './sides';
 import type { ClockState, LocalEvent, LocalMatch, Problem, StoredPack, ThisPhone } from './types';
 
 type Op<Kind extends ScoringOp['kind']> = Extract<ScoringOp, { kind: Kind }>;
@@ -36,12 +46,6 @@ export const MAX_LINEUP = 60;
 const MAX_SHIRT_NUMBER = 999;
 const MAX_PHONE_TIME = Date.UTC(2100, 0, 1);
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
-/**
- * No control characters and no half of a surrogate pair. Written without `\p{…}`, which not
- * every version of Hermes can read.
- */
-// eslint-disable-next-line no-control-regex
-const NO_CONTROL_CHARS = /^[^\u0000-\u001f\u007f-\u009f\ud800-\udfff]*$/u;
 
 /** An event of the match, from the server or still waiting to be sent. */
 interface MatchEvent {
@@ -70,6 +74,11 @@ interface Match {
   lineups: Record<SideKey, LineupEntryInput[]>;
   events: MatchEvent[];
   signOffs: ScoringState['signOffs'];
+  flags: Flag[];
+  /** Someone records a side for its team, or covers for it. */
+  twoTeam: boolean;
+  /** The sides that this phone has. */
+  here: ReadonlySet<SideKey>;
   /** Corrections that have no effect because someone else had removed the event, by `opId`. */
   removed: ReadonlySet<string>;
 }
@@ -83,6 +92,8 @@ interface Context {
   teams: Record<SideKey, string>;
   /** Add it to the phone's time to get the server's. */
   serverAheadMs: number;
+  /** Whether an operation for this side makes the match one of two teams. */
+  isOfTeam: (side: SideKey) => boolean;
 }
 
 const isBetween = (n: unknown, min: number, max: number): n is number =>
@@ -247,6 +258,7 @@ function logEvent(ctx: Context, m: Match, op: Op<'event'>): Match {
     status: m.status === 'SCHEDULED' ? 'LIVE' : m.status,
     events: [...m.events, event],
     signOffs: [],
+    flags: op.answers === undefined ? m.flags : settleAnswered(m.flags, op.answers, side),
   };
 }
 
@@ -260,7 +272,37 @@ function voidEvent(m: Match, op: Op<'void'>): Match {
   if (!isPlayable(m.status) || !target) return m;
   const change = target.voided ? { gone: true } : { voided: true };
   const events = m.events.map((e) => (e === target ? { ...e, ...change } : e));
-  return { ...m, events, signOffs: target.voided ? m.signOffs : [] };
+  return {
+    ...m,
+    events,
+    signOffs: target.voided ? m.signOffs : [],
+    flags: settleAbout(m.flags, target),
+  };
+}
+
+const otherSide = (side: SideKey): SideKey => (side === 'home' ? 'away' : 'home');
+
+function raiseFlag(ctx: Context, m: Match, op: Op<'flag'>): Match {
+  const { side, about, missing, note } = op;
+  // It reached the server, but the answer was lost.
+  if (m.flags.some((f) => f.opId === op.opId)) return m;
+  if (!isPlayable(m.status) || !SIDES.includes(side) || !about === !missing) return m;
+  if (note !== undefined && !isNote(note)) return m;
+  // There has to be another team that records its side, on another phone.
+  if (!(m.twoTeam || ctx.isOfTeam(side)) || m.here.has(otherSide(side))) return m;
+  if (missing) {
+    const isAction = ctx.def.actions.some((a) => a.key === missing.type);
+    if (!isAction || !isPeriod(ctx.def, missing.period) || !isMs(missing.clockMs)) return m;
+  }
+  const entry = about ? findEvent(m, about) : null;
+  if (entry === undefined || entry?.side === side) return m;
+  const flags = raise(m.flags, op, entry);
+  return flags ? { ...m, flags } : m;
+}
+
+function withdrawFlag(m: Match, op: Op<'withdrawFlag'>): Match {
+  const flags = isPlayable(m.status) ? withdraw(m.flags, op.flagOpId) : null;
+  return flags ? { ...m, flags } : m;
 }
 
 function finish({ def }: Context, m: Match, op: Op<'finish'>): Match {
@@ -310,6 +352,10 @@ function apply(ctx: Context, m: Match, op: ScoringOp): Match {
       return logEvent(ctx, m, op);
     case 'void':
       return voidEvent(m, op);
+    case 'flag':
+      return raiseFlag(ctx, m, op);
+    case 'withdrawFlag':
+      return withdrawFlag(m, op);
     case 'finish':
       return finish(ctx, m, op);
     case 'signOff':
@@ -370,6 +416,7 @@ export function project(
     def,
     teams: { home: fixture.home.id, away: fixture.away.id },
     serverAheadMs,
+    isOfTeam: (side) => claimKind(pack, side) !== 'neutral',
   };
   // A sign-off alone goes on with nothing.
   const goesOn = isHeld(
@@ -404,13 +451,44 @@ export function project(
       sent: true,
     })),
     signOffs: state.signOffs,
+    flags: [],
+    twoTeam: state.twoTeam,
+    here: new Set(state.seats.flatMap((s) => (s.deviceId === phone?.deviceId ? [s.side] : []))),
     removed: new Set(refused.flatMap((p) => (p.error === EVENT_REMOVED ? [p.op.opId] : []))),
   };
-  const m = counting.reduce((match, op) => apply(ctx, match, op), start);
+  start.flags = fromServer(state.flags, start.events);
+  const own = new Set(phone?.own.map((op) => op.opId));
+  const sidesOf = (op: ScoringOp) => sidesOfOp(pack, op, known);
+  // These go with the request, and are given before its operations: see `toCover` in sync.ts.
+  const covered = (phone?.sides ?? []).filter(
+    (side) =>
+      !pack.mySides.includes(side) &&
+      !state.seats.some((seat) => seat.side === side) &&
+      counting.some((op) => own.has(op.opId) && sidesOf(op).includes(side)),
+  );
+  start.here = new Set([...start.here, ...covered]);
+  start.twoTeam ||= covered.length > 0;
+  const m = counting.reduce((match, op) => {
+    const next = apply(ctx, match, op);
+    // A lineup takes no seat.
+    if (next === match || op.kind === 'lineup') return next;
+    // What the phone has from then on. Whether another user of it is of the team is not known.
+    const sides = sidesOf(op);
+    return {
+      ...next,
+      here: new Set([...next.here, ...sides]),
+      twoTeam: next.twoTeam || (own.has(op.opId) && sides.some(ctx.isOfTeam)),
+    };
+  }, start);
 
   const inputs = m.events.map(toInput);
   const finished = m.status === 'COMPLETED' && m.resultSource === 'EVENTS';
   const isMine = (side: SideKey) => !phone || recordsHere(pack, phone, side);
+  const flagsFor = ({ here, twoTeam }: Match): SideKey | null => {
+    const has = (side: SideKey) => here.has(side) || isMine(side);
+    const [side, both] = SIDES.filter(has);
+    return side && !both && (twoTeam || ctx.isOfTeam(side)) ? side : null;
+  };
   return {
     ...shownClock(m, state.clockPhone, phone),
     // The result that an admin typed need not be what the events make.
@@ -425,6 +503,8 @@ export function project(
     summary: finished ? (resultOf(def, m).summary ?? null) : null,
     problem: finishProblem(def, m),
     signOffs: m.signOffs,
+    flags: m.flags.map(({ also: _, ...flag }) => flag),
+    flagsFor: phone ? flagsFor(m) : null,
     seats: state.seats,
     clockPhone: state.clockPhone,
   };

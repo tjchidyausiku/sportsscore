@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import type {
+  EventRef,
   EventView,
+  MatchFlag,
   ScoringOp,
   ScoringPack,
   ScoringState,
@@ -45,6 +47,7 @@ export function stateOf(fields: Partial<ScoringState> = {}): ScoringState {
     },
     events: [],
     signOffs: [],
+    flags: [],
     ...fields,
   };
 }
@@ -110,6 +113,35 @@ export const goal = (minute = 1, fields: object = {}): NewOp => ({
   clockMs: minute * MINUTE,
   ...fields,
 });
+
+/** The home team disagrees with an entry, or misses one. */
+export const flag = (about: EventRef, fields: object = {}): NewOp => ({
+  kind: 'flag',
+  side: 'home',
+  about,
+  ...fields,
+});
+export const missing = (fields: object = {}): NewOp => ({
+  kind: 'flag',
+  side: 'home',
+  missing: { type: 'goal', period: 1, clockMs: 5 * MINUTE },
+  ...fields,
+});
+
+export function flagOf(n: number, fields: Partial<MatchFlag> = {}): MatchFlag {
+  return {
+    id: `flag-${n}`,
+    opId: `flag-op-${n}`,
+    bySide: 'home',
+    about: null,
+    missing: null,
+    note: null,
+    outcome: 'open',
+    decidedBy: null,
+    decidedAt: null,
+    ...fields,
+  };
+}
 
 export const clock = (fields: object = {}): NewOp => ({
   kind: 'clock',

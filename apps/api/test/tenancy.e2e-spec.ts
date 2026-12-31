@@ -34,6 +34,7 @@ describe('Tenancy (OrgAccessGuard)', () => {
   let squadPlayerA: string;
   let footballTeamsA: string[];
   let eventA: string;
+  let flagA: string;
   let postA: string;
   let postToDeleteA: string;
   // A member of orgA whose teams are set and whose role is removed.
@@ -560,6 +561,15 @@ describe('Tenancy (OrgAccessGuard)', () => {
         ),
       ],
       [
+        'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/flags/:flagId/decision',
+        200,
+        send(
+          'post',
+          () => `/scoring/fixtures/${fixtureA}/flags/${flagA}/decision`,
+          () => ({ outcome: 'dismissed' }),
+        ),
+      ],
+      [
         'PATCH /v1/orgs/:orgId/fixtures/:fixtureId',
         200,
         send(
@@ -649,6 +659,10 @@ describe('Tenancy (OrgAccessGuard)', () => {
       .send({ type: 'goal', teamId: footballTeamsA[0], playerId: squadPlayerA, clockMs: 500 })
       .expect(201);
     eventA = (logged.body as { id: string }).id;
+    const flag = await db.matchFlag.create({
+      data: { organisationId: orgA, fixtureId: fixtureA, opId: 'flag', bySide: 'home' },
+    });
+    flagA = flag.id;
   });
 
   afterAll(async () => {

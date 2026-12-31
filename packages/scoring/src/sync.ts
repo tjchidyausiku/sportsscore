@@ -147,6 +147,7 @@ async function send(input: SyncMatchInput, run: Run, end: () => void): Promise<S
       const waiting = new Set([...all, ...own].map((op) => op.opId));
       // The server has these, although its answer never came.
       for (const { clientId } of pack.state.events) if (clientId !== null) waiting.delete(clientId);
+      for (const { opId } of pack.state.flags) waiting.delete(opId);
       const ops = nextBatch(own, waiting, aside, single > 0 ? 1 : MAX_BATCH);
       if (ops.length === 0 && !asks) return outcomeOf(run, own);
 

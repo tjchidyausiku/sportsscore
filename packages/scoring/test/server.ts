@@ -3,6 +3,7 @@ import {
   type EventRef,
   type EventView,
   type FixtureStatus,
+  type MatchFlag,
   type MatchPart,
   type ScoringOp,
   type ScoringState,
@@ -14,7 +15,7 @@ import {
 } from '@ss/sdk';
 import { liveScore } from '@ss/sport-engine';
 import { football } from '@ss/sports';
-import { eventOf, iso, SERVER_NOW, stateOf } from './fixtures';
+import { eventOf, flagOf, iso, SERVER_NOW, stateOf } from './fixtures';
 
 export type Request = SyncInput & { orgId: string; fixtureId: string; userId: string };
 type Refusal = Pick<SyncOpResult, 'part' | 'holderName' | 'error'> & {
@@ -25,9 +26,10 @@ type Rights = { all?: boolean; linked?: SideKey[] };
 
 const SIDES = ['home', 'away'] as const;
 const ENDING = ['clock', 'finish', 'signOff'];
-const SCORING = [...ENDING, 'event', 'void'];
+const SCORING = [...ENDING, 'event', 'void', 'flag', 'withdrawFlag'];
 export const EVENT_NOT_FOUND = 'results.eventNotFound';
 export const EVENT_REMOVED = 'scoring.eventRemoved';
+const FLAG_NOT_FOUND = 'scoring.flagNotFound';
 /** A result of 5-4 that an admin typed. */
 const TYPED = {
   status: 'COMPLETED',
@@ -36,7 +38,16 @@ const TYPED = {
 } as const;
 
 const refOf = (op: ScoringOp): EventRef | undefined =>
-  op.kind === 'void' ? op : op.kind === 'event' ? op.replaces : undefined;
+  op.kind === 'void'
+    ? op
+    : op.kind === 'event'
+      ? op.replaces
+      : op.kind === 'flag'
+        ? op.about
+        : undefined;
+/** The operation that another one is about. */
+const aboutOp = (op: ScoringOp): string | undefined =>
+  op.kind === 'withdrawFlag' ? op.flagOpId : refOf(op)?.eventOpId;
 
 /**
  * Keeps one match by the rules of apps/api/src/scoring: each operation is answered once and
@@ -67,6 +78,10 @@ export class FakeServer {
   readonly rights = new Map<string, Rights>();
   readonly seats = new Map<SideKey, { deviceId: string; userId: string; kind: Seat['kind'] }>();
   clockPhone: { deviceId: string; userId: string } | null = null;
+  readonly flags: (MatchFlag & { also: string[] })[] = [];
+  /** Actions that an admin removed, by the id of the phone. */
+  readonly overruled = new Set<string>();
+  private twoTeam = false;
   /** Every time that a phone got a side which another phone had. */
   readonly moves: { side: SideKey; from: Seat['kind']; to: Seat['kind']; deviceId: string }[] = [];
   private clock: Partial<ScoringState> = { period: 1 };
@@ -89,6 +104,18 @@ export class FakeServer {
   give(userId: string, ...parts: MatchPart[]): void {
     this.revision += 1;
     for (const part of parts) this.claim(part, `phone of ${userId}`, userId);
+  }
+
+  /** What an admin makes of an open flag. */
+  decide(flag: MatchFlag, outcome: 'upheld' | 'dismissed'): void {
+    this.revision += 1;
+    flag.outcome = outcome;
+    const event = outcome === 'upheld' && this.events.find((e) => e.id === flag.about);
+    if (!event) return;
+    event.voided = true;
+    this.voidedBy.set(event.id, null);
+    if (event.clientId !== null) this.overruled.add(event.clientId);
+    this.settleAbout(event);
   }
 
   mySides = (userId: string): SideKey[] => SIDES.filter((side) => this.mayRecord(userId, side));
@@ -127,6 +154,8 @@ export class FakeServer {
         deviceId: this.clockPhone.deviceId,
         name: this.clockPhone.userId,
       },
+      twoTeam: this.twoTeam,
+      flags: this.flags.map(({ also: _, ...f }) => ({ ...f })),
       ...(this.typed ? TYPED : {}),
     });
   }
@@ -136,16 +165,21 @@ export class FakeServer {
     return all || linked.includes(side);
   }
 
+  private kindOf(side: SideKey, userId: string): Seat['kind'] {
+    if (this.rights.get(userId)?.linked?.includes(side)) return 'team';
+    return this.mayRecord(userId, side) ? 'neutral' : 'covering';
+  }
+
   private claim(part: MatchPart, deviceId: string, userId: string): boolean {
     if (part === 'clock') {
       const mine = this.clockPhone?.deviceId === deviceId && this.clockPhone.userId === userId;
       this.clockPhone = { deviceId, userId };
       return !mine;
     }
-    const linked = this.rights.get(userId)?.linked?.includes(part);
-    const kind = linked ? 'team' : this.mayRecord(userId, part) ? 'neutral' : 'covering';
+    const kind = this.kindOf(part, userId);
     const seat = this.seats.get(part);
     this.seats.set(part, { deviceId, userId, kind });
+    this.twoTeam ||= kind !== 'neutral';
     if (seat && seat.deviceId !== deviceId) {
       this.moves.push({ side: part, from: seat.kind, to: kind, deviceId });
     }
@@ -214,7 +248,7 @@ export class FakeServer {
       }
       const sides = this.sidesOf(op, ops.slice(0, i));
       const refusal =
-        refused.get(refOf(op)?.eventOpId ?? '') ??
+        refused.get(aboutOp(op) ?? '') ??
         this.earlier(op, sides, refusals) ??
         this.refusalOf(op, sides, deviceId, userId);
       if (refusal) {
@@ -222,14 +256,19 @@ export class FakeServer {
         refused.set(opId, refusal);
         return { opId, ...refusal };
       }
-      const error = this.rejects.get(opId) ?? this.rule(op) ?? this.broken(op, deviceId);
+      const error = this.rejects.get(opId) ?? this.rule(op) ?? this.broken(op, deviceId, userId);
       this.answers.set(opId, error);
       if (error !== null) return { opId, outcome: 'rejected', error };
-      this.revision += 1;
+      const flags = JSON.stringify(this.flags.map(({ also: _, ...f }) => f));
       this.applied.push(op);
       this.apply(op, deviceId);
+      // A flag that there is already, or one that has ended, changes nothing.
+      const isFlag = op.kind === 'flag' || op.kind === 'withdrawFlag';
+      if (!isFlag || JSON.stringify(this.flags.map(({ also: _, ...f }) => f)) !== flags) {
+        this.revision += 1;
+      }
       if (op.kind === 'clock') this.claim('clock', deviceId, userId);
-      if (op.kind === 'event' || op.kind === 'void') {
+      if (isFlag || op.kind === 'event' || op.kind === 'void') {
         for (const side of sides) this.claim(side, deviceId, userId);
       }
       return { opId, outcome: 'applied' };
@@ -241,7 +280,17 @@ export class FakeServer {
       ref.eventId === undefined ? e.clientId === ref.eventOpId : e.id === ref.eventId,
     );
 
+  private flagOf = (opId: string) =>
+    this.flags.find((f) => f.opId === opId || f.also.includes(opId));
+
   private sidesOf(op: ScoringOp, before: ScoringOp[]): SideKey[] {
+    if (op.kind === 'flag') return [op.side];
+    if (op.kind === 'withdrawFlag') {
+      const raised = before.find((o) => o.opId === op.flagOpId);
+      const side =
+        this.flagOf(op.flagOpId)?.bySide ?? (raised?.kind === 'flag' ? raised.side : undefined);
+      return side ? [side] : [];
+    }
     const sides = new Set<string>();
     if (op.kind === 'lineup' || op.kind === 'event') sides.add(op.teamId);
     const ref = refOf(op);
@@ -287,7 +336,23 @@ export class FakeServer {
   }
 
   /** The rule that the operation breaks, whenever it is sent. */
-  private broken(op: ScoringOp, deviceId: string): string | null {
+  private broken(op: ScoringOp, deviceId: string, userId: string): string | null {
+    if (op.kind === 'withdrawFlag') return this.flagOf(op.flagOpId) ? null : FLAG_NOT_FOUND;
+    if (op.kind === 'flag') {
+      if (!this.twoTeam && this.kindOf(op.side, userId) === 'neutral') {
+        return 'scoring.flagNotTwoTeam';
+      }
+      const other = op.side === 'home' ? 'away' : 'home';
+      if (this.seatOf(other, userId)?.deviceId === deviceId) return 'scoring.flagSamePhone';
+      if (!op.about) return null;
+      const event = this.eventOf(op.about);
+      if (!event) return EVENT_NOT_FOUND;
+      if (event.teamId === op.side) return 'scoring.flagOwnEntry';
+      const before = this.flags.filter((f) => f.about === event.id && f.bySide === op.side);
+      const isOpen = before.some((f) => f.outcome === 'open');
+      const isDecided = before.some((f) => f.outcome === 'dismissed');
+      return isDecided && !isOpen && !event.voided ? 'scoring.flagDecided' : null;
+    }
     if (op.kind === 'void') return this.eventOf(op) ? null : EVENT_NOT_FOUND;
     if (op.kind === 'clock' && this.state().status === 'COMPLETED') return 'scoring.finished';
     if (op.kind === 'finish' && this.typed) return 'scoring.resultEntered';
@@ -301,6 +366,12 @@ export class FakeServer {
     return null;
   }
 
+  private settleAbout(event: EventView): void {
+    for (const f of this.flags) {
+      if (f.about === event.id && f.outcome === 'open') f.outcome = 'corrected';
+    }
+  }
+
   private apply(op: ScoringOp, deviceId: string): void {
     if (op.kind === 'event') {
       const { opId: clientId, type, teamId, playerId = null, period, clockMs } = op;
@@ -308,11 +379,33 @@ export class FakeServer {
         eventOf(this.events.length + 1, { clientId, type, teamId, playerId, period, clockMs }),
       );
       if (this.status === 'SCHEDULED') this.status = 'LIVE';
+      const asked = this.flags.find((f) => f.id === op.answers);
+      if (asked?.outcome === 'open' && asked.about === null && asked.bySide !== teamId) {
+        asked.outcome = 'corrected';
+      }
+    } else if (op.kind === 'withdrawFlag') {
+      const raised = this.flagOf(op.flagOpId);
+      if (raised?.outcome === 'open') raised.outcome = 'withdrawn';
+    } else if (op.kind === 'flag') {
+      const event = op.about && this.eventOf(op.about);
+      const open = this.flags.find(
+        (f) => event && f.about === event.id && f.bySide === op.side && f.outcome === 'open',
+      );
+      if (open) {
+        open.also.push(op.opId);
+        return;
+      }
+      const { opId, side: bySide, missing = null, note = null } = op;
+      const about = event?.id ?? null;
+      const outcome = event?.voided ? 'corrected' : 'open';
+      const n = this.flags.length + 1;
+      this.flags.push({ ...flagOf(n, { opId, bySide, about, missing, note, outcome }), also: [] });
     } else if (op.kind === 'void') {
       const event = this.eventOf(op) as EventView;
       if (!event.voided) this.voidedBy.set(event.id, deviceId);
       else if (this.voidedBy.get(event.id) === deviceId) this.voidedBy.set(event.id, null);
       event.voided = true;
+      this.settleAbout(event);
     } else if (op.kind === 'clock') {
       const { period, running, periodEnded, elapsedMs } = op;
       this.clock = { period, running, periodEnded, elapsedMs, anchorAt: iso(op.at) };

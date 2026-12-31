@@ -1,5 +1,5 @@
 import type { ClockState, LocalEvent, Problem } from '@ss/scoring';
-import type { SignOffRole } from '@ss/sdk';
+import type { EventRef, MissingEntry, SignOffRole } from '@ss/sdk';
 import { matchMinute, type SportDefinition } from '@ss/sport-engine';
 import { clockWords, periodName } from '@ss/i18n';
 import { useMemo } from 'react';
@@ -29,6 +29,11 @@ const REASONS = new Set([
   'results.unknownAction',
   'scoring.eventRemoved',
   'scoring.finished',
+  'scoring.flagDecided',
+  'scoring.flagNotFound',
+  'scoring.flagNotTwoTeam',
+  'scoring.flagOwnEntry',
+  'scoring.flagSamePhone',
   'scoring.invalid',
   'scoring.notFinished',
   'scoring.otherScore',
@@ -64,6 +69,8 @@ export interface Words {
   minute(at: { minute: number; added: number }): string;
   /** "Goal, 9 Banda, 45+2', assist: 7 Moyo" */
   event(event: LocalEvent): string;
+  /** "Goal, 45+2'", of what one team misses in the entries of the other */
+  missing(missing: MissingEntry): string;
   period(period: number): string;
   /** "1st half", "1st half, paused" or "1st half ended" */
   clock(clock: ClockState): string;
@@ -145,6 +152,15 @@ export function useWords(view: Pick<MatchView, 'match' | 'pack' | 'def'>): Words
           ? t('mobile.live.minuteAdded', { minute, added })
           : t('mobile.live.minute', { minute }),
       event: ({ minute, added, ...e }) => tell({ ...e, at: { minute, added } }),
+      missing: ({ type, ...at }) =>
+        tell({
+          type,
+          side: 'home',
+          playerId: null,
+          secondaryPlayerId: null,
+          position: null,
+          at: minuteOf(def, at),
+        }),
       period: (period) => periodName(t, def, period),
       clock: (clock) => clockWords(t, def, clock),
       role: (role) =>
@@ -182,13 +198,15 @@ export function useWords(view: Pick<MatchView, 'match' | 'pack' | 'def'>): Words
             }),
           });
         };
+        const eventOf = ({ eventId, eventOpId }: EventRef) =>
+          state.events.find((e) =>
+            eventId === undefined ? e.clientId === eventOpId : e.id === eventId,
+          );
         switch (op.kind) {
           case 'event':
             return told(op);
           case 'void': {
-            const target = state.events.find((e) =>
-              op.eventId === undefined ? e.clientId === op.eventOpId : e.id === op.eventId,
-            );
+            const target = eventOf(op);
             return target
               ? t('mobile.problems.undoOf', { action: told(target) })
               : t('mobile.problems.undo');
@@ -201,6 +219,17 @@ export function useWords(view: Pick<MatchView, 'match' | 'pack' | 'def'>): Words
             return t('mobile.problems.finish');
           case 'signOff':
             return t('mobile.problems.signOff');
+          case 'flag': {
+            if (op.missing) {
+              return t('mobile.problems.missing', { action: words.missing(op.missing) });
+            }
+            const target = eventOf(op.about);
+            return target
+              ? t('mobile.problems.flagOf', { action: told(target) })
+              : t('mobile.problems.flag');
+          }
+          case 'withdrawFlag':
+            return t('mobile.problems.withdrawFlag');
         }
       },
     };

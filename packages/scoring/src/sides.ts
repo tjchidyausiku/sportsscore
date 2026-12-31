@@ -21,9 +21,15 @@ export const inOrder = (sides: Iterable<SideKey>): SideKey[] => {
 const sideOfTeam = ({ fixture }: Match, teamId: string): SideKey | null =>
   SIDES.find((side) => fixture[side].id === teamId) ?? null;
 
-/** The event that an operation removes, or is logged in place of. */
-const refOf = (op: ScoringOp): EventRef | undefined =>
-  op.kind === 'void' ? op : op.kind === 'event' ? op.replaces : undefined;
+/** The event that an operation removes or disagrees with, or is logged in place of. */
+function refOf(op: ScoringOp): EventRef | undefined {
+  if (op.kind === 'void') return op;
+  return op.kind === 'event' ? op.replaces : op.kind === 'flag' ? op.about : undefined;
+}
+
+/** The operation that this one is about, if that is one of a phone. */
+const aboutOp = (op: ScoringOp): string | undefined =>
+  op.kind === 'withdrawFlag' ? op.flagOpId : refOf(op)?.eventOpId;
 
 function sideOfRef(match: Match, ref: EventRef, ops: readonly ScoringOp[]): SideKey | null {
   const { eventId, eventOpId } = ref;
@@ -38,9 +44,19 @@ function sideOfRef(match: Match, ref: EventRef, ops: readonly ScoringOp[]): Side
 
 /**
  * The sides that an operation writes for, its own team's first: two when a correction moves an
- * event to the other team. `ops`: what else this phone knows, to find the event that it is about.
+ * event to the other team. A flag belongs to the side that flags. `ops`: what else this phone
+ * knows, to find what it is about.
  */
 export function sidesOfOp(match: Match, op: ScoringOp, ops: readonly ScoringOp[]): SideKey[] {
+  // The entry that it is about is the other team's, and stays as it is.
+  if (op.kind === 'flag') return [op.side];
+  if (op.kind === 'withdrawFlag') {
+    const { flagOpId } = op;
+    const known = match.state.flags.find((f) => f.opId === flagOpId);
+    const raised = ops.find((o) => o.opId === flagOpId);
+    const side = known?.bySide ?? (raised?.kind === 'flag' ? raised.side : undefined);
+    return side ? [side] : [];
+  }
   const own = op.kind === 'lineup' || op.kind === 'event' ? sideOfTeam(match, op.teamId) : null;
   const ref = refOf(op);
   const about = ref ? sideOfRef(match, ref, ops) : null;
@@ -62,8 +78,8 @@ const keyOf = ({ eventId, eventOpId }: EventRef): string =>
 
 /**
  * The ids of `chosen` and of all that cannot go without them, directly or through others: what
- * is about one of these events, and a correction whose void is among them. `ops` in the order
- * of logging, in which nothing is about something later.
+ * is about one of these events or flags, and a correction whose void is among them. `ops` in the
+ * order of logging, in which nothing is about something later.
  */
 export function withDependents(
   ops: readonly ScoringOp[],
@@ -73,10 +89,10 @@ export function withDependents(
   const voids = new Set<string>();
   for (const op of ops) {
     const ref = refOf(op);
+    const about = aboutOp(op);
     const depends =
-      ref !== undefined &&
-      ((ref.eventOpId !== undefined && found.has(ref.eventOpId)) ||
-        (op.kind === 'event' && voids.has(keyOf(ref))));
+      (about !== undefined && found.has(about)) ||
+      (op.kind === 'event' && ref !== undefined && voids.has(keyOf(ref)));
     if (!depends && !chosen(op)) continue;
     found.add(op.opId);
     if (op.kind === 'void') voids.add(keyOf(op));
@@ -86,10 +102,10 @@ export function withDependents(
 
 /**
  * The next request: the oldest of `own` that may go now. The server knows what an operation is
- * about only from the same request or once it has it. So one about an event that still waits on
- * this phone (`waiting`, whoever logged it) goes only behind that event. And a void goes along
- * with its correction: between two requests another phone could take the side, and the event
- * would be gone with nothing in its place.
+ * about only from the same request or once it has it. So one about an event or a flag that still
+ * waits on this phone (`waiting`, whoever logged it) goes only behind that one. And a void goes
+ * along with its correction: between two requests another phone could take the side, and the
+ * event would be gone with nothing in its place.
  */
 export function nextBatch(
   own: readonly ScoringOp[],
@@ -101,7 +117,7 @@ export function nextBatch(
   const going = new Set<string>();
   for (const op of own) {
     if (batch.length === limit) break;
-    const about = refOf(op)?.eventOpId;
+    const about = aboutOp(op);
     const early = about !== undefined && waiting.has(about) && !going.has(about);
     if (early || aside.has(op.opId)) continue;
     batch.push(op);
@@ -171,6 +187,12 @@ export function withoutEffect(
     const mayGo = own.has(op.opId) ? takes : takesFromOther;
     return sidesOfOp(match, op, known).some((side) => !mayGo(match, phone, side, op.kind));
   });
+}
+
+/** The kind of seat that the user gets with an operation for this side. */
+export function claimKind(match: OwnMatch, side: SideKey): Seat['kind'] {
+  if (match.teamSides.includes(side)) return 'team';
+  return match.mySides.includes(side) ? 'neutral' : 'covering';
 }
 
 /** Whether this phone records the side now. */

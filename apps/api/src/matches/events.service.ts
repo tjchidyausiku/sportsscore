@@ -19,6 +19,7 @@ import {
   TEAM_NOT_IN_FIXTURE,
 } from './common';
 import type { LogEventDto } from './dto';
+import { settleFlagsAbout } from './flags';
 import { clearSignOffs, MatchStateService } from './match-state.service';
 
 export interface EventView {
@@ -259,6 +260,7 @@ export class EventsService {
       where: { id: eventId },
       data: { voidedAt: new Date(), data: dataVoidedBy(event, deviceId) },
     });
+    await settleFlagsAbout(tx, ctx, eventId);
     await clearSignOffs(tx, fixtureId);
     await this.states.touchState(tx, ctx, fixtureId);
     await audit(tx, ctx, 'event.void', 'MatchEvent', eventId, { fixtureId, seq: event.seq });

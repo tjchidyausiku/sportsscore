@@ -51,7 +51,8 @@
       "twoTeam": false,
       "lineups": { "home": [], "away": [] },
       "events": [],
-      "signOffs": []
+      "signOffs": [],
+      "flags": []
     }
   },
   "batches": [
@@ -142,7 +143,8 @@
             "createdAt": "2027-04-03T13:00:00.000Z"
           }
         ],
-        "signOffs": []
+        "signOffs": [],
+        "flags": []
       }
     },
     {
@@ -324,7 +326,8 @@
             "createdAt": "2027-04-03T13:00:00.000Z"
           }
         ],
-        "signOffs": []
+        "signOffs": [],
+        "flags": []
       }
     },
     {
@@ -557,7 +560,8 @@
         ],
         "signOffs": [
           { "role": "REFEREE", "name": "Referee", "signedAt": "2027-04-03T14:34:00.000Z" }
-        ]
+        ],
+        "flags": []
       }
     }
   ],

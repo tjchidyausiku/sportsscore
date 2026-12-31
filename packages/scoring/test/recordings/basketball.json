@@ -50,7 +50,8 @@
       "twoTeam": false,
       "lineups": { "home": [], "away": [] },
       "events": [],
-      "signOffs": []
+      "signOffs": [],
+      "flags": []
     }
   },
   "batches": [
@@ -119,7 +120,8 @@
           ]
         },
         "events": [],
-        "signOffs": []
+        "signOffs": [],
+        "flags": []
       }
     },
     {
@@ -329,7 +331,8 @@
             "createdAt": "2027-04-03T13:00:00.000Z"
           }
         ],
-        "signOffs": []
+        "signOffs": [],
+        "flags": []
       }
     },
     {
@@ -505,7 +508,8 @@
             "createdAt": "2027-04-03T13:00:00.000Z"
           }
         ],
-        "signOffs": []
+        "signOffs": [],
+        "flags": []
       }
     }
   ],

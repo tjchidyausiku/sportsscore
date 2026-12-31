@@ -1,8 +1,9 @@
 import { SignOffRole } from '@ss/db';
-import { IsInt, IsOptional, IsString, Matches, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsIn, IsInt, IsOptional, IsString, Matches, Min, ValidateNested } from 'class-validator';
 import { z } from 'zod';
 import { NO_CONTROL_CHARS, QueryInt } from '../club/common';
-import { MAX_CLOCK_MS, MAX_LINEUP, MAX_SIDE_VALUE } from '../matches/dto';
+import { LogEventDto, MAX_CLOCK_MS, MAX_LINEUP, MAX_SIDE_VALUE } from '../matches/dto';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_FORMAT = { message: '$property must be a date as YYYY-MM-DD' };
@@ -33,12 +34,24 @@ export class ScoringStateQuery {
   revision?: number;
 }
 
+/** What an admin decides about a flag. `event`: the entry that was missing, to log it. */
+export class FlagDecisionDto {
+  @IsIn(['upheld', 'dismissed'])
+  outcome!: 'upheld' | 'dismissed';
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => LogEventDto)
+  event?: LogEventDto | null;
+}
+
 const phoneTime = z.number().int().min(0).max(MAX_PHONE_TIME);
 const id = z.string().max(64);
 const playedMs = z.number().int().min(0).max(MAX_CLOCK_MS);
 const score = z.number().int().min(0).max(MAX_SIDE_VALUE);
 /** An event of a phone by the id that phone gave it, or one logged on the web by its own. */
 const eventRef = { eventOpId: z.string().uuid().optional(), eventId: id.optional() };
+const side = z.enum(['home', 'away']);
 const base = { opId: z.string().uuid(), at: phoneTime };
 
 const lineupEntry = z
@@ -49,6 +62,11 @@ const lineupEntry = z
     position: id.nullish(),
   })
   .strict();
+
+export interface EventRef {
+  eventOpId?: string | undefined;
+  eventId?: string | undefined;
+}
 
 const operation = z
   .discriminatedUnion('kind', [
@@ -82,6 +100,8 @@ const operation = z
         period: z.number().int(),
         clockMs: playedMs,
         replaces: z.object(eventRef).strict().optional(),
+        /** The flag that asked for it. It is only a hint, so nothing is refused for it. */
+        answers: id.optional(),
       })
       .strict(),
     z
@@ -91,6 +111,27 @@ const operation = z
         ...eventRef,
       })
       .strict(),
+    z
+      .object({
+        ...base,
+        kind: z.literal('flag'),
+        /** The side that flags. It is about the other one. */
+        side,
+        about: z.object(eventRef).strict().optional(),
+        missing: z
+          .object({ type: z.string().min(1).max(64), period: z.number().int(), clockMs: playedMs })
+          .strict()
+          .optional(),
+        note: z
+          .string()
+          .trim()
+          .max(200)
+          .regex(NO_CONTROL_CHARS)
+          .transform((note) => note || undefined)
+          .optional(),
+      })
+      .strict(),
+    z.object({ ...base, kind: z.literal('withdrawFlag'), flagOpId: z.string().uuid() }).strict(),
     z.object({ ...base, kind: z.literal('finish') }).strict(),
     z
       .object({
@@ -107,11 +148,22 @@ const operation = z
     if (op.kind === 'clock' && op.running && op.periodEnded) {
       ctx.addIssue({ code: 'custom', message: 'a period that ended has no running clock' });
     }
-    const event = op.kind === 'void' ? op : op.kind === 'event' ? op.replaces : undefined;
+    if (op.kind === 'flag' && (op.about === undefined) === (op.missing === undefined)) {
+      ctx.addIssue({ code: 'custom', message: 'exactly one of about and missing' });
+    }
+    const event = refOf(op);
     if (event && (event.eventOpId === undefined) === (event.eventId === undefined)) {
       ctx.addIssue({ code: 'custom', message: 'exactly one of eventOpId and eventId' });
     }
   });
+
+/** The entry that an operation is about, if it is about one. */
+export function refOf(
+  op: { kind: string; replaces?: EventRef; about?: EventRef } & EventRef,
+): EventRef | undefined {
+  if (op.kind === 'void') return op;
+  return op.kind === 'event' ? op.replaces : op.kind === 'flag' ? op.about : undefined;
+}
 
 /** The body of a sync: only its form. Whether an operation fits the match is settled one by one. */
 export const syncSchema = z
@@ -121,10 +173,7 @@ export const syncSchema = z
       .array(z.enum(['home', 'away', 'clock']))
       .max(3)
       .optional(),
-    cover: z
-      .array(z.enum(['home', 'away']))
-      .max(2)
-      .optional(),
+    cover: z.array(side).max(2).optional(),
     sentAt: phoneTime,
     ops: z.array(operation).max(MAX_OPS),
   })

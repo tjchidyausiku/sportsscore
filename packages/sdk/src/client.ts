@@ -68,6 +68,8 @@ import type {
 } from './types';
 
 import type {
+  FlagDecisionInput,
+  MatchFlag,
   ScoringFixture,
   ScoringFixturesQuery,
   ScoringPack,
@@ -427,6 +429,12 @@ export function createApiClient(options: ApiClientOptions) {
           method: 'POST',
           body: input,
         }),
+      /** For admins. It is final: 409 `scoring.flagDecided` for a flag that is not open. */
+      decideFlag: (orgId: string, fixtureId: string, flagId: string, input: FlagDecisionInput) =>
+        request<MatchFlag>(
+          `${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/flags/${seg(flagId)}/decision`,
+          { method: 'POST', body: input },
+        ),
     },
     standings: {
       get: (orgId: string, divisionId: string) =>

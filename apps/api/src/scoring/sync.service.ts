@@ -27,7 +27,8 @@ import { ResultsService } from '../matches/results.service';
 import { StandingsQueueService } from '../matches/standings-queue.service';
 import { FORBIDDEN } from '../orgs/org-access.guard';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
-import { syncSchema, type ScoringOp, type SyncInput } from './dto';
+import { refOf, syncSchema, type EventRef, type ScoringOp, type SyncInput } from './dto';
+import { FlagsService } from './flags.service';
 import { newsOf, newsWithout, sameScore } from './news';
 import { PackService, scoreOfResult, type ScoringState } from './pack.service';
 import {
@@ -72,8 +73,6 @@ const RESULT_ENTERED = 'scoring.resultEntered';
 const EVENT_REMOVED = 'scoring.eventRemoved';
 const OTHER_SCORE = 'scoring.otherScore';
 
-type EventRef = NonNullable<Extract<ScoringOp, { kind: 'event' }>['replaces']>;
-
 /** The answers that mean "this operation is wrong", whenever it is sent. */
 const REJECTING = [400, 403, 404, 409];
 
@@ -82,7 +81,7 @@ type OpKind = ScoringOp['kind'];
 /** What an abandoned match does not take: its clock and its end. Actions still count. */
 const ENDING: readonly OpKind[] = ['clock', 'finish', 'signOff'];
 /** What a match that is not played does not take: everything but lineups. */
-const SCORING: readonly OpKind[] = [...ENDING, 'event', 'void'];
+const SCORING: readonly OpKind[] = [...ENDING, 'event', 'void', 'flag', 'withdrawFlag'];
 
 /** Postponed or cancelled: nothing can be scored, so no phone takes anything either. */
 const isOff = (status: FixtureStatus): boolean => status === 'POSTPONED' || status === 'CANCELLED';
@@ -110,10 +109,6 @@ class Held extends Error {
 
 /** What a correction needs of the event that it replaces. */
 type Replaced = Pick<MatchEvent, 'data' | 'seq' | 'type' | 'teamId'>;
-
-/** The action that an operation is about, if it is about one. */
-const refOf = (op: ScoringOp): EventRef | undefined =>
-  op.kind === 'void' ? op : op.kind === 'event' ? op.replaces : undefined;
 
 const isSame = (a: EventRef, b: EventRef): boolean =>
   a.eventId === b.eventId && a.eventOpId === b.eventOpId;
@@ -188,6 +183,7 @@ export class SyncService {
     private readonly queue: StandingsQueueService,
     private readonly packs: PackService,
     private readonly seats: SeatsService,
+    private readonly flags: FlagsService,
     private readonly live: LivePublisher,
     private readonly notify: NotifyQueueService,
   ) {}
@@ -295,6 +291,7 @@ export class SyncService {
       const claim = await this.seats.check(tx, batch.phone, await this.needOf(tx, batch, op));
       // The typed sign-off is for admins and neutral scorers, from any phone.
       if (op.kind === 'signOff' && !claim.board.rights.all) throw new ForbiddenException(FORBIDDEN);
+      if (op.kind === 'flag') this.flags.checkRaise(claim, batch.phone, op);
       const replaced =
         op.kind === 'event' && op.replaces
           ? await this.assertReplaceable(tx, batch, op.replaces)
@@ -325,7 +322,8 @@ export class SyncService {
   private async needOf(tx: TenantTx, batch: Batch, op: ScoringOp): Promise<Need> {
     const { match } = batch.phone;
     const ref = refOf(op);
-    const about = ref?.eventOpId === undefined ? undefined : batch.refused.get(ref.eventOpId);
+    const aboutOp = op.kind === 'withdrawFlag' ? op.flagOpId : ref?.eventOpId;
+    const about = aboutOp === undefined ? undefined : batch.refused.get(aboutOp);
     if (about) throw new Refused(about);
     const sides = new Set<SideKey>();
     if (op.kind === 'lineup' || op.kind === 'event') {
@@ -333,8 +331,17 @@ export class SyncService {
       if (!side) throw invalid(TEAM_NOT_IN_FIXTURE);
       sides.add(side);
     }
-    const replaced = ref && (await this.sideOfRef(tx, batch, op, ref));
-    if (replaced) sides.add(replaced);
+    if (op.kind === 'flag') {
+      // The entry is the other team's, and stays as it is.
+      sides.add(op.side);
+    } else if (op.kind === 'withdrawFlag') {
+      const earlier = batch.ops.slice(0, batch.ops.indexOf(op));
+      const side = await this.flags.sideOf(tx, batch.fixtureId, op.flagOpId, earlier);
+      if (side) sides.add(side);
+    } else {
+      const replaced = ref && (await this.sideOfRef(tx, batch, op, ref));
+      if (replaced) sides.add(replaced);
+    }
     const need = {
       sides: [...sides],
       seats: op.kind !== 'lineup',
@@ -446,6 +453,10 @@ export class SyncService {
           clientId: op.opId,
           origin,
         });
+        if (op.answers !== undefined) {
+          const side = sideOf(batch.phone.match, op.teamId);
+          await this.flags.answer(tx, ctx, fixtureId, op.answers, side);
+        }
         return;
       }
       case 'void':
@@ -457,6 +468,10 @@ export class SyncService {
           batch.deviceId,
         );
         return;
+      case 'flag':
+        return this.flags.raise(tx, batch.phone, op);
+      case 'withdrawFlag':
+        return this.flags.withdraw(tx, ctx, fixtureId, op);
       case 'finish': {
         const { resultSource } = await this.fixtureOf(tx, fixtureId);
         // An admin decided this; a phone that was offline must not undo it.

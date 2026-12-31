@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
   EventRef,
+  MatchFlag,
   MatchPart,
   Me,
   OrgWithRoles,
@@ -117,6 +118,7 @@ export function pack(of: ScoringFixture): ScoringPack {
       lineups: { home: [], away: [] },
       events: [],
       signOffs: [],
+      flags: [],
     },
   };
 }
@@ -157,8 +159,14 @@ export function serve({ orgs = [ORG], fixtures = [] as ScoringFixture[], me = ME
   });
 }
 
-const refOf = (op: ScoringOp): EventRef | undefined =>
-  op.kind === 'void' ? op : op.kind === 'event' ? op.replaces : undefined;
+function refOf(op: ScoringOp): EventRef | undefined {
+  if (op.kind === 'void') return op;
+  return op.kind === 'event' ? op.replaces : op.kind === 'flag' ? op.about : undefined;
+}
+
+/** The operation that another one is about. */
+const aboutOp = (op: ScoringOp): string | undefined =>
+  op.kind === 'withdrawFlag' ? op.flagOpId : refOf(op)?.eventOpId;
 
 /** The API's answer when another phone has what every one of these operations needs. */
 export function takenAnswer(body: unknown, state: ScoringState, holderName: string) {
@@ -235,9 +243,31 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       : mySides.includes(part)
         ? 'neutral'
         : 'covering';
+    if (kind !== 'neutral') state.twoTeam = true;
     const seat: Seat = { side: part, deviceId, name, kind, doneAt: null };
     const others = state.seats.filter((s) => s.side !== part);
     state.seats = part === 'home' ? [seat, ...others] : [...others, seat];
+  }
+  const settle = (outcome: MatchFlag['outcome'], ends: (flag: MatchFlag) => boolean): void => {
+    for (const f of state.flags) if (f.outcome === 'open' && ends(f)) f.outcome = outcome;
+  };
+  function raise(op: Extract<ScoringOp, { kind: 'flag' }>): void {
+    const event = op.about && eventOf(op.about);
+    const { opId, side: bySide, missing = null, note = null } = op;
+    const about = event?.id ?? null;
+    const isOpen = (f: MatchFlag) => f.outcome === 'open' && f.bySide === bySide;
+    if (about !== null && state.flags.some((f) => isOpen(f) && f.about === about)) return;
+    state.flags.push({
+      id: `f${state.flags.length + 1}`,
+      opId,
+      bySide,
+      about,
+      missing,
+      note,
+      outcome: event?.voided ? 'corrected' : 'open',
+      decidedBy: null,
+      decidedAt: null,
+    });
   }
   const server = {
     pack: start,
@@ -277,6 +307,15 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       state.revision += 1;
       start.fixture = { ...start.fixture, status };
     },
+    /** What an admin makes of a flag on the website. */
+    decide(id: string, outcome: 'upheld' | 'dismissed'): void {
+      const flag = state.flags.find((f) => f.id === id);
+      if (!flag) throw new Error(id);
+      Object.assign(flag, { outcome, decidedBy: 'Chipo' });
+      const event = state.events.find((e) => e.id === flag.about);
+      if (event && outcome === 'upheld') event.voided = true;
+      state.revision += 1;
+    },
     answer: (): ScoringPack => ({
       ...start,
       state: { ...state, serverNow: new Date().toISOString() },
@@ -310,13 +349,20 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
           voidedAt: null,
           createdAt: new Date().toISOString(),
         });
+        const side = op.teamId === of.home.id ? 'home' : 'away';
+        settle('corrected', (f) => f.id === op.answers && !f.about && f.bySide !== side);
       } else if (op.kind === 'void') {
         const event = eventOf(op);
         if (event) {
           if (event.voided) ours.delete(event.id);
           else ours.add(event.id);
           event.voided = true;
+          settle('corrected', (f) => f.about === event.id);
         }
+      } else if (op.kind === 'flag') {
+        raise(op);
+      } else if (op.kind === 'withdrawFlag') {
+        settle('withdrawn', (f) => f.opId === op.flagOpId);
       } else if (op.kind === 'finish') {
         Object.assign(state, { status: 'COMPLETED', resultSource: 'EVENTS', running: false });
         state.clockPhone = null;
@@ -330,10 +376,26 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
           { role, name, signedAt },
         ];
       }
-      if (op.kind !== 'signOff' && op.kind !== 'clock') state.signOffs = [];
+      if (['event', 'void', 'lineup', 'finish'].includes(op.kind)) state.signOffs = [];
     },
   };
-  const broken = (op: ScoringOp): string | null => {
+  function brokenFlag(op: Extract<ScoringOp, { kind: 'flag' }>, deviceId: string, who: Who) {
+    if (!state.twoTeam && !who.teamSides.includes(op.side)) return 'scoring.flagNotTwoTeam';
+    const other = op.side === 'home' ? 'away' : 'home';
+    if (seatOf(other)?.deviceId === deviceId) return 'scoring.flagSamePhone';
+    if (!op.about) return null;
+    const event = eventOf(op.about);
+    if (!event) return 'results.eventNotFound';
+    if (event.teamId === of[op.side].id) return 'scoring.flagOwnEntry';
+    const before = state.flags.filter((f) => f.about === event.id && f.bySide === op.side);
+    const isDecided = !event.voided && before.some((f) => f.outcome === 'dismissed');
+    return isDecided ? 'scoring.flagDecided' : null;
+  }
+  const broken = (op: ScoringOp, deviceId: string, who: Who): string | null => {
+    if (op.kind === 'flag') return brokenFlag(op, deviceId, who);
+    if (op.kind === 'withdrawFlag' && !state.flags.some((f) => f.opId === op.flagOpId)) {
+      return 'scoring.flagNotFound';
+    }
     if (op.kind === 'finish' && state.resultSource === 'MANUAL') return 'scoring.resultEntered';
     if (op.kind === 'clock' && state.status === 'COMPLETED') return 'scoring.finished';
     if (op.kind === 'void' && !eventOf(op)) return 'results.eventNotFound';
@@ -374,6 +436,11 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
   const seatOf = (side: SideKey) => state.seats.find((s) => s.side === side);
   /** The sides that an operation writes for. `before`: what came before it in the request. */
   function sidesOf(op: ScoringOp, before: ScoringOp[]): SideKey[] {
+    if (op.kind === 'flag') return [op.side];
+    if (op.kind === 'withdrawFlag') {
+      const flag = state.flags.find((f) => f.opId === op.flagOpId);
+      return flag ? [flag.bySide] : [];
+    }
     const ref = refOf(op);
     const logged = before.find((o) => o.opId === ref?.eventOpId);
     const teams = [
@@ -448,20 +515,20 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
         .map((part) => parts.get(part))
         .find((r) => r && (op.kind !== 'lineup' || r.outcome === 'forbidden'));
       const refusal =
-        refused.get(refOf(op)?.eventOpId ?? '') ?? earlier ?? refusalOf(op, sides, deviceId, who);
+        refused.get(aboutOp(op) ?? '') ?? earlier ?? refusalOf(op, sides, deviceId, who);
       if (refusal) {
         parts.set(refusal.part, refusal);
         refused.set(opId, refusal);
         return { opId, ...refusal };
       }
-      const error = server.refuse(op) ?? broken(op);
+      const error = server.refuse(op) ?? broken(op, deviceId, who);
       if (error !== null) {
         rejected.set(opId, error);
         return { opId, outcome: 'rejected', error };
       }
       server.apply(op);
       if (op.kind === 'clock') mine('clock');
-      if (op.kind === 'event' || op.kind === 'void') sides.forEach(mine);
+      if (['event', 'void', 'flag', 'withdrawFlag'].includes(op.kind)) sides.forEach(mine);
       return { opId, outcome: 'applied' };
     });
     return { results, state: server.answer().state };

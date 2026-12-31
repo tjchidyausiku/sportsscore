@@ -31,7 +31,7 @@ const UPDATE = process.env.UPDATE_RECORDINGS === '1';
 /** Kick-off, in the recording's own time. */
 const KICKOFF = Date.UTC(2027, 3, 3, 13, 0, 0);
 /** Times that depend on when the test runs, and that the recording holds relative to kick-off. */
-const MOMENTS = ['serverNow', 'anchorAt', 'voidedAt', 'signedAt'];
+const MOMENTS = ['serverNow', 'anchorAt', 'voidedAt', 'signedAt', 'decidedAt'];
 
 type Side = 'home' | 'away';
 interface RecordedPlayer {
@@ -197,7 +197,10 @@ describe('Scoring: the recorded matches', () => {
     names.set(fixtureId, 'fixture');
 
     const toRun = (value: Json) =>
-      mapJson(value, (v) => (typeof v === 'string' ? (ids.get(v) ?? v) : v));
+      mapJson(value, (v, key) =>
+        // A side has the name that the recordings give its team.
+        typeof v === 'string' && key !== 'side' ? (ids.get(v) ?? v) : v,
+      );
     const toRecording = (value: Json) =>
       mapJson(value, (v, key) => {
         if (typeof v !== 'string') return v;
@@ -226,9 +229,11 @@ describe('Scoring: the recorded matches', () => {
       };
       const answer = (await call('post', `${path}/sync`, body, as)) as {
         results: Json;
-        state: { events: { id: string; seq: number }[] } & Json;
+        state: { events: { id: string; seq: number }[]; flags: { id: string }[] } & Json;
       };
       for (const e of answer.state.events) names.set(e.id, `event-${e.seq}`);
+      // Later batches may name these.
+      for (const [i, flag] of answer.state.flags.entries()) name(flag.id, `flag-${i + 1}`);
       return toRecording(answer) as object;
     }
 

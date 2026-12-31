@@ -5,7 +5,7 @@ type Kind = ScoringOp['kind'];
 /** What an abandoned match does not take: its clock and its end. Actions still count. */
 const ENDING: readonly Kind[] = ['clock', 'finish', 'signOff'];
 /** What a postponed or cancelled match does not take: everything but lineups. */
-const SCORING: readonly Kind[] = [...ENDING, 'event', 'void'];
+const SCORING: readonly Kind[] = [...ENDING, 'event', 'void', 'flag', 'withdrawFlag'];
 
 /** The kinds that the server does not take until an admin reinstates the match. */
 const heldIn = (status: FixtureStatus): readonly Kind[] =>

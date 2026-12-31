@@ -77,6 +77,7 @@ model Organisation {
   matchEvents         MatchEvent[]
   matchStates         MatchState[]
   matchSeats          MatchSeat[]
+  matchFlags          MatchFlag[]
   scoringOps          ScoringOp[]
   matchSignOffs       MatchSignOff[]
   playerMatchStats    PlayerMatchStat[]
@@ -109,6 +110,8 @@ model User {
 
   teamAssignments TeamAssignment[]
   matchSeats      MatchSeat[]
+  raisedFlags     MatchFlag[]     @relation("MatchFlagRaisedBy")
+  decidedFlags    MatchFlag[]     @relation("MatchFlagDecidedBy")
 }
 
 model Membership {
@@ -440,6 +443,7 @@ model Fixture {
   playerMatchStats PlayerMatchStat[]
   matchState       MatchState?
   matchSeats       MatchSeat[]
+  matchFlags       MatchFlag[]
   scoringOps       ScoringOp[]
   matchSignOffs    MatchSignOff[]
 
@@ -502,6 +506,7 @@ model MatchEvent {
   createdById       String?
   createdAt         DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime     @updatedAt @db.Timestamptz(3)
+  flags             MatchFlag[]
 
   @@unique([organisationId, id])
   @@unique([fixtureId, seq])
@@ -576,6 +581,57 @@ model MatchSeat {
   @@unique([fixtureId, side])
   @@index([organisationId])
   @@index([userId])
+}
+
+enum FlagOutcome {
+  open
+  /// The team removed or corrected the entry, or added what was missing.
+  corrected
+  withdrawn
+  /// An admin agreed with the flag.
+  upheld
+  /// An admin let the match stand.
+  dismissed
+}
+
+/// One team says that an entry of the other is wrong, or that one is missing: either `about`
+/// is set, or the three `missing` fields. Only one flag of a side about an entry is open (a
+/// partial unique index, in the migration).
+model MatchFlag {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  fixtureId      String
+  fixture        Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
+  /// The scoring phone's id for the flag.
+  opId           String
+  /// The operations that raised it again while it was open: each stands for this flag.
+  sameOpIds      String[]     @default([])
+  /// The side that flags. It is about the other one.
+  bySide         MatchSide
+  aboutId        String?
+  about          MatchEvent?  @relation(fields: [organisationId, aboutId], references: [organisationId, id], onDelete: Cascade)
+  missingType    String?
+  missingPeriod  Int?
+  missingClockMs Int?
+  /// Only for those who record the match, and admins. Never in a log or audit data.
+  note           String?
+  raisedById     String?
+  raisedBy       User?        @relation("MatchFlagRaisedBy", fields: [raisedById], references: [id], onDelete: SetNull)
+  outcome        FlagOutcome  @default(open)
+  /// Who ended it, whichever way.
+  decidedById    String?
+  decidedBy      User?        @relation("MatchFlagDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  decidedAt      DateTime?    @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([fixtureId, opId])
+  @@index([organisationId])
+  @@index([organisationId, aboutId])
+  @@index([raisedById])
+  @@index([decidedById])
 }
 
 /// An operation from a scoring phone that was answered, so that it happens once.

@@ -34,6 +34,7 @@ export const TENANT_MODELS = [
   'MatchEvent',
   'MatchState',
   'MatchSeat',
+  'MatchFlag',
   'ScoringOp',
   'MatchSignOff',
   'PlayerMatchStat',

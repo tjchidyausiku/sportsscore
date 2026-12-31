@@ -2,9 +2,10 @@ import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '
 import { JwtGuard } from '../auth/jwt.guard';
 import { Ctx, type ClubCtx } from '../club/common';
 import { OrgAccessGuard } from '../orgs/org-access.guard';
-import { SCORING_ROLES } from '../orgs/role-grants';
+import { ADMIN_ROLES, SCORING_ROLES } from '../orgs/role-grants';
 import { Roles } from '../orgs/roles.decorator';
-import { ScoringFixturesQuery, ScoringStateQuery } from './dto';
+import { FlagDecisionDto, ScoringFixturesQuery, ScoringStateQuery } from './dto';
+import { FlagsService, type MatchFlag } from './flags.service';
 import {
   PackService,
   type ScoringFixture,
@@ -20,6 +21,7 @@ export class ScoringController {
   constructor(
     private readonly packs: PackService,
     private readonly syncs: SyncService,
+    private readonly flags: FlagsService,
   ) {}
 
   @Get()
@@ -54,5 +56,17 @@ export class ScoringController {
     @Body() body: unknown,
   ): Promise<SyncResult> {
     return this.syncs.sync(ctx, fixtureId, body);
+  }
+
+  @Post(':fixtureId/flags/:flagId/decision')
+  @HttpCode(200)
+  @Roles(...ADMIN_ROLES)
+  decideFlag(
+    @Ctx() ctx: ClubCtx,
+    @Param('fixtureId') fixtureId: string,
+    @Param('flagId') flagId: string,
+    @Body() dto: FlagDecisionDto,
+  ): Promise<MatchFlag> {
+    return this.flags.decide(ctx, fixtureId, flagId, dto);
   }
 }

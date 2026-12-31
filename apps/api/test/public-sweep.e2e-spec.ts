@@ -54,6 +54,7 @@ const SENTINELS = {
   'a scoring phone': 'Zqdeviceid',
   'a scorer’s id': 'Zqscorerid',
   'a sign-off name': 'Zqsignoffname',
+  'the note of a flag': 'Zqflagnote',
 };
 
 /** The title of the published post: news routes must give it, or they were read empty. */
@@ -328,6 +329,16 @@ describe('Privacy sweep of the public API', () => {
         kind: 'team',
       },
     });
+    await db.matchFlag.create({
+      data: {
+        ...scored,
+        opId: 'flag',
+        bySide: 'away',
+        aboutId: first.id,
+        note: SENTINELS['the note of a flag'],
+        raisedById: owner.user.id,
+      },
+    });
     await db.matchSignOff.create({
       data: {
         ...scored,
@@ -401,6 +412,7 @@ describe('Privacy sweep of the public API', () => {
       await db.matchEvent.findMany(all),
       await db.matchState.findMany(all),
       await db.matchSignOff.findMany(all),
+      await db.matchFlag.findMany(all),
     ];
     const found = leaks(pages.map((p) => p.text).join('\n') + JSON.stringify(stored));
     expect(found).toEqual(expect.arrayContaining(Object.keys(SENTINELS)));

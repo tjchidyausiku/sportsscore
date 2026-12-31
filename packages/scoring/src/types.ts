@@ -1,6 +1,7 @@
 import type {
   FixtureStatus,
   LineupEntryInput,
+  MatchFlag,
   MatchPart,
   ScoringOp,
   ScoringPack,
@@ -186,6 +187,19 @@ export interface LocalEvent {
   mine: boolean;
 }
 
+/** One team disagrees with the other: see `MatchFlag`. */
+export interface LocalFlag extends Pick<
+  MatchFlag,
+  'opId' | 'bySide' | 'missing' | 'note' | 'outcome' | 'decidedBy'
+> {
+  /** The server's id; null until the phone knows it. */
+  flagId: string | null;
+  /** The entry that is wrong, by both ids of a `LocalEvent`; null when one is `missing`. */
+  about: Pick<LocalEvent, 'opId' | 'eventId'> | null;
+  /** False while the server has not said that it has it. */
+  sent: boolean;
+}
+
 /** The match as the scorer should see it. */
 export interface LocalMatch {
   status: FixtureStatus;
@@ -207,6 +221,13 @@ export interface LocalMatch {
   problem: string | null;
   /** `signedAt` is in the server's time. */
   signOffs: ScoringState['signOffs'];
+  /** Settled ones included, in the order in which they arrived. */
+  flags: LocalFlag[];
+  /**
+   * The side that this phone may disagree for. Null when it records both or none, or when the
+   * match is not one of two teams.
+   */
+  flagsFor: SideKey | null;
   /** Which phone records which side, and which one runs the clock, as the server last said. */
   seats: ScoringState['seats'];
   clockPhone: ScoringState['clockPhone'];

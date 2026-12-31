@@ -21,6 +21,7 @@ const NEW_MODELS = [
   'StandingAdjustment',
   'MatchState',
   'MatchSeat',
+  'MatchFlag',
   'ScoringOp',
   'MatchSignOff',
   'TeamAssignment',
@@ -222,11 +223,12 @@ describe('same-tenant composite foreign keys', () => {
     expect(code(err)).toBe('P2003');
   });
 
-  it('rejects a match state, seat, scoring op or sign-off on another org fixture (P2003)', async () => {
+  it('rejects a match state, seat, flag, scoring op or sign-off on another org fixture (P2003)', async () => {
     const ref = { organisationId: o1.orgId, fixtureId: o2.fixtureId };
     for (const create of [
       prisma.matchState.create({ data: ref }),
       prisma.matchSeat.create({ data: { ...ref, side: 'home', deviceId: 'p', kind: 'team' } }),
+      prisma.matchFlag.create({ data: { ...ref, opId: 'flag-1', bySide: 'home' } }),
       prisma.scoringOp.create({ data: { ...ref, opId: 'op-1', kind: 'event' } }),
       prisma.matchSignOff.create({
         data: { ...ref, role: 'REFEREE', name: 'R', signedAt: new Date() },
@@ -247,6 +249,38 @@ describe('same-tenant composite foreign keys', () => {
     await prisma.matchSeat.create({ data: { ...seat, side: 'away' } });
     const again = prisma.matchSeat.create({ data: { ...seat, side: 'away', deviceId: 'other' } });
     expect(code(await rejection(again))).toBe('P2002');
+  });
+
+  it('keeps one open flag of a side about an entry (P2002), and any number of others', async () => {
+    const scored = { organisationId: o1.orgId, fixtureId: o1.fixtureId };
+    const mkEvent = (seq: number) =>
+      prisma.matchEvent.create({
+        data: { ...scored, seq, type: 'goal', teamId: o1.teamBId, clockMs: 1 },
+      });
+    const [first, second] = [await mkEvent(901), await mkEvent(902)];
+    const flag = (opId: string, aboutId: string | null, extra: object = {}) =>
+      prisma.matchFlag.create({ data: { ...scored, opId, bySide: 'home', aboutId, ...extra } });
+    await flag('f-1', first.id, { outcome: 'withdrawn' });
+    await flag('f-2', first.id);
+    expect(code(await rejection(flag('f-3', first.id)))).toBe('P2002');
+    await flag('f-4', first.id, { bySide: 'away' });
+    await flag('f-5', first.id, { outcome: 'dismissed' });
+    await flag('f-6', second.id);
+    await flag('f-7', null);
+    await flag('f-8', null);
+    expect(code(await rejection(flag('f-8', null)))).toBe('P2002');
+    // Not about an entry of another organisation either.
+    const foreign = prisma.matchFlag.create({
+      data: {
+        organisationId: o2.orgId,
+        fixtureId: o2.fixtureId,
+        opId: 'f-9',
+        bySide: 'home',
+        aboutId: first.id,
+        outcome: 'withdrawn',
+      },
+    });
+    expect(code(await rejection(foreign))).toBe('P2003');
   });
 
   it('rejects a Fixture whose home and away team are the same (check constraint)', async () => {
@@ -334,6 +368,7 @@ describe('deleting an organisation', () => {
     await prisma.matchSeat.create({
       data: { ...scored, side: 'home', deviceId: 'phone', kind: 'team' },
     });
+    await prisma.matchFlag.create({ data: { ...scored, opId: 'flag-1', bySide: 'home' } });
     await prisma.scoringOp.create({ data: { ...scored, opId: 'op-1', kind: 'event' } });
     await prisma.matchSignOff.create({
       data: { ...scored, role: 'HOME_CAPTAIN', name: 'C', signedAt: new Date() },
@@ -388,9 +423,10 @@ describe('deleting an organisation', () => {
       prisma.standingAdjustment.count({ where }),
       prisma.matchState.count({ where }),
       prisma.matchSeat.count({ where }),
+      prisma.matchFlag.count({ where }),
       prisma.scoringOp.count({ where }),
       prisma.matchSignOff.count({ where }),
     ]);
-    expect(counts).toEqual(Array(18).fill(0));
+    expect(counts).toEqual(Array(19).fill(0));
   });
 });
