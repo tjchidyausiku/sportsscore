@@ -8,6 +8,8 @@ import type { Closure, Side } from './rules';
 
 /** How sending goes. Nothing in it stops the scoring. */
 export interface SyncView {
+  /** The phone has a connection. */
+  online: boolean;
   /** Actions of the signed-in user that count and are saved only on this phone. */
   waiting: number;
   /** The same of other users of this phone. Only they can send them. */
@@ -56,7 +58,9 @@ export interface SeatView {
   heardAt: number;
 }
 
-export interface MatchView extends Parts, Pick<OpenMatch, 'record'> {
+export interface MatchView extends Parts, Pick<OpenMatch, 'record' | 'sign'> {
+  /** The signed-in user. */
+  userId: string;
   match: LocalMatch;
   /** The same without what others have unsent on this phone: what the server will have. */
   own: LocalMatch;

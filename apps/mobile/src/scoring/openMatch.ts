@@ -26,6 +26,7 @@ import {
   type Side,
 } from './rules';
 import { seatOf, standpointOf, strandedOf, type Stranded } from './seating';
+import { createSigning, type Signing } from './signing';
 import type { ScoringSync } from './sync';
 
 /** How often sending is tried while something waits. */
@@ -108,7 +109,7 @@ const NOTHING: OpenMatchState = {
  * sends its actions. It works while somebody subscribes to it, and sends nothing by itself
  * while the app is in the background.
  */
-export interface OpenMatch extends Parts {
+export interface OpenMatch extends Parts, Signing {
   subscribe(listener: () => void): () => void;
   state(): OpenMatchState;
   /** Fetches the match again. */
@@ -118,8 +119,9 @@ export interface OpenMatch extends Parts {
    * with them as they were saved. Rejects when the phone could not save them; `unsaved` says
    * so too.
    *
-   * What changes a finished match brings a new finish with it, as the official result follows
-   * only then. Rejects with `CannotFinish`, and saves nothing, when that is not possible.
+   * What changes a finished match that one phone recorded brings a new finish with it, as the
+   * official result follows only then. Rejects with `CannotFinish`, and saves nothing, when that
+   * is not possible. The result of two teams follows their entries by itself.
    */
   act(...ops: NewOp[]): Promise<readonly ScoringOp[]>;
   /**
@@ -511,10 +513,11 @@ function createOpenMatch(deps: {
     const drafts = ops.map((op, i) => ({ at, ...op, opId: `draft${i}` }) as ScoringOp);
     // Once there is a result, only what the server will have counts for the next one.
     const [now, before] = isFinished(match) ? [own, state.mine] : [match, pending];
-    const { problem } = project(def, pack, [...before, ...drafts], refused, {
+    const { problem, twoTeam } = project(def, pack, [...before, ...drafts], refused, {
       ...phone,
       own: [...state.mine, ...drafts],
     });
+    if (twoTeam && !finishes) return ops;
     if (problem === null) return finishes ? ops : [...ops, { kind: 'finish' }];
     // With two mistakes the first correction cannot be enough. Its finish follows with the last.
     if (!finishes && now.problem !== null) return ops;
@@ -623,6 +626,7 @@ function createOpenMatch(deps: {
 
   const self: OpenMatch = {
     ...parts,
+    ...createSigning({ scoring, orgId, fixtureId, state: () => state, refresh, load }),
     subscribe(listener) {
       listeners.add(listener);
       if (listeners.size === 1) start();

@@ -1,5 +1,5 @@
 import type { ClockState, LocalEvent, Problem } from '@ss/scoring';
-import type { EventRef, MissingEntry, SignOffRole } from '@ss/sdk';
+import type { EventRef, MissingEntry, SignOff } from '@ss/sdk';
 import { matchMinute, type SportDefinition } from '@ss/sport-engine';
 import { clockWords, periodName } from '@ss/i18n';
 import { useMemo } from 'react';
@@ -34,10 +34,16 @@ const REASONS = new Set([
   'scoring.flagNotTwoTeam',
   'scoring.flagOwnEntry',
   'scoring.flagSamePhone',
+  'scoring.flagsOpen',
   'scoring.invalid',
+  'scoring.notDone',
   'scoring.notFinished',
   'scoring.otherScore',
+  'scoring.recordChanged',
   'scoring.resultEntered',
+  'scoring.sameSigner',
+  'scoring.signOnline',
+  'scoring.teamForbidden',
 ]);
 
 /** A reason in the middle of other sentences. */
@@ -74,8 +80,8 @@ export interface Words {
   period(period: number): string;
   /** "1st half", "1st half, paused" or "1st half ended" */
   clock(clock: ClockState): string;
-  /** "Captain of Dynamos" */
-  role(role: SignOffRole): string;
+  /** "Captain of Dynamos"; for a signature by account, the team or the league */
+  role(role: SignOff['role']): string;
   /** Why the server refused something, by the key it gave. */
   reason(key: string): string;
   /** Why something was not saved. */
@@ -163,12 +169,22 @@ export function useWords(view: Pick<MatchView, 'match' | 'pack' | 'def'>): Words
         }),
       period: (period) => periodName(t, def, period),
       clock: (clock) => clockWords(t, def, clock),
-      role: (role) =>
-        role === 'REFEREE'
-          ? t('mobile.signOff.referee')
-          : t('mobile.signOff.captain', {
-              team: words.team(role === 'HOME_CAPTAIN' ? 'home' : 'away'),
-            }),
+      role(role) {
+        switch (role) {
+          case 'REFEREE':
+            return t('mobile.signOff.referee');
+          case 'HOME_CAPTAIN':
+            return t('mobile.signOff.captain', { team: words.team('home') });
+          case 'AWAY_CAPTAIN':
+            return t('mobile.signOff.captain', { team: words.team('away') });
+          case 'HOME_TEAM':
+            return words.team('home');
+          case 'AWAY_TEAM':
+            return words.team('away');
+          case 'LEAGUE':
+            return t('mobile.review.admin');
+        }
+      },
       reason: (key) => t(REASONS.has(key) ? key : 'mobile.problems.unknown'),
       failure: (err) =>
         err instanceof CannotFinish
@@ -230,6 +246,8 @@ export function useWords(view: Pick<MatchView, 'match' | 'pack' | 'def'>): Words
           }
           case 'withdrawFlag':
             return t('mobile.problems.withdrawFlag');
+          case 'done':
+            return t('mobile.problems.done');
         }
       },
     };

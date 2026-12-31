@@ -1,15 +1,14 @@
-import { localParts } from '@ss/core';
-import type { SignOffRole } from '@ss/sdk';
-import { Children, type ReactNode } from 'react';
-import { View } from 'react-native';
-import { useI18n, writeDate } from '@/i18n';
-import { Banner, ListRow, Text } from '@/ui';
+import { useI18n } from '@/i18n';
+import { Text } from '@/ui';
 import { OthersNotice } from './MatchNotices';
 import { reportPlayers, scoreByPeriod, statsOf, type ReportPlayer, type Standing } from './report';
 import { SIDES } from './rules';
+import { Fact, Section } from './Section';
+import { Signatures } from './Signatures';
+import { StandingBanner } from './StandingBanner';
 import { TeamRows } from './TeamRows';
 import type { MatchView } from './useMatch';
-import { sentence, type Words } from './words';
+import type { Words } from './words';
 
 export interface MatchReportProps {
   view: MatchView;
@@ -87,100 +86,7 @@ export function MatchReport({ view, words, standing }: MatchReportProps) {
           ))}
         </Section>
       ))}
-      <SignOffs view={view} words={words} />
+      <Signatures view={view} words={words} />
     </>
-  );
-}
-
-function StandingBanner({ standing, words }: { standing: Standing; words: Words }) {
-  const { t } = useI18n();
-  switch (standing.kind) {
-    case 'official':
-      return <Banner tone="info" text={t('mobile.report.official')} />;
-    case 'typed':
-      return standing.refused ? (
-        <Banner tone="error" text={words.reason('scoring.resultEntered')} />
-      ) : (
-        <Banner tone="info" text={t('mobile.report.typed')} />
-      );
-    case 'abandoned':
-      return <Banner tone="warning" text={t('mobile.report.abandoned')} />;
-    case 'notFinished':
-      return <Banner tone="warning" text={t('mobile.report.notFinished')} />;
-    case 'refused': {
-      const reason = sentence(words.reason(standing.problem.error));
-      return <Banner tone="error" text={t('mobile.report.refused', { reason })} />;
-    }
-    case 'waiting': {
-      const { count } = standing;
-      const text = count === 1 ? 'mobile.report.waiting.one' : 'mobile.report.waiting.many';
-      return <Banner tone="warning" text={t(text, { count })} />;
-    }
-    case 'others': {
-      const { score } = standing;
-      return score === null ? (
-        <Banner tone="warning" text={t('mobile.report.othersFinish')} />
-      ) : (
-        <Banner tone="info" text={t('mobile.report.others', { score: words.scoreOf(score) })} />
-      );
-    }
-    case 'outdated': {
-      const score = words.scoreOf(standing.score);
-      return <Banner tone="warning" text={t('mobile.report.outdated', { score })} />;
-    }
-    case 'changed': {
-      const reason = sentence(words.reason(standing.key));
-      return <Banner tone="error" text={t('mobile.report.changed', { reason })} />;
-    }
-  }
-}
-
-function Section(props: { title: string; none: string; children: ReactNode }) {
-  const { title, none, children } = props;
-  return (
-    <View>
-      <Text kind="heading" accessibilityRole="header">
-        {title}
-      </Text>
-      {Children.count(children) === 0 ? <Text muted>{none}</Text> : children}
-    </View>
-  );
-}
-
-/** One line of the report, read out in one go. */
-function Fact(props: { title: string; subtitle?: string; label?: string; trailing?: ReactNode }) {
-  const { label, ...row } = props;
-  return (
-    <View accessible accessibilityLabel={label}>
-      <ListRow {...row} />
-    </View>
-  );
-}
-
-/** Who signed the result off, and when. For the staff of the match: a captain may be a child. */
-function SignOffs({ view, words }: { view: MatchView; words: Words }) {
-  const { match, mine, pack } = view;
-  const { t, locale } = useI18n();
-  if (match.status !== 'COMPLETED') return null;
-  const waits = (role: SignOffRole) => mine.some((op) => op.kind === 'signOff' && op.role === role);
-  return (
-    <Section title={t('mobile.signOff.list')} none={t('mobile.signOff.none')}>
-      {match.signOffs.map(({ role, name, signedAt }) => {
-        const { date, time } = localParts(new Date(signedAt), pack.timezone);
-        return (
-          <Fact
-            key={role}
-            title={words.role(role)}
-            subtitle={[
-              name,
-              `${writeDate(locale, date)}, ${time}`,
-              waits(role) && t('mobile.timeline.unsent'),
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          />
-        );
-      })}
-    </Section>
   );
 }

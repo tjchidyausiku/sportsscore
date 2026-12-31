@@ -1,5 +1,5 @@
 import { syncMatch, type ScoringStore, type SyncOutcome } from '@ss/scoring';
-import { ApiError, createApiClient, type MatchPart, type SideKey } from '@ss/sdk';
+import { ApiError, createApiClient, type MatchPart, type SideKey, type SignInput } from '@ss/sdk';
 import { limitedFetch, noAnswer } from '@/api/http';
 import type { Session } from '@/session/session';
 import { eachLimited } from './limited';
@@ -15,6 +15,8 @@ export const spread = (): number => Math.floor(Math.random() * SPREAD_MS);
 
 /** What became of asking whether a match has changed. The newer state is saved then. */
 export type Followed = 'heard' | 'unanswered' | 'forbidden';
+/** What became of a signature. `refused`: the i18n key of the reason; nothing is signed then. */
+export type Signed = 'signed' | 'unanswered' | { refused: string };
 
 export interface ScoringSync {
   readonly deviceId: string;
@@ -28,6 +30,11 @@ export interface ScoringSync {
    * the phone could not save comes with the next question.
    */
   follow(orgId: string, fixtureId: string, revision: number): Promise<Followed>;
+  /**
+   * Signs the match for a team, once: it is never sent again by itself. Without an answer it
+   * may have arrived. Rejects never.
+   */
+  sign(orgId: string, fixtureId: string, input: SignInput): Promise<Signed>;
   /**
    * Sends what the signed-in user logged for the match. `take`: only what they asked for.
    * `join`: sides to get if nobody has them; see `syncMatch`.
@@ -271,6 +278,27 @@ export function createScoringSync(deps: {
         const status = err instanceof ApiError ? err.status : null;
         if (status === 429) isBusy();
         return status === 403 || status === 404 ? 'forbidden' : 'unanswered';
+      }
+    },
+
+    async sign(orgId, fixtureId, input) {
+      const user = userId();
+      try {
+        // First, so that the times are those of the request alone.
+        await session.accessToken();
+        const sentAt = Date.now();
+        const state = await session.api.scoring.sign(orgId, fixtureId, input);
+        const receivedAt = Date.now();
+        if (state?.revision === undefined || user === null || userId() !== user) {
+          return 'unanswered';
+        }
+        await deps.store.settle(fixtureId, [], state, { sentAt, receivedAt });
+        return 'signed';
+      } catch (err) {
+        const status = err instanceof ApiError ? err.status : 0;
+        if (status === 429) isBusy();
+        const isRefused = [400, 403, 404, 409].includes(status);
+        return isRefused ? { refused: (err as ApiError).message } : 'unanswered';
       }
     },
 

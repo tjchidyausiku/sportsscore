@@ -247,11 +247,20 @@ export class CannotFinish extends Error {
   }
 }
 
-/** Why the match takes less than everything; null when it is open. `role`: no side is theirs. */
-export type Closure = 'role' | 'notPlayable' | 'abandoned' | 'typed' | 'finished' | null;
+/**
+ * Why the match takes less than everything; null when it is open. `role`: no side is theirs.
+ * `settled`: an admin has confirmed the result, and the user acts for one team only.
+ */
+export type Closure =
+  'role' | 'settled' | 'notPlayable' | 'abandoned' | 'typed' | 'finished' | null;
 
-export function closureOf(match: LocalMatch, mayRecord: boolean): Closure {
+/** `sides`: how many the user may record without covering. */
+export const isSettled = ({ record }: LocalMatch, sides: number): boolean =>
+  record.verification === 'league' && sides < SIDES.length;
+
+export function closureOf(match: LocalMatch, mayRecord: boolean, sides: number): Closure {
   if (!mayRecord) return 'role';
+  if (isSettled(match, sides)) return 'settled';
   if (match.status === 'POSTPONED' || match.status === 'CANCELLED') return 'notPlayable';
   if (match.status === 'ABANDONED') return 'abandoned';
   if (isTyped(match)) return 'typed';
@@ -260,4 +269,4 @@ export function closureOf(match: LocalMatch, mayRecord: boolean): Closure {
 
 /** The server still takes corrections of a match that is over, but no clock. */
 export const takesActions = (closure: Closure): boolean =>
-  closure !== 'role' && closure !== 'notPlayable';
+  closure !== 'role' && closure !== 'settled' && closure !== 'notPlayable';

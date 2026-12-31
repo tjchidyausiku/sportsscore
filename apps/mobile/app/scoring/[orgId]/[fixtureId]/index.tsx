@@ -4,11 +4,12 @@ import { View } from 'react-native';
 import { useI18n, writeDate } from '@/i18n';
 import { matchScreen } from '@/scoring/MatchGate';
 import { MatchNotices } from '@/scoring/MatchNotices';
-import { SIDES } from '@/scoring/rules';
+import { SIDES, takesActions } from '@/scoring/rules';
 import { ChangeSide, optionsOf, SideChooser, SideOptions, useChoose } from '@/scoring/SideChooser';
 import { SyncBadge } from '@/scoring/SyncBadge';
 import { TeamRows } from '@/scoring/TeamRows';
 import { useMatch, type MatchView } from '@/scoring/useMatch';
+import { canReview } from '@/scoring/signing';
 import { OtherPhone } from '@/scoring/useOtherPhone';
 import { useWords } from '@/scoring/words';
 import { Button, ListRow, Screen } from '@/ui';
@@ -53,7 +54,14 @@ function Match({ fixtureId }: { fixtureId: string }) {
       <MatchNotices view={view} />
       <TeamRows view={view} words={words} score={started} />
       {over && report}
-      {closure !== 'role' && closure !== 'notPlayable' && (
+      {canReview(view) && (
+        <Button
+          kind="secondary"
+          label={t('mobile.review.title')}
+          onPress={() => router.navigate(`/scoring/${orgId}/${fixtureId}/sign-off`)}
+        />
+      )}
+      {takesActions(closure) && (
         <Recording
           view={view}
           over={over}

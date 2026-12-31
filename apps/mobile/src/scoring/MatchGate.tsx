@@ -22,7 +22,7 @@ import {
   type OpenMatch,
   type OpenMatchState,
 } from './openMatch';
-import { closureOf, findEvent, type Side } from './rules';
+import { closureOf, findEvent, isSettled, type Side } from './rules';
 import { isClockHere, otherClockPhone } from './seating';
 import { MatchContext, type MatchView, type SeatView, type SyncView } from './useMatch';
 
@@ -56,7 +56,10 @@ function Gate(props: { userId: string; orgId: string; fixtureId: string; childre
   const state = useSyncExternalStore(open.subscribe, open.state);
   const online = useOnline();
   useEffect(() => open.connection(online), [online, open]);
-  const view = useMemo(() => viewOf(open, state, online), [open, state, online]);
+  const view = useMemo(
+    () => viewOf(open, state, { online, userId }),
+    [open, state, online, userId],
+  );
 
   if (!view) return <NoMatch state={state} onRetry={() => void open.load()} />;
   return <MatchContext.Provider value={view}>{props.children}</MatchContext.Provider>;
@@ -67,11 +70,13 @@ function seatView(state: OpenMatchState): SeatView | null {
   if (!pack || !match || !phone) return null;
   const { deviceId, sides } = phone;
   const denied = isDenied(state);
-  const records = (side: Side) => sides !== null && !denied && recordsHere(pack, phone, side);
+  const settled = isSettled(match, pack.mySides.length);
+  const records = (side: Side) =>
+    sides !== null && !denied && !settled && recordsHere(pack, phone, side);
   return {
     ...{ deviceId, sides, records, clockLost, denied, heardAt },
     chosen: (state.chosen ?? []).length > 0,
-    setsLineup: (side) => pack.mySides.includes(side) || records(side),
+    setsLineup: (side) => !settled && (pack.mySides.includes(side) || records(side)),
     clock: !denied && sides !== null && isClockHere({ pack, phone }, state.clockWanted),
     clockHolder: otherClockPhone(pack, deviceId)?.name ?? null,
     alone: localClock !== null && match.clock === localClock,
@@ -82,7 +87,11 @@ function seatView(state: OpenMatchState): SeatView | null {
   };
 }
 
-function viewOf(open: OpenMatch, state: OpenMatchState, online: boolean): MatchView | null {
+function viewOf(
+  open: OpenMatch,
+  state: OpenMatchState,
+  { online, userId }: { online: boolean; userId: string },
+): MatchView | null {
   const { pack, def, match, own, mine } = state;
   const seat = seatView(state);
   if (!pack || !def || !match || !own || !seat) return null;
@@ -103,7 +112,8 @@ function viewOf(open: OpenMatch, state: OpenMatchState, online: boolean): MatchV
     pack,
     def,
     seat,
-    closure: closureOf(match, mayRecord),
+    userId,
+    closure: closureOf(match, mayRecord, pack.mySides.length),
     choose: open.choose,
     runClock: open.runClock,
     goAlone: open.goAlone,
@@ -113,12 +123,14 @@ function viewOf(open: OpenMatch, state: OpenMatchState, online: boolean): MatchV
     act: open.act,
     correct: open.correct,
     undo: open.undo,
+    sign: open.sign,
     last: lastAction(match, mine),
     undone: state.undone,
     unsaved: state.unsaved,
     broken: state.broken || state.failure === 'storage',
     mine,
     sync: {
+      online,
       waiting,
       others: state.others,
       problems: state.problems,

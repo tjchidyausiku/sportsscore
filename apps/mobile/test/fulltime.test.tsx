@@ -414,7 +414,16 @@ describe('the report', () => {
     const server = finished(false);
     log(server, 'goal', 'a4', 2, 85);
     // What an older server left: signed before that goal.
-    server.state.signOffs = [{ role: 'REFEREE', name: 'Tariro', signedAt: NOW.toISOString() }];
+    server.state.signOffs = [
+      {
+        role: 'REFEREE',
+        method: 'typed',
+        name: 'Tariro',
+        userId: null,
+        reason: null,
+        signedAt: NOW.toISOString(),
+      },
+    ];
     await start('/report');
     await press('Finish again');
     expect(text(/^Referee signed off already. That is cleared/)).toBeOnTheScreen();
@@ -733,7 +742,16 @@ describe('after full time', () => {
     await press(/^Edit: Goal, 9 Banda/);
     await press(/^Player: 9 Banda/);
     await press(/^1 Zuva/);
-    server.state.signOffs = [{ role: 'REFEREE', name: 'Tariro', signedAt: NOW.toISOString() }];
+    server.state.signOffs = [
+      {
+        role: 'REFEREE',
+        method: 'typed',
+        name: 'Tariro',
+        userId: null,
+        reason: null,
+        signedAt: NOW.toISOString(),
+      },
+    ];
     server.state.revision += 1;
     await act(async () => appState.change('background'));
     await act(async () => appState.change('active'));

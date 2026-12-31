@@ -10,6 +10,7 @@ import { canSign, isOfficial, needsFinish, scoringTimes, standingOf } from '@/sc
 import type { ResultCardData } from '@/scoring/ResultCard';
 import { isTyped, takesActions } from '@/scoring/rules';
 import { shareResult } from '@/scoring/share';
+import { canReview } from '@/scoring/signing';
 import { SyncBadge } from '@/scoring/SyncBadge';
 import { useMatch, type MatchView } from '@/scoring/useMatch';
 import { useOnce } from '@/scoring/useOnce';
@@ -35,9 +36,9 @@ function Report({ fixtureId }: { fixtureId: string }) {
       {needsFinish(standing, view) && (
         <FinishMatch view={view} words={words} main again={closure === 'finished'} extra={null} />
       )}
-      {canSign(standing, view) && (
+      {(canReview(view) || canSign(standing, view)) && (
         <Button
-          label={t('mobile.signOff.button')}
+          label={t(match.twoTeam ? 'mobile.review.title' : 'mobile.signOff.button')}
           onPress={() => router.navigate(`${page}/sign-off`)}
         />
       )}

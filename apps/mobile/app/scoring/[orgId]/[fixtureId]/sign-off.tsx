@@ -7,6 +7,7 @@ import { useI18n } from '@/i18n';
 import { matchScreen } from '@/scoring/MatchGate';
 import { MatchNotices } from '@/scoring/MatchNotices';
 import { canSign, standingOf } from '@/scoring/report';
+import { ReviewPage } from '@/scoring/ReviewPage';
 import { useMatch, type MatchView } from '@/scoring/useMatch';
 import { useOnce } from '@/scoring/useOnce';
 import { useWords, type Words } from '@/scoring/words';
@@ -15,13 +16,17 @@ import { Banner, Button, Icon, ListRow, Screen, Text, TextField } from '@/ui';
 
 export default matchScreen(SignOff);
 
-/** Where the captains and the referee confirm the result, one after the other. */
+/**
+ * Where the captains and the referee confirm the result, one after the other, on the one phone
+ * that recorded the match. Two teams check and sign it with their accounts instead.
+ */
 function SignOff({ fixtureId }: { fixtureId: string }) {
   const { t } = useI18n();
   const router = useRouter();
   const view = useMatch(fixtureId);
   const words = useWords(view);
   const { match, closure, pack } = view;
+  if (match.twoTeam) return <ReviewPage view={view} words={words} />;
   return (
     <Screen>
       <MatchNotices view={view} closed={closure === 'role'} />

@@ -8,6 +8,7 @@ import type { MatchView, SyncView } from './useMatch';
 
 export const CLOSED: Record<Exclude<Closure, null>, string> = {
   role: 'mobile.closed.role',
+  settled: 'mobile.closed.settled',
   notPlayable: 'mobile.closed.notPlayable',
   abandoned: 'mobile.closed.abandoned',
   typed: 'mobile.closed.typed',

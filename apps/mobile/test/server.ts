@@ -12,6 +12,7 @@ import type {
   ScoringState,
   Seat,
   SideKey,
+  SignInput,
   SyncInput,
   SyncOpResult,
   SyncResult,
@@ -20,6 +21,7 @@ import type { NewOp } from '@ss/scoring';
 import { liveScore } from '@ss/sport-engine';
 import { SPORTS } from '@ss/sports';
 import { network, secure } from './fakes';
+import { recordOf, Refusal as SignRefusal } from './record';
 
 /** A server that behaves: tests change single answers with `network.on`. */
 
@@ -119,12 +121,19 @@ export function pack(of: ScoringFixture): ScoringPack {
       events: [],
       signOffs: [],
       flags: [],
+      resultStale: false,
+      resultProblem: null,
+      recordHash: null,
+      verification: null,
     },
   };
 }
 
 /** Where a phone asks whether the match has changed. */
 export const STATE = 'GET /orgs/*/scoring/fixtures/*/state';
+
+/** Where somebody signs for their team. */
+export const SIGN = 'POST /orgs/*/scoring/fixtures/*/sign';
 
 /** Answers everything the app asks for a scorer of `ORG`. */
 export function serve({ orgs = [ORG], fixtures = [] as ScoringFixture[], me = ME } = {}): void {
@@ -192,6 +201,8 @@ type Person = [number, string, string?];
 
 /** Somebody who records, with their sides as in a pack. */
 type Who = { name: string; mySides: SideKey[]; teamSides: SideKey[] };
+/** Admins and neutral scorers may record both teams without a link to them. */
+const mayAll = ({ mySides, teamSides }: Who) => mySides.length === 2 && teamSides.length < 2;
 
 /**
  * A server that keeps one match, as the real one does: it applies operations once, in order,
@@ -201,6 +212,7 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
   const start = pack(of);
   const { state } = start;
   const sides = { home, away };
+  const record = recordOf(of, state);
   for (const side of ['home', 'away'] as const) {
     const all = [...sides[side].starters, ...sides[side].bench];
     const idOf = (n: number) => `${side === 'home' ? 'h' : 'a'}${n}`;
@@ -243,8 +255,14 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       : mySides.includes(part)
         ? 'neutral'
         : 'covering';
-    if (kind !== 'neutral') state.twoTeam = true;
-    const seat: Seat = { side: part, deviceId, name, kind, doneAt: null };
+    if (kind !== 'neutral' && !state.twoTeam) {
+      state.twoTeam = true;
+      record.changed();
+    }
+    const before = seatOf(part);
+    // Another phone has not said that it is done.
+    const doneAt = before?.deviceId === deviceId ? before.doneAt : null;
+    const seat: Seat = { side: part, deviceId, name, kind, doneAt };
     const others = state.seats.filter((s) => s.side !== part);
     state.seats = part === 'home' ? [seat, ...others] : [...others, seat];
   }
@@ -257,6 +275,7 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     const about = event?.id ?? null;
     const isOpen = (f: MatchFlag) => f.outcome === 'open' && f.bySide === bySide;
     if (about !== null && state.flags.some((f) => isOpen(f) && f.about === about)) return;
+    if (!event?.voided) record.flagged();
     state.flags.push({
       id: `f${state.flags.length + 1}`,
       opId,
@@ -313,13 +332,24 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       if (!flag) throw new Error(id);
       Object.assign(flag, { outcome, decidedBy: 'Chipo' });
       const event = state.events.find((e) => e.id === flag.about);
-      if (event && outcome === 'upheld') event.voided = true;
+      if (event && outcome === 'upheld') {
+        event.voided = true;
+        record.changed();
+        record.renew();
+      }
       state.revision += 1;
     },
-    answer: (): ScoringPack => ({
-      ...start,
-      state: { ...state, serverNow: new Date().toISOString() },
-    }),
+    /** Somebody of this team signs the match as it is, on another phone. */
+    signFor(side: SideKey, name = 'Tendai', userId = 'u2'): void {
+      record.refresh();
+      record.sign({ userId, name, teamSides: [side] }, side, state.recordHash ?? '');
+    },
+    /** An admin confirms the result on the website. */
+    confirm: record.confirm,
+    answer(): ScoringPack {
+      record.refresh();
+      return { ...start, state: { ...state, serverNow: new Date().toISOString() } };
+    },
     /** What the server does with an operation. */
     apply(op: ScoringOp): void {
       server.applied.push(op);
@@ -363,20 +393,28 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
         raise(op);
       } else if (op.kind === 'withdrawFlag') {
         settle('withdrawn', (f) => f.opId === op.flagOpId);
+      } else if (op.kind === 'done') {
+        // The seat holds it: see `receive`.
+      } else if (op.kind === 'finish' && record.isCurrent()) {
+        // It has this result already, and perhaps the signatures of the teams.
+        state.clockPhone = null;
+        return;
       } else if (op.kind === 'finish') {
         Object.assign(state, { status: 'COMPLETED', resultSource: 'EVENTS', running: false });
         state.clockPhone = null;
         const { home, away } = score();
         state.officialScore = { home, away };
+        Object.assign(state, { resultStale: false, resultProblem: null });
       } else {
         const { role, name } = op;
         const signedAt = new Date(op.at).toISOString();
         state.signOffs = [
           ...state.signOffs.filter((s) => s.role !== role),
-          { role, name, signedAt },
+          { role, method: 'typed', name, userId: null, reason: null, signedAt },
         ];
       }
-      if (['event', 'void', 'lineup', 'finish'].includes(op.kind)) state.signOffs = [];
+      if (['event', 'void', 'lineup'].includes(op.kind)) record.changed();
+      if (op.kind === 'finish') state.signOffs = [];
     },
   };
   function brokenFlag(op: Extract<ScoringOp, { kind: 'flag' }>, deviceId: string, who: Who) {
@@ -392,6 +430,12 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     return isDecided ? 'scoring.flagDecided' : null;
   }
   const broken = (op: ScoringOp, deviceId: string, who: Who): string | null => {
+    const changes = ['lineup', 'event', 'void', 'flag', 'finish'].includes(op.kind);
+    if (changes && record.verification() === 'league' && !mayAll(who)) return 'scoring.finished';
+    if (op.kind === 'done' && !state.twoTeam && !who.teamSides.includes(op.side)) {
+      return 'scoring.flagNotTwoTeam';
+    }
+    if (op.kind === 'signOff' && state.twoTeam) return 'scoring.signOnline';
     if (op.kind === 'flag') return brokenFlag(op, deviceId, who);
     if (op.kind === 'withdrawFlag' && !state.flags.some((f) => f.opId === op.flagOpId)) {
       return 'scoring.flagNotFound';
@@ -413,7 +457,7 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     }
     return null;
   };
-  const ending = ['clock', 'finish', 'signOff'];
+  const ending = ['clock', 'finish', 'signOff', 'done'];
   const held = (op: ScoringOp): boolean =>
     state.status === 'ABANDONED'
       ? ending.includes(op.kind)
@@ -436,7 +480,7 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
   const seatOf = (side: SideKey) => state.seats.find((s) => s.side === side);
   /** The sides that an operation writes for. `before`: what came before it in the request. */
   function sidesOf(op: ScoringOp, before: ScoringOp[]): SideKey[] {
-    if (op.kind === 'flag') return [op.side];
+    if (op.kind === 'flag' || op.kind === 'done') return [op.side];
     if (op.kind === 'withdrawFlag') {
       const flag = state.flags.find((f) => f.opId === op.flagOpId);
       return flag ? [flag.bySide] : [];
@@ -488,6 +532,17 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     const who = { name: ME.displayName, mySides, teamSides };
     return { status: 200, body: receive(body as SyncInput, who) };
   });
+  network.on(SIGN, ({ body }) => {
+    const { side, recordHash } = body as SignInput;
+    const { id: userId, displayName: name } = ME;
+    try {
+      record.sign({ userId, name, teamSides: start.teamSides }, side, recordHash);
+    } catch (err) {
+      if (!(err instanceof SignRefusal)) throw err;
+      return { status: err.status, body: { message: err.message } };
+    }
+    return { status: 200, body: server.answer().state };
+  });
   function receive({ ops, take = [], cover = [], deviceId }: SyncInput, who: Who): SyncResult {
     const mine = (part: MatchPart) => claim(part, deviceId, who);
     if (!['POSTPONED', 'CANCELLED'].includes(state.status)) {
@@ -521,6 +576,7 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
         refused.set(opId, refusal);
         return { opId, ...refusal };
       }
+      if (op.kind === 'signOff' && !state.twoTeam && !mayAll(who)) return { opId, outcome: 'held' };
       const error = server.refuse(op) ?? broken(op, deviceId, who);
       if (error !== null) {
         rejected.set(opId, error);
@@ -528,9 +584,14 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       }
       server.apply(op);
       if (op.kind === 'clock') mine('clock');
-      if (['event', 'void', 'flag', 'withdrawFlag'].includes(op.kind)) sides.forEach(mine);
+      if (['event', 'void', 'flag', 'withdrawFlag', 'done'].includes(op.kind)) sides.forEach(mine);
+      if (op.kind === 'done') {
+        const seat = seatOf(op.side);
+        if (seat) seat.doneAt ??= new Date(op.at).toISOString();
+      }
       return { opId, outcome: 'applied' };
     });
+    record.renew();
     return { results, state: server.answer().state };
   }
   return server;
