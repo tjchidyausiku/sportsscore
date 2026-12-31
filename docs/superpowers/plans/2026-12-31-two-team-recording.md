@@ -29,7 +29,7 @@ Two technical changes from the design, with the same effect: the server alone co
 
 - The Phase 4 constraints hold: strict TS with no `any` in exported signatures; text through i18n (`en` required); tenant models in `TENANT_MODELS` with composite foreign keys; new org routes in the `routes` table of `tenancy.e2e-spec.ts`; touch targets of at least 48; colour never carries meaning alone.
 - **Lock order:** division, then fixture, then writes. Queue jobs and live messages go out only after the commit.
-- **Nothing recorded is lost.** An operation leaves the phone only when the server has answered for it for good, or the person deletes it. The outcomes `held`, `taken` and any unknown one keep it. Exception: `clock` and `finish` operations answered `taken` are dropped, as another phone runs the clock.
+- **Nothing recorded is lost.** An operation leaves the phone only when the server has answered for it for good, or the person deletes it. The outcomes `held`, `taken`, `forbidden` and any unknown one keep it. Exception: `clock` and `finish` operations answered `taken` are dropped, as another phone runs the clock.
 - **A side belongs to its seat.** No route lets a person with limited teams write for another team, except a covering seat.
 - **Single-phone matches work as before.** Existing tests for a league scorer who records both sides pass with unchanged results.
 - **Privacy:** flag texts, officials' contact details, match codes and signers' names never reach a public route, a socket message, a log or audit data.
@@ -82,7 +82,7 @@ Each task that changes the database adds its own migration.
 **Interfaces (Produces):**
 
 - `TeamAssignment { organisationId, teamId, userId }`, unique per team and user
-- `SCORING_ROLES = [...LINEUP_ROLES, 'TEAM_SCORER']`. `TEAM_SCORER` is **not** in `LINEUP_ROLES`, so it sees no dates of birth and edits no squads
+- `SCORING_ROLES = [...LINEUP_ROLES, 'TEAM_SCORER']`, defined here in API and SDK; the scoring routes use it from Task 2 on. `TEAM_SCORER` is **not** in `LINEUP_ROLES`, so it sees no dates of birth and edits no squads
 - `type TeamAccess = { all: true } | { all: false; teamIds: ReadonlySet<string> }`
 - `teamAccessOf(db, userId, roles): Promise<TeamAccess>`: `all` for admins and `SCORER`; the linked teams for `TEAM_MANAGER` and `TEAM_SCORER`; otherwise none
 - `mayActFor(access: TeamAccess, teamId: string): boolean`
@@ -121,7 +121,8 @@ interface SyncInput {
   sentAt: number;
   ops: ScoringOp[];
 }
-// SyncOpResult.outcome gains 'taken'; with `part: SideKey | 'clock'` and `holderName`
+// SyncOpResult.outcome gains 'taken', with `part: SideKey | 'clock'` and `holderName`,
+// and 'forbidden', with `part: SideKey` and `error: 'scoring.teamForbidden'`
 interface Seat {
   side: SideKey;
   deviceId: string;
@@ -141,7 +142,7 @@ interface Seat {
 Rules:
 
 - `event`, `void` and `lineup` belong to the side of their team (a void to that of its event). The first `event` or `void` for a free side claims its seat; a lineup needs the right to act for the team, not the seat.
-- A person with limited teams gets a side that is not theirs only when it is free **and** named in `take`; the seat is then `covering`. Otherwise the operation is rejected with `scoring.teamForbidden`.
+- A person with limited teams gets a side that is not theirs only when it is free **and** named in `take`; the seat is then `covering`. Otherwise the operation answers `forbidden`: nothing is stored, so it can still be applied once the person has the right (again).
 - Someone linked to the team may always take a `covering` seat, without being asked for `take`. Any other occupied seat needs `take`.
 - A side held by another phone answers `taken` for that side's operations only; nothing is stored, and the rest of the batch goes on. There is no 409 for the whole batch any more.
 - `clock` and `finish` need the clock phone. The first `clock` operation claims it when it is free; a seat holder may `take` it. `finish` releases it; seats stay.
@@ -150,18 +151,18 @@ Rules:
 
 - [ ] **Step 1: Failing tests.**
   - `two phones record one side each`, sending at the same moment: every action once, right score, distinct seq
-  - `an away phone's home goal is rejected with scoring.teamForbidden`, also through `void` and `replaces`
+  - `an away phone's home goal answers forbidden and stores nothing`, also through `void` and `replaces`
   - `taking over the away side leaves the home phone alone`
   - `a side that is held answers taken, and the clock and other side in that batch are applied`
   - `covering needs a free side and take`; `the real team gets its side back without take`
   - `the away phone takes the clock when the home phone is gone`; `the old clock phone's clock and finish are answered taken`
-  - `rights removed in the middle of a match reject the next operation`
+  - `rights removed in the middle of a match answer forbidden; linked again, the same operation is applied once`
   - `the pack of a team scorer names no player of the other team outside its lineup`; `state is null for a known revision`
   - `a league scorer with one phone records a whole match as before`: existing recordings unchanged
   - Held operations (postponed, abandoned) keep their order per side; repeat of a batch after a lost answer is all `duplicate`
 - [ ] **Step 2: Run** `pnpm --filter @ss/api test:e2e -- scoring`. Expected: FAIL.
 - [ ] **Step 3: Implement.** `enter` claims nothing up front any more: seat checks run inside each operation's transaction, under the fixture lock. Keep `held`, `behind`, `replaces` and news as they are.
-- [ ] **Step 4: Run** the same command, `pnpm --filter @ss/web test` and `pnpm typecheck`. Expected: PASS except `packages/scoring` and `apps/mobile`, which Task 3 and 4 adapt; make their types compile here with the smallest change.
+- [ ] **Step 4: Run** the same command, `pnpm --filter @ss/web test` and `pnpm typecheck`. Expected: PASS except `packages/scoring` and `apps/mobile`, which Task 3 and 4 adapt; make their types compile here with the smallest change. Name in the report the tests of these two packages that fail until then; nothing outside taking over may be among them.
 - [ ] **Step 5: Commit** `feat(api): one phone for each team and one for the clock`
 
 ---
@@ -182,11 +183,11 @@ Rules:
 
 Rules:
 
-- After a `taken` answer the run sets that side's operations aside and goes on with the rest, as it does for `held`.
+- After a `taken` or `forbidden` answer the run sets that side's operations aside and goes on with the rest, as it does for `held`.
 - A phone that doesn't run the clock keeps a local copy when it has not heard of a start. The server's clock replaces it as soon as it has the same or a later period. Entries keep the minute they were given.
 
 - [ ] **Step 1: Failing tests.**
-  - `a taken side does not stop the other side, the lineups or the flags`; `a run always ends`: 231 waiting, some taken, some held
+  - `a side that is taken or forbidden does not stop the other side or the lineups`; `a run always ends`: 231 waiting, some taken, some held
   - `taken clock operations are dropped, taken actions are kept`; `take is used once, and not repeated after a lost answer`
   - `an away phone without signal starts its own clock; its goal at 23:10 stays at 23:10 when the home clock arrives`
   - `a local clock never overrides a later period of the server`
@@ -262,13 +263,15 @@ interface MatchFlag {
 
 - `POST /orgs/:orgId/scoring/fixtures/:fixtureId/flags/:flagId/decision` (`ADMIN_ROLES`) with `{ outcome: 'upheld' | 'dismissed'; event?: LogEventDto }`. Upholding "wrong" voids the entry. Upholding "missing" needs `event`, which is logged
 - While an admin has called the match off, flags are `held` like actions; on an abandoned match they go on
+- A `flag` claims a free seat of its own side, like an action does
+- Once a result is confirmed (Task 6), a flag is rejected with `scoring.finished`
 - Flags belong to the flagging side's seat and are only about the other team. They exist only in `twoTeam` matches
 
 - [ ] **Step 1: Failing tests.**
   - `a flag made offline arrives after the goal it is about`; `flagging the same entry twice keeps one open flag`
   - `a flag on an own entry is refused`; `correcting or voiding the entry settles it as corrected`; `adding the missing entry settles it`
   - `only the flagging side withdraws`; `a flag changes neither score nor notifications`
-  - `a scorer or team manager gets 403 on a decision`; `upholding voids the goal, and the result and table follow`
+  - `a scorer or team manager gets 403 on a decision`; `upholding voids the goal and the live score follows` (the result: Task 6)
   - `no public answer, socket message, log or audit row holds a note`: search for a seeded text
   - App: "Disagree" on the other team's entry, "Something is missing" at the end of the timeline, a badge with the number of open flags in words
 - [ ] **Step 2: Run** `pnpm --filter @ss/api test:e2e -- scoring`, the scoring and mobile tests, then `pnpm --filter @ss/web test:e2e -- flags`. Expected: FAIL.
@@ -288,7 +291,7 @@ interface MatchFlag {
 
 **Interfaces (Produces):**
 
-- Operation `{ kind: 'done'; side: SideKey }`: everything that side recorded has arrived. Stays set until the seat goes to another phone or the result is cleared
+- Operation `{ kind: 'done'; side: SideKey }`: everything that side recorded has arrived. It claims a free seat of its own side, as a team may have nothing to record. Stays set until the seat goes to another phone or the result is cleared
 - `recordHash(record): string`: SHA-256 of canonical JSON of teams, result, lineups, entries that count, and the referee's sign-off. Computed by the server only. `ScoringState` gains `recordHash: string | null`
 - `verification: 'provisional' | 'confirmed' | 'league' | 'onePhone' | null`, set by `refreshVerification(tx, fixtureId)`, the only place that writes it:
 
@@ -307,6 +310,9 @@ interface MatchFlag {
 Rules:
 
 - In a `twoTeam` match, an action or lineup that arrives when the match is COMPLETED from events sets `resultStale`. After the batch the API makes the result again with `finishIn` in its own transaction (division first). If that fails, the next sync, state read by a seat holder, or `sign` tries again; nobody can sign a stale result. When the entries make no valid result, the old one stays and the state says why.
+- An admin's decision on a flag changes the result in the same way. Test: upholding a flag after full time changes the result and the table.
+- After an admin confirmed (`league`), entries, lineups and flags of people with limited teams are rejected with `scoring.finished`; only an admin or neutral scorer changes the match. After both teams signed, a change by either makes it provisional again.
+- In a `twoTeam` match the app no longer adds a `finish` to a correction.
 - `finish` in a `twoTeam` match does not need the other side to be done.
 - `done` is `held` like `finish` on a match that was called off.
 - The app offers signing only when nothing of the person's is unsent and the page shows the state whose `recordHash` it sends.
@@ -345,7 +351,7 @@ Rules:
 
 Rules:
 
-- With `refereeMustSign`, a team's `sign` is refused with `scoring.refereeFirst` until the referee has signed. A match recorded by a neutral scorer stays `provisional` until then.
+- With `refereeMustSign`, a team's `sign` is refused with `scoring.refereeFirst` until the referee has signed. A match recorded by a neutral scorer is `provisional`, and on the waiting list, until then; this adds a row to Task 6's table. There the referee signs by the typed `signOff` operation as before.
 - Without it the step can be skipped; a referee who signs after a team did removes that team's signature, and the app says so before.
 - Switching the setting changes no match that already has a result.
 
