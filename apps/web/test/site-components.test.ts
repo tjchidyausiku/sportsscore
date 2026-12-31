@@ -200,6 +200,7 @@ describe('StandingsTable', () => {
       columns: ['P', 'F', 'PTS'].map(column),
       tables: { overall: rows, home: rows, away: rows },
       computedAt: null,
+      includesProvisional: false,
       teams: [team('h', 'Dynamos'), team('a', 'Highlanders')],
       adjustments: [],
       ...change,

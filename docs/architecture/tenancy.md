@@ -124,6 +124,11 @@ the clock (`MatchState.deviceId`). `apps/api/src/scoring/seats.ts` decides both.
   (`apps/api/src/matches/verification.ts`) writes it. Call it in every transaction that changes
   the result or its source, the sign-offs or `twoTeam`; after a change of an entry or a lineup
   call `recordChanged`, which also removes the signatures, the referee's too.
+- The public gets one word for it, or none. `publicVerification` (`packages/db/src/public.ts`)
+  alone turns what is stored into that, for the API and the worker. It does not say that the
+  league confirmed a result, nor what a provisional one waits for.
+- A provisional result may change without a word to the followers. Whatever changes one that was
+  not provisional sets `MatchState.tellCorrection`, and they hear of the new score once.
 - Whatever changes a match locks its division first, if it changes the result, and then the
   fixture. Never the other way round.
 - Phones' ids, scorers', signers' and officials' names, the notes of flags, the reason of a confirmation and
@@ -300,7 +305,9 @@ anyone, whenever it changes.
 - **Whatever changes what a public match shows must call
   `LivePublisher.changed(orgId, fixtureId)` once, after its commit.** It never
   throws or waits: without Redis, scoring goes on, and watchers
-  get the match once the API listens again or with its next change.
+  get the match once the API listens again or with its next change. A signature, a flag or
+  a side that is done is not public: those call it only when `publicVerificationOf` differs
+  after them.
 
 ## What `tenantScoped()` does and does not do
 

@@ -354,7 +354,8 @@ describe('Scoring: the shared record and its signatures', () => {
       const jobs = (await queue.getJobs()).filter((j) => j.data.divisionId === m.divisionId);
       expect(jobs.map((j) => j.data.version)).toContain(version + 1);
       await sleep(200);
-      expect((await newsOf(m)).filter((kind) => kind === 'fullTime')).toHaveLength(1);
+      // The result was provisional before, so its change is no news.
+      expect(await newsOf(m)).not.toContain('fullTime');
 
       // And nothing the second time.
       const again = await theirs(m, late);
@@ -665,10 +666,8 @@ describe('Scoring: the shared record and its signatures', () => {
       const second = (await sign(m, 'away', m.away, hash).expect(200)).body as StateBody;
       expect(second).toMatchObject({ verification: 'confirmed', recordHash: hash });
       expect(second.signOffs.map((s) => s.role)).toEqual(['HOME_TEAM', 'AWAY_TEAM']);
-      expect(changed.mock.calls).toEqual([
-        [orgId, m.fixtureId],
-        [orgId, m.fixtureId],
-      ]);
+      // The first signature shows nowhere in public.
+      expect(changed.mock.calls).toEqual([[orgId, m.fixtureId]]);
       expect(await verificationOf(m)).toBe('confirmed');
       expect((await rowsOf(m)).map((r) => r.recordHash)).toEqual([hash, hash]);
     });
@@ -1491,6 +1490,157 @@ describe('Scoring: the shared record and its signatures', () => {
       const u = await member('TEAM_MANAGER', 'Manager');
       await waiting(u, 403);
       await waiting(scorer, 403);
+    });
+  });
+
+  describe('who follows a match, and who has it open', () => {
+    const typed = { role: 'REFEREE', name: 'R Moyo', homeScore: 1, awayScore: 0 };
+    /** The jobs that `work` queues for the followers. */
+    const newsAfter = async (m: Match, work: () => Promise<unknown>) => {
+      // What came before is on its way until then.
+      await sleep(200);
+      await news.obliterate({ force: true });
+      await work();
+      await sleep(200);
+      return newsOf(m);
+    };
+    /** How often `work` tells the open pages. */
+    const toldBy = async (m: Match, work: () => Promise<unknown>) => {
+      const changed = jest.spyOn(app.get(LivePublisher), 'changed');
+      await work();
+      const { length } = changed.mock.calls.filter(([, id]) => id === m.fixtureId);
+      changed.mockRestore();
+      return length;
+    };
+    /** Recorded by one phone, and finished. */
+    const alone = async (refereeMustSign: boolean) => {
+      const m = await mkMatch('football', refereeMustSign);
+      const lineups = [lineup(m, 'home'), lineup(m, 'away')];
+      await neutral(m, [...lineups, clock(), goal(m, 'home'), op('finish')]);
+      return m;
+    };
+
+    it('confirming or changing a provisional result sends no message', async () => {
+      const { m, hash } = await ready(true);
+      const again = async () => {
+        const entry = goal(m, 'away');
+        await theirs(m, [entry]);
+        const { state } = await ours(m, [flagOn(entry.opId, 'home')]);
+        const flagId = state.flags[0]?.id ?? '';
+        await call(m, `/flags/${flagId}/decision`, owner, { outcome: 'upheld' }).expect(200);
+      };
+      const changes: Record<string, () => Promise<unknown>> = {
+        'a late goal, and one that an admin removes': again,
+        'the end of the match on the other phone': () => theirs(m, [goal(m, 'away'), op('finish')]),
+        'the signatures': async () => {
+          const { recordHash } = await stateOf(m);
+          expect(recordHash).not.toBe(hash);
+          await refereeSign(m, m.home, 'R', recordHash).expect(200);
+          const signed = (await stateOf(m)).recordHash;
+          await sign(m, 'home', m.home, signed).expect(200);
+          await sign(m, 'away', m.away, signed).expect(200);
+          expect(await verificationOf(m)).toBe('confirmed');
+        },
+      };
+      for (const [what, change] of Object.entries(changes)) {
+        expect([what, await newsAfter(m, change)]).toEqual([what, []]);
+      }
+      const { m: other, hash: seen } = await ready();
+      const byAdmin = () => confirm(other, { reason: 'Why', recordHash: seen }).expect(200);
+      expect(await newsAfter(other, byAdmin)).toEqual([]);
+    });
+
+    it('a change of a confirmed result is told once, and the next ones are not', async () => {
+      const { m } = await confirmed();
+      expect(await newsAfter(m, () => theirs(m, [goal(m, 'away')]))).toEqual(['fullTime']);
+      expect(await verificationOf(m)).toBe('provisional');
+      expect(await newsAfter(m, () => theirs(m, [goal(m, 'away')]))).toEqual([]);
+    });
+
+    it('also when the result could not be made again at once', async () => {
+      const { m } = await confirmed();
+      jest.spyOn(app.get(ResultsService), 'renewIn').mockRejectedValue(new Error('a deadlock'));
+      expect(await newsAfter(m, () => theirs(m, [goal(m, 'away')]))).toEqual([]);
+      jest.restoreAllMocks();
+      expect(await newsAfter(m, () => stateOf(m))).toEqual(['fullTime']);
+    });
+
+    it('of one phone it stays as it was, until the referee is missing', async () => {
+      const change = (m: Match) => () => neutral(m, [goal(m, 'home'), op('finish')]);
+      const m = await alone(false);
+      expect(await newsAfter(m, change(m))).toEqual(['fullTime']);
+      expect(await newsAfter(m, change(m))).toEqual(['fullTime']);
+
+      const strict = await alone(true);
+      expect(await verificationOf(strict)).toBe('provisional');
+      expect(await newsAfter(strict, change(strict))).toEqual([]);
+      const signOff = op('signOff', { ...typed, homeScore: 2 });
+      expect(await newsAfter(strict, () => neutral(strict, [signOff]))).toEqual([]);
+      expect(await verificationOf(strict)).toBe('onePhone');
+      expect(await newsAfter(strict, change(strict))).toEqual(['fullTime']);
+      expect(await newsAfter(strict, change(strict))).toEqual([]);
+    });
+
+    it('a late goal that makes it a match of two teams is told', async () => {
+      const m = await alone(false);
+      expect(await newsAfter(m, () => theirs(m, [goal(m, 'away')]))).toEqual(['fullTime']);
+      expect(await verificationOf(m)).toBe('provisional');
+    });
+
+    it('the first end of a match on a phone is told, whatever the web did before', async () => {
+      const m = await mkMatch();
+      await theirs(m, [lineup(m, 'away')]);
+      await ours(m, [lineup(m, 'home'), clock(), goal(m, 'home')]);
+      await web('post', `/fixtures/${m.fixtureId}/result/from-events`).expect(200);
+      expect(await newsAfter(m, () => ours(m, [op('finish')]))).toEqual(['fullTime']);
+    });
+
+    it('an open page hears of what it can show, once, and of nothing else', async () => {
+      const m = await finished((x) => [lineup(x, 'away'), goal(x, 'away')]);
+      const about = (await stateOf(m)).events.find((e) => e.clientId)?.clientId ?? '';
+      const entry = goal(m, 'away');
+      const flag = flagOn(entry.opId, 'home');
+      let hash: string | null = null;
+      const steps: [string, number, () => Promise<unknown>][] = [
+        ['a late goal', 1, () => theirs(m, [entry])],
+        ['the same again, for the first answer may be lost', 1, () => theirs(m, [entry])],
+        ['a flag on a provisional result', 0, () => ours(m, [flag])],
+        [
+          'a dismissed flag',
+          0,
+          async () => {
+            const id = (await stateOf(m)).flags[0]?.id ?? '';
+            await call(m, `/flags/${id}/decision`, owner, { outcome: 'dismissed' }).expect(200);
+          },
+        ],
+        ['a side that is done', 0, () => ours(m, [done('home')])],
+        ['the other side', 0, () => theirs(m, [done('away')])],
+        [
+          'the first signature',
+          0,
+          async () => {
+            hash = (await stateOf(m)).recordHash;
+            await sign(m, 'home', m.home, hash).expect(200);
+          },
+        ],
+        ['the second signature', 1, () => sign(m, 'away', m.away, hash).expect(200)],
+        ['a flag on a confirmed result', 1, () => ours(m, [flagOn(about, 'home')])],
+      ];
+      for (const [what, times, step] of steps) {
+        expect([what, await toldBy(m, step)]).toEqual([what, times]);
+      }
+      expect(await verificationOf(m)).toBe('provisional');
+    });
+
+    it('and of a match that becomes one of two teams, and of the name of its referee', async () => {
+      const m = await alone(false);
+      const cover = { cover: ['away'] };
+      expect(await toldBy(m, () => ours(m, [], cover))).toBe(1);
+      expect(await verificationOf(m)).toBe('provisional');
+      const strict = await alone(true);
+      expect(await toldBy(strict, () => neutral(strict, [op('signOff', typed)]))).toBe(1);
+      const free = await alone(false);
+      expect(await toldBy(free, () => neutral(free, [op('signOff', typed)]))).toBe(0);
     });
   });
 

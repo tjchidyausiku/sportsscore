@@ -1,5 +1,10 @@
 import { ConflictException } from '@nestjs/common';
-import type { Fixture, Verification } from '@ss/db';
+import {
+  publicVerification,
+  type Fixture,
+  type PublicVerification,
+  type Verification,
+} from '@ss/db';
 import type { TenantTx } from '../club/common';
 
 export const FINISHED = 'scoring.finished';
@@ -93,6 +98,18 @@ export async function refreshVerification(tx: TenantTx, fixtureId: string): Prom
   }
 }
 
+/** What the public sees of it: whoever changes that tells the open pages. */
+export async function publicVerificationOf(
+  tx: TenantTx,
+  fixtureId: string,
+): Promise<PublicVerification | null> {
+  const fixture = await tx.fixture.findUnique({
+    where: { id: fixtureId },
+    select: { status: true, verification: true },
+  });
+  return fixture && publicVerification(fixture);
+}
+
 async function verificationOf(
   tx: TenantTx,
   fixtureId: string,
@@ -122,21 +139,39 @@ async function verificationOf(
  * stands, and one phone finishes its match again itself.
  */
 export async function recordChanged(tx: TenantTx, fixtureId: string): Promise<void> {
-  await clearSignOffs(tx, fixtureId);
   await markStale(tx, fixtureId);
+  await clearSignOffs(tx, fixtureId);
   await refreshVerification(tx, fixtureId);
 }
 
+/** Call it before the verification changes. */
 async function markStale(tx: TenantTx, fixtureId: string): Promise<void> {
   const fixture = await tx.fixture.findUnique({
     where: { id: fixtureId },
-    select: { status: true, resultSource: true },
+    select: { status: true, resultSource: true, verification: true },
   });
   if (fixture?.status !== 'COMPLETED' || fixture.resultSource !== 'EVENTS') return;
+  if (fixture.verification !== 'provisional') {
+    // It stays so until the result is made again, whatever else arrives before that.
+    await tx.matchState.updateMany({ where: { fixtureId }, data: { tellCorrection: true } });
+  }
   await tx.matchState.updateMany({
     where: { fixtureId, twoTeam: true },
     data: { resultStale: true, resultProblem: null },
   });
+}
+
+/**
+ * Whether followers hear of it when the entries make another score now. They were told that a
+ * provisional result may still change, so of that they hear nothing.
+ */
+export async function tellsCorrection(tx: TenantTx, fixtureId: string): Promise<boolean> {
+  const state = await tx.matchState.findUnique({
+    where: { fixtureId },
+    select: { tellCorrection: true },
+  });
+  if (state?.tellCorrection) return true;
+  return (await publicVerificationOf(tx, fixtureId)) !== 'provisional';
 }
 
 /**

@@ -245,7 +245,9 @@ export class FlagsService {
       const flags = await readFlags(tx, fixtureId);
       return flags.find((f) => f.id === flagId) as MatchFlag;
     });
-    if (!(await this.renewal.renew(ctx, fixtureId))) this.live.changed(ctx.orgId, fixtureId);
+    const renewed = await this.renewal.renew(ctx, fixtureId);
+    // A flag that is dismissed changes nothing that is public.
+    if (outcome === 'upheld' && !renewed) this.live.changed(ctx.orgId, fixtureId);
     return decided;
   }
 

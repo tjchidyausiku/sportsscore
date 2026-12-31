@@ -42,6 +42,7 @@ const standings = (id: string): PublicStandings => ({
   columns: [],
   tables: { overall: [], home: [], away: [] },
   computedAt: null,
+  includesProvisional: false,
   teams: [],
   adjustments: [],
 });

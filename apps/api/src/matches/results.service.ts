@@ -27,7 +27,7 @@ import {
 } from './result-of-entries';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from './results-version';
 import { StandingsQueueService } from './standings-queue.service';
-import { clearSignOffs, keepSetting, refreshVerification } from './verification';
+import { clearSignOffs, keepSetting, refreshVerification, tellsCorrection } from './verification';
 
 const NOT_ENTERED = 'results.notEntered';
 
@@ -204,13 +204,15 @@ export class ResultsService {
       return { bumped: [], news: [] };
     }
     const bumped = await bumpDivisions(tx, [fixture.divisionId]);
+    // `store` clears it.
+    const tell = await tellsCorrection(tx, fixtureId);
     await this.store(tx, ctx, fixture, made, (bumped[0] as BumpedDivision).version, {});
     const scoreOf = (side: unknown) => (side as { score?: number } | null)?.score;
     const same =
       scoreOf(fixture.homeResult) === made.sides.home.score &&
       scoreOf(fixture.awayResult) === made.sides.away.score;
     const match = { organisationId: ctx.orgId, fixtureId };
-    return { bumped, news: same ? [] : await correctedNews(tx, match) };
+    return { bumped, news: tell && !same ? await correctedNews(tx, match) : [] };
   }
 
   private async fixtureOf(tx: TenantTx, fixtureId: string): Promise<FixtureOf> {

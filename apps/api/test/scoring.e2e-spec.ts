@@ -1752,8 +1752,8 @@ describe('Scoring: fixtures, offline pack and sync', () => {
       const body = await ours(m, [wrong, missing(), withdraw(wrong.opId)]);
       expect(outcomes(body)).toEqual(['applied', 'applied', 'applied']);
       expect(announce.mock.calls.flatMap(([jobs]) => jobs)).toEqual([]);
-      // The other phone hears that there is something new, and of a change each.
-      expect(changed.mock.calls).toEqual([[orgId, m.fixtureId]]);
+      // An open match page shows no flags. The other phone sees a change each when it asks.
+      expect(changed.mock.calls).toEqual([]);
       const after = await footprint(m);
       expect(after.state).toMatchObject({
         homeScore: 1,

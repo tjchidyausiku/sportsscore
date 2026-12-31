@@ -59,6 +59,7 @@ export function match(
     status: 'SCHEDULED',
     homeResult: null,
     awayResult: null,
+    verification: null,
     live: null,
     revision: 0,
     ...over,
@@ -171,6 +172,7 @@ export const standings = (names: string[]): PublicStandings => ({
     away: [],
   },
   computedAt: '2026-12-23T08:00:00.000Z',
+  includesProvisional: false,
   teams: names.map(team),
   adjustments: [],
 });

@@ -61,6 +61,7 @@
   "media.unsupportedType": "Upload a PNG, JPEG or WebP image",
   "media.notFound": "Image not found",
   "calendar.postponed": "Postponed: ",
+  "calendar.provisional": "{match} (provisional)",
   "sites.notFound": "This site does not exist or is not published",
   "news.notFound": "This news post does not exist",
   "news.duplicate": "A post with this title was just saved. Try again.",

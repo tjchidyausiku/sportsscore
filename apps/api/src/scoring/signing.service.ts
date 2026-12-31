@@ -5,7 +5,12 @@ import { lockFixture } from '../competitions/common';
 import { LivePublisher } from '../live/live-publisher.service';
 import { MatchStateService } from '../matches/match-state.service';
 import { ResultRenewalService } from '../matches/result-renewal.service';
-import { clearAccountSignOffs, FINISHED, refreshVerification } from '../matches/verification';
+import {
+  clearAccountSignOffs,
+  FINISHED,
+  publicVerificationOf,
+  refreshVerification,
+} from '../matches/verification';
 import { appointedReferee } from '../officials/appointments.service';
 import { FORBIDDEN } from '../orgs/org-access.guard';
 import { ADMIN_ROLES } from '../orgs/role-grants';
@@ -66,7 +71,7 @@ export class SigningService {
       this.checkHash(state, recordHash);
       const signedBy = (of: SideKey) => state.signOffs.find((s) => s.role === TEAM_ROLE[of]);
       // Again after a lost answer, or a colleague was first.
-      if (signedBy(side)) return false;
+      if (signedBy(side)) return;
       this.checkSettled(state);
       if (state.refereeMustSign && !state.signOffs.some((s) => s.role === 'REFEREE')) {
         throw conflict(REFEREE_FIRST);
@@ -79,7 +84,6 @@ export class SigningService {
         recordHash,
       });
       await audit(tx, ctx, 'match.sign', 'Fixture', fixtureId, { side });
-      return true;
     });
   }
 
@@ -103,7 +107,7 @@ export class SigningService {
       // Again after a lost answer. By now the record has another hash, as the referee is in it.
       const isSame =
         before?.name === name && before.userId === ctx.userId && before.recordHash === recordHash;
-      if (isSame) return false;
+      if (isSame) return;
       this.checkHash(state, recordHash);
       this.checkSettled(state);
       await tx.matchSignOff.deleteMany({ where: { fixtureId, role: 'REFEREE' } });
@@ -114,7 +118,6 @@ export class SigningService {
         appointedName: await appointedReferee(tx, fixtureId),
       });
       await audit(tx, ctx, 'match.refereeSign', 'Fixture', fixtureId, { side });
-      return true;
     });
   }
 
@@ -171,23 +174,25 @@ export class SigningService {
       });
       // Never the reason: audit data is kept.
       await audit(tx, ctx, 'match.confirm', 'Fixture', fixtureId, { outcome: 'league' });
-      return true;
     });
   }
 
-  /** `work` under the fixture's lock. It says whether it changed anything. */
+  /** `work` under the fixture's lock. */
   private async change(
     ctx: ClubCtx,
     fixtureId: string,
-    work: (tx: TenantTx, match: Awaited<ReturnType<typeof openMatch>>['match']) => Promise<boolean>,
+    work: (tx: TenantTx, match: Awaited<ReturnType<typeof openMatch>>['match']) => Promise<void>,
   ): Promise<ScoringState> {
     const { match } = await openMatch(ctx.db, ctx.userId, fixtureId);
     await this.renewal.renew(ctx, fixtureId);
     const { changed, state } = await ctx.db.$transaction(async (tx) => {
       await lockFixture(tx, fixtureId);
-      const changed = await work(tx, match);
+      const before = await publicVerificationOf(tx, fixtureId);
+      await work(tx, match);
+      const changed = (await publicVerificationOf(tx, fixtureId)) !== before;
       return { changed, state: await this.packs.readState(tx, fixtureId) };
     });
+    // Who has signed is not public, so a signature alone is nothing to tell.
     if (changed) this.live.changed(ctx.orgId, fixtureId);
     return state;
   }

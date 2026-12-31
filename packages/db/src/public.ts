@@ -1,5 +1,5 @@
 import { validateSlug } from '@ss/core';
-import { FollowKind, type Prisma } from '@prisma/client';
+import { FollowKind, type Fixture, type Prisma } from '@prisma/client';
 import type { TenantPrismaClient } from './index';
 
 /*
@@ -34,6 +34,36 @@ export const PUBLIC_ENTRY = {
   division: { season: { competition: { archivedAt: null } } },
   team: { archivedAt: null },
 } as const satisfies Prisma.DivisionEntryWhereInput;
+
+/** What the public hears of how far a result is agreed to: see `publicVerification`. */
+export type PublicVerification = 'provisional' | 'confirmed';
+
+/**
+ * The one place that turns what is stored into what the public sees. That it was the league
+ * that confirmed a result is not said. A result that nobody has to confirm, one of a match that
+ * is not over, and a value that this does not know, have no word.
+ */
+export function publicVerification({
+  status,
+  verification,
+}: Pick<Fixture, 'status' | 'verification'>): PublicVerification | null {
+  if (status !== 'COMPLETED') return null;
+  switch (verification) {
+    case 'provisional':
+      return 'provisional';
+    case 'confirmed':
+    case 'league':
+      return 'confirmed';
+    default:
+      return null;
+  }
+}
+
+/** Finished matches that count in a table with a result that is still to be confirmed. */
+export const PROVISIONAL_FIXTURE = {
+  status: 'COMPLETED',
+  verification: 'provisional',
+} as const satisfies Prisma.FixtureWhereInput;
 
 const VISIBLE: Record<FollowKind, (db: TenantPrismaClient, ids: string[]) => Promise<string[]>> = {
   TEAM: async (db, ids) =>

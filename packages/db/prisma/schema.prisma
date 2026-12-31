@@ -576,6 +576,8 @@ model MatchState {
   resultStale    Boolean      @default(false)
   /// Why these entries make no valid result: an i18n key. The result before them stays.
   resultProblem  String?
+  /// The result was not provisional when its entries changed, so followers hear of a new score.
+  tellCorrection Boolean      @default(false)
   createdAt      DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
 

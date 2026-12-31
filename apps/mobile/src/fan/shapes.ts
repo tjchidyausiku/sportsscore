@@ -1,4 +1,4 @@
-import type { PublicFixture, PublicTeamRef, SideResult } from '@ss/sdk';
+import { verificationOf, type PublicFixture, type PublicTeamRef, type SideResult } from '@ss/sdk';
 import { kindOf, type Kind } from './keys';
 
 /**
@@ -57,6 +57,7 @@ export function plainFixture(fixture: PublicFixture): PublicFixture {
     },
     homeResult: plainResult(fixture.homeResult),
     awayResult: plainResult(fixture.awayResult),
+    verification: verificationOf(fixture),
     live: live && {
       home: live.home,
       away: live.away,

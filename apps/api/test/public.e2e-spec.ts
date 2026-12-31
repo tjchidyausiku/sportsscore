@@ -694,6 +694,7 @@ describe('Public API', () => {
           status: 'COMPLETED',
           homeResult: { score: 2 },
           awayResult: { score: 1 },
+          verification: null,
           live: null,
           revision: 0,
         };
@@ -704,6 +705,41 @@ describe('Public API', () => {
           timeline: [],
           pastMeetings: [],
         });
+      });
+
+      it('says whether a result is confirmed, and never by whom', async () => {
+        const result = { homeResult: { score: 2 }, awayResult: { score: 1 } };
+        const add = (over: object) => addFixture('2026-06-01T13:00:00Z', { ...result, ...over });
+        const cases = [
+          ['COMPLETED', 'provisional', 'provisional'],
+          ['COMPLETED', 'confirmed', 'confirmed'],
+          ['COMPLETED', 'league', 'confirmed'],
+          ['COMPLETED', 'onePhone', null],
+          ['COMPLETED', null, null],
+          // Nothing writes these, and still nobody may read "confirmed" without a result.
+          ['SCHEDULED', 'provisional', null],
+          ['LIVE', 'provisional', null],
+          ['POSTPONED', 'confirmed', null],
+          ['CANCELLED', 'league', null],
+          ['ABANDONED', 'confirmed', null],
+        ] as const;
+        const wanted = new Map<string, string | null>();
+        for (const [status, verification, shown] of cases) {
+          wanted.set(await add({ status, verification }), shown);
+        }
+        const { items } = await list('?limit=100');
+        type Shown = { id: string; verification: string | null };
+        const got = (items as unknown as Shown[]).map((f) => [f.id, f.verification]);
+        expect(new Map(got as [string, string | null][])).toEqual(wanted);
+        // The page of a match, and the matches that it lists.
+        const [id] = [...wanted.keys()];
+        const later = await addFixture('2026-06-02T13:00:00Z');
+        const page = await read<Shown & { pastMeetings: Shown[] }>(`/fixtures/${later}`);
+        expect(page.verification).toBeNull();
+        expect(page.pastMeetings.map((f) => f.verification).sort()).toEqual(
+          ['confirmed', 'confirmed', 'provisional', null, null].sort(),
+        );
+        expect(await read(`/fixtures/${id}`)).toMatchObject({ verification: 'provisional' });
       });
 
       it("upcoming keeps today's match after kickoff and called-off ones, and drops yesterday's and completed ones", async () => {
@@ -972,6 +1008,7 @@ describe('Public API', () => {
             away: [{ ...row(away, 'Away FC', 1), values: { P: 1 } }],
           },
           computedAt: '2026-06-30T10:00:00.000Z',
+          includesProvisional: false,
           teams: [
             { id: away, name: 'Away FC', gender: 'MEN', ageGroup: null, logoUrl: null },
             { id: home, name: 'Home FC', gender: 'MEN', ageGroup: null, logoUrl: null },
@@ -987,6 +1024,37 @@ describe('Public API', () => {
           expect(Object.keys(c).sort()).toEqual(['format', 'key', 'labelKey']);
         }
         expect(JSON.stringify(body)).not.toContain('secret');
+      });
+
+      it('says when a provisional result counts in it, and only then', async () => {
+        const says = async () =>
+          (await read<{ includesProvisional: boolean }>(path())).includesProvisional;
+        const done = {
+          ...{ status: 'COMPLETED', homeResult: { score: 2 }, awayResult: { score: 1 } },
+          ...{ resultSource: 'EVENTS', verification: 'provisional' },
+        } as const;
+        const id = await addFixture('2026-06-01T13:00:00Z', done);
+        // No table yet, so nothing counts in it.
+        expect(await says()).toBe(false);
+        await db.standingsSnapshot.create({
+          data: {
+            organisationId: orgId,
+            divisionId: league.divisionId,
+            sourceVersion: 0,
+            tables: { overall: [], home: [], away: [] },
+            computedAt: new Date(),
+          },
+        });
+        expect(await says()).toBe(true);
+        for (const verification of ['confirmed', 'league', 'onePhone', null] as const) {
+          await db.fixture.update({ where: { id }, data: { verification } });
+          expect([verification, await says()]).toEqual([verification, false]);
+        }
+        // Neither one of another division, nor one that is not played.
+        const cup = await addCompetition('Cup', [home, away]);
+        await addFixture('2026-06-01T13:00:00Z', { ...done, divisionId: cup.divisionId });
+        await addFixture('2026-06-08T13:00:00Z', { ...done, status: 'ABANDONED' });
+        expect(await says()).toBe(false);
       });
 
       it("shows the season's own columns when it has them", async () => {

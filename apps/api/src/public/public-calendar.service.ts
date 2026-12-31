@@ -36,14 +36,15 @@ interface Named {
   name: string;
 }
 
-/** `Home v Away`, or with the score once completed. */
+/** `Home v Away`, or with the score once completed, and whether that is still provisional. */
 function summary(fixture: PublicFixture, t: Translator): string {
-  const { home, away, status, homeResult, awayResult } = fixture;
+  const { home, away, status, homeResult, awayResult, verification } = fixture;
   const scored =
     status === 'COMPLETED' && homeResult?.score !== undefined && awayResult?.score !== undefined;
   const match = scored
     ? `${home.name} ${homeResult.score}–${awayResult.score} ${away.name}`
     : `${home.name} v ${away.name}`;
+  if (scored && verification === 'provisional') return t('calendar.provisional', { match });
   return status === 'POSTPONED' ? `${t('calendar.postponed')}${match}` : match;
 }
 

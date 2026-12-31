@@ -111,7 +111,7 @@ export class MatchStateService {
   async settleResult(tx: TenantTx, fixtureId: string): Promise<void> {
     await tx.matchState.update({
       where: { fixtureId },
-      data: { resultStale: false, resultProblem: null },
+      data: { resultStale: false, resultProblem: null, tellCorrection: false },
     });
   }
 

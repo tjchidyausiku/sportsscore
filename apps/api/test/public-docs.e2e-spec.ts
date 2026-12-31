@@ -57,6 +57,15 @@ describe('docs/public-api.md', () => {
     expect(routes.filter((route) => !inDocument.has(route))).toEqual([]);
   });
 
+  it('says what a result that nobody has confirmed looks like, and what an old answer lacks', () => {
+    expect(text).toContain('"verification": "confirmed"');
+    for (const value of ['`"provisional"`', '`"confirmed"`', '`null`']) {
+      expect(text).toMatch(new RegExp(`^\\| ${value} +\\|`, 'm'));
+    }
+    expect(text).toMatch(/Treat a missing or unknown\s+one as `null`/);
+    expect(text).toContain('"includesProvisional": false');
+  });
+
   it('names no route that does not exist', () => {
     expect(declared().length).toBeGreaterThan(0);
     expect(mentioned().length).toBeGreaterThan(0);

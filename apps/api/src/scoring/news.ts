@@ -2,6 +2,7 @@ import type { FixtureStatus, MatchEvent } from '@ss/db';
 import { eventBehindScore, newsUntil, type NotifyJob, type NotifyKind } from '@ss/jobs';
 import type { SportDefinition } from '@ss/sport-engine';
 import type { TenantTx } from '../club/common';
+import { tellsCorrection } from '../matches/verification';
 import type { ScoringOp } from './dto';
 
 /** What of a match can become news. */
@@ -127,7 +128,8 @@ const isLongAgo = (finishedAt: Date): boolean =>
 
 /**
  * The score of a finished match has changed with entries that arrived later. That is the same
- * news as a new finish. A match that no phone finished was never announced.
+ * news as a new finish. A match that no phone finished was never announced. Not for a
+ * provisional result: see `tellsCorrection`.
  */
 export async function correctedNews(
   tx: TenantTx,
@@ -182,6 +184,8 @@ export async function newsOf(
     return [];
   }
   const before = await momentOf(tx, fixtureId, op);
+  const again = op.kind === 'finish' && before?.status === 'COMPLETED';
+  const quiet = again && !(await tellsCorrection(tx, fixtureId));
   await apply();
   const after = await momentOf(tx, fixtureId, op);
   if (!before || !after) return [];
@@ -197,6 +201,6 @@ export async function newsOf(
   news = news.filter(isNews);
   if (news.length === 0) return [];
   const finishedAt = op.kind === 'finish' ? await firstFinish(tx, fixtureId) : null;
-  if (finishedAt && isLongAgo(finishedAt)) return [];
+  if (finishedAt && (quiet || isLongAgo(finishedAt))) return [];
   return news.map((n) => ({ ...match, ...n }));
 }

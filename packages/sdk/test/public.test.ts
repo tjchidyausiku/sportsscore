@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, createPublicClient, type FetchInit, type FetchLike } from '../src';
+import {
+  ApiError,
+  createPublicClient,
+  verificationOf,
+  type FetchInit,
+  type FetchLike,
+} from '../src';
 
 const reply = (status: number, body: unknown) => ({
   status,
@@ -11,6 +17,16 @@ function setup(respond: FetchLike, headers?: Record<string, string>) {
   const fetch = vi.fn<FetchLike>(respond);
   return { fetch, client: createPublicClient({ baseUrl: 'http://api.test/', fetch, headers }) };
 }
+
+describe('verificationOf', () => {
+  it('says nothing for an answer without the field, and for a value that is not known', () => {
+    expect(verificationOf({ verification: 'provisional' })).toBe('provisional');
+    expect(verificationOf({ verification: 'confirmed' })).toBe('confirmed');
+    for (const old of [{}, { verification: null }, { verification: 'league' }]) {
+      expect(verificationOf(old)).toBeNull();
+    }
+  });
+});
 
 describe('createPublicClient', () => {
   it('reads a site and its competitions', async () => {

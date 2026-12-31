@@ -25,7 +25,12 @@ import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/re
 import { ResultRenewalService } from '../matches/result-renewal.service';
 import { ResultsService } from '../matches/results.service';
 import { StandingsQueueService } from '../matches/standings-queue.service';
-import { assertNotSettled, FINISHED, refreshVerification } from '../matches/verification';
+import {
+  assertNotSettled,
+  FINISHED,
+  publicVerificationOf,
+  refreshVerification,
+} from '../matches/verification';
 import { appointedReferee } from '../officials/appointments.service';
 import { FORBIDDEN } from '../orgs/org-access.guard';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
@@ -92,6 +97,9 @@ const SCORING: readonly OpKind[] = [...ENDING, 'event', 'void', 'flag', 'withdra
 /** Postponed or cancelled: nothing can be scored, so no phone takes anything either. */
 const isOff = (status: FixtureStatus): boolean => status === 'POSTPONED' || status === 'CANCELLED';
 
+/** What the public match shows. The others may only change whether its result is confirmed. */
+const PUBLIC_KINDS: readonly OpKind[] = ['lineup', 'clock', 'event', 'void', 'finish'];
+
 /** What changes the match, or says that it should be: see `assertNotSettled`. */
 const CHANGING: readonly OpKind[] = ['lineup', 'event', 'void', 'flag', 'finish'];
 
@@ -152,6 +160,8 @@ interface Batch {
   refused: Map<string, Refusal>;
   /** What followers may be told, of the operations that have committed. */
   news: NotifyJob[];
+  /** What has committed changed the public match. */
+  shown: boolean;
 }
 
 /** What is left to do once an operation has committed. */
@@ -159,6 +169,8 @@ interface Applied {
   /** The divisions whose table must be computed again. */
   bumped: BumpedDivision[];
   news: NotifyJob[];
+  /** It changed the public match. */
+  shown: boolean;
 }
 
 function parse(body: unknown): SyncInput {
@@ -225,6 +237,7 @@ export class SyncService {
       refusals: new Map(),
       refused: new Map(),
       news: [],
+      shown: false,
     };
     const { take = [], cover = [] } = input;
     if (take.length + cover.length > 0) await this.take(batch, take, cover);
@@ -234,20 +247,27 @@ export class SyncService {
     } finally {
       // Once for the batch, also when it stopped halfway: what was applied stays. A repeated
       // operation may have been applied by a request that failed before it came to this.
-      const applied = results.some((r) => r.outcome === 'applied' || r.outcome === 'duplicate');
+      const shown = batch.shown || results.some((r) => r.outcome === 'duplicate');
       const renewed = await this.renewal.renew(ctx, fixtureId);
-      if (applied && !renewed) this.live.changed(ctx.orgId, fixtureId);
+      if (shown && !renewed) this.live.changed(ctx.orgId, fixtureId);
       this.notify.announce(batch.news);
     }
     return { results, state: await this.packs.state(ctx, fixtureId) };
   }
 
   /** Before anything else, and once: what the batch then needs is claimed one by one. */
-  private take(batch: Batch, parts: readonly Part[], cover: readonly SideKey[]): Promise<void> {
-    return batch.ctx.db.$transaction(async (tx) => {
-      await lockFixture(tx, batch.fixtureId);
-      const { status } = await this.fixtureOf(tx, batch.fixtureId);
-      if (!isOff(status)) await this.seats.take(tx, batch.phone, parts, cover);
+  private async take(
+    batch: Batch,
+    parts: readonly Part[],
+    cover: readonly SideKey[],
+  ): Promise<void> {
+    const { ctx, fixtureId, phone } = batch;
+    batch.shown = await ctx.db.$transaction(async (tx) => {
+      await lockFixture(tx, fixtureId);
+      const before = await publicVerificationOf(tx, fixtureId);
+      const { status } = await this.fixtureOf(tx, fixtureId);
+      if (!isOff(status)) await this.seats.take(tx, phone, parts, cover);
+      return (await publicVerificationOf(tx, fixtureId)) !== before;
     });
   }
 
@@ -275,6 +295,7 @@ export class SyncService {
     }
     batch.applied.add(op.opId);
     batch.news.push(...applied.news);
+    batch.shown ||= applied.shown;
     await enqueueBumped(this.queue, batch.ctx.orgId, applied.bumped);
     return { opId: op.opId, outcome: 'applied' };
   }
@@ -303,6 +324,7 @@ export class SyncService {
       if ([...heldIn(status), ...batch.behind].includes(op.kind)) throw new Held();
       const claim = await this.seats.check(tx, batch.phone, await this.needOf(tx, batch, op));
       await this.checkKind(tx, batch, op, claim);
+      const verified = await publicVerificationOf(tx, fixtureId);
       const replaced =
         op.kind === 'event' && op.replaces
           ? await this.assertReplaceable(tx, batch, op.replaces)
@@ -325,7 +347,9 @@ export class SyncService {
       await tx.scoringOp.create({
         data: { organisationId: ctx.orgId, fixtureId, opId: op.opId, kind: op.kind },
       });
-      return { bumped, news };
+      const shown =
+        PUBLIC_KINDS.includes(op.kind) || (await publicVerificationOf(tx, fixtureId)) !== verified;
+      return { bumped, news, shown };
     });
   }
 
