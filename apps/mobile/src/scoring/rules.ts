@@ -60,6 +60,20 @@ export function clockOfMinute(
   return null;
 }
 
+/** The same for a minute that somebody typed; null when it was not played. */
+export function clockOfPlayed(
+  def: SportDefinition,
+  clock: ClockState,
+  minute: string,
+  added: string,
+): { period: number; clockMs: number } | null {
+  // A match that was scored on the web has no clock to compare with.
+  const last = clock.period || def.periods.count;
+  const at = clockOfMinute(def, Number(minute), Number(added), last);
+  if (!at || at.period < clock.period || clock.period === 0) return at;
+  return at.clockMs <= clockAt(def, clock, Date.now()).clockMs ? at : null;
+}
+
 export interface Player {
   playerId: string;
   /** Empty when the phone does not know it. */
@@ -145,16 +159,16 @@ export const engineEvents = (events: readonly LocalEvent[]): MatchEventInput[] =
     clockMs: e.clockMs,
   }));
 
-/** Who was on, and where, at a moment of the match, leaving out one event. */
+/** Who was on, and where, at a moment of the match. `except`: without this event. */
 export function fieldAt(
   def: SportDefinition,
   match: LocalMatch,
   at: { period: number; clockMs: number },
-  except: LocalEvent,
+  except?: LocalEvent,
 ): LocalMatch['onField'] {
   const before = match.timeline.filter(
     (e) =>
-      e.seq !== except.seq &&
+      e.seq !== except?.seq &&
       (e.period < at.period || (e.period === at.period && e.clockMs <= at.clockMs)),
   );
   return onField(def, { lineups: engineLineups(match), events: engineEvents(before) });
@@ -179,7 +193,7 @@ export function eventInTheWay(def: SportDefinition, match: LocalMatch): LocalEve
   return match.timeline.find((_, i, all) => fails(all.slice(0, i + 1))) ?? null;
 }
 
-const refOf = ({ opId, eventId }: LocalEvent): EventRef =>
+export const refOf = ({ opId, eventId }: LocalEvent): EventRef =>
   opId !== null ? { eventOpId: opId } : { eventId: eventId ?? undefined };
 
 const voidOf = (event: LocalEvent): NewOp => ({ kind: 'void', ...refOf(event) });

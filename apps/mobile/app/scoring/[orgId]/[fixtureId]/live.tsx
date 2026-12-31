@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useI18n } from '@/i18n';
 import { ActionPad } from '@/scoring/ActionPad';
 import { ClockControls, ClockFace } from '@/scoring/ClockBar';
+import { newsOf } from '@/scoring/flags';
 import { LastAction } from '@/scoring/LastAction';
 import { matchScreen } from '@/scoring/MatchGate';
 import { CLOSED, ClosedNotice, MatchNotices, useNotices } from '@/scoring/MatchNotices';
@@ -313,7 +314,7 @@ function useAnnouncements(view: MatchView, words: Words, notices: string[]): voi
   const { score, event, team } = words;
   const { t } = useI18n();
   const before = useRef({ score, undone, notices });
-  /** The actions that this page has shown. */
+  /** The actions and flags that this page has shown. */
   const known = useRef<Set<string | null> | null>(null);
   useEffect(() => {
     const last = before.current;
@@ -323,7 +324,11 @@ function useAnnouncements(view: MatchView, words: Words, notices: string[]): voi
     const idOf = (e: LocalEvent) => e.opId ?? e.eventId;
     // What another phone logged. This one's scorer knows what they did.
     const theirs = seen ? match.timeline.filter((e) => !e.mine && !seen.has(idOf(e))) : [];
+    // And what the other team says about the entries here.
+    const said = [...newsOf(t, words, view)];
+    const flags = seen ? said.flatMap(([id, what]) => (seen.has(id) ? [] : [what])) : [];
     for (const e of match.timeline) known.current.add(idOf(e));
+    for (const [id] of said) known.current.add(id);
     const [one] = theirs;
     const entries =
       one && theirs.length > MANY
@@ -331,11 +336,12 @@ function useAnnouncements(view: MatchView, words: Words, notices: string[]): voi
         : theirs.map((e) => t('mobile.live.actionFor', { team: team(e.side), action: event(e) }));
     const news = [
       ...entries,
+      ...flags,
       undone && undone !== last.undone && t('mobile.live.undone', { action: event(undone) }),
       score !== last.score && score,
       // Android reads a new banner out by itself.
       ...(Platform.OS === 'ios' ? notices.filter((text) => !last.notices.includes(text)) : []),
     ].filter(Boolean);
     if (news.length > 0) AccessibilityInfo.announceForAccessibility(news.join('. '));
-  }, [score, undone, notices, event, team, match, t]);
+  }, [score, undone, notices, event, team, match, t, words, view]);
 }
