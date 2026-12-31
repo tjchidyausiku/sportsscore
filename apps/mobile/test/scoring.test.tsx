@@ -1021,16 +1021,22 @@ describe('another phone', () => {
     await start();
     server.give('Farai Dube', 'home', 'away');
     await goal();
-    expect(screen.getByText(/^Farai Dube is now scoring this match/)).toBeOnTheScreen();
-    // Scoring goes on here.
-    await goal('CAPS: Goal', /^4 Sibanda/);
-    expect(score('Dynamos 1, CAPS 1')).toBeOnTheScreen();
-    await press('Take over');
+    expect(
+      screen.getByText(/^Farai Dube now records Dynamos on another phone\. 1 entry on this phone/),
+    ).toBeOnTheScreen();
+    // The question about its assist says so too, and does not ask to log it again.
+    expect(screen.getByText(/^Another phone records this team now/)).toBeOnTheScreen();
+    await press('Close');
+    // The two of them would count it twice.
+    expect(score('Dynamos 0, CAPS 0')).toBeOnTheScreen();
+    await fireEvent.press(screen.getAllByRole('button', { name: 'Take back' })[0] as Node);
+    await advance(READ_MS);
     expect(screen.getByText('Take over from Farai Dube?')).toBeOnTheScreen();
     expect(asked()).toEqual([]);
     await press('Yes, take over');
     expect(asked()).toEqual(['home', 'away']);
-    expect(screen.queryByText(/is now scoring/)).toBeNull();
+    expect(screen.queryByText(/now records/)).toBeNull();
+    expect(score('Dynamos 1, CAPS 0')).toBeOnTheScreen();
     expect(screen.getByText('Up to date')).toBeOnTheScreen();
     await goal();
     expect(asked()).toHaveLength(2);
@@ -1041,7 +1047,7 @@ describe('another phone', () => {
     await start();
     server.give('Farai Dube', 'home');
     await goal();
-    await press('Take over');
+    await press('Take back');
     network.down = true;
     await press('Yes, take over');
     expect(alerts()[0]).toMatch(/^That did not work/);
@@ -1049,7 +1055,7 @@ describe('another phone', () => {
     network.down = false;
     await advance(15_000);
     expect(network.sent(SYNC).at(-1)?.body).not.toHaveProperty('take');
-    expect(screen.getByText(/^Farai Dube is now scoring/)).toBeOnTheScreen();
+    expect(screen.getByText(/^Farai Dube now records Dynamos/)).toBeOnTheScreen();
   });
 });
 
@@ -1058,8 +1064,8 @@ it('a take-over that was cancelled while it was tried says nothing later', async
   await start();
   server.give('Farai Dube', 'home');
   await goal();
-  await press('Take over');
-  expect(screen.getByText(/changes of the clock/)).toBeOnTheScreen();
+  await press('Take back');
+  expect(screen.getByText(/what both of you logged counts twice/)).toBeOnTheScreen();
   let answer = () => {};
   network.on(
     SYNC,
@@ -1072,7 +1078,7 @@ it('a take-over that was cancelled while it was tried says nothing later', async
   await press('Cancel');
   await act(async () => answer());
   await advance(20);
-  await press('Take over');
+  await press('Take back');
   expect(screen.queryByText(/^That did not work/)).toBeNull();
 });
 
@@ -1150,7 +1156,7 @@ describe('two users of one phone', () => {
     expect(score('Dynamos 1, CAPS 0')).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: /^Undo/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Edit/ })).toBeNull();
-    expect(network.sent(SYNC)).toEqual([]);
+    for (const { body } of network.sent(SYNC)) expect(body).toMatchObject({ ops: [] });
   });
 
   it('what was refused of another user is not shown', async () => {
@@ -1219,12 +1225,12 @@ describe('a match that is over or off', () => {
     expect(screen.queryByRole('button', { name: 'Start the match' })).toBeNull();
   });
 
-  it('a team manager sets lineups, but does not score', async () => {
+  it('of two other teams, a team manager records nothing', async () => {
     serve({ orgs: [org('o1', 'Harare League', ['TEAM_MANAGER'])], fixtures: [FOOTBALL] });
-    football(running());
-    await start('');
-    expect(screen.queryByRole('button', { name: 'Score this match' })).toBeNull();
-    expect(screen.getByText(/^You can set the lineups/)).toBeOnTheScreen();
+    football(running()).pack.mySides = [];
+    await start('', FOOTBALL, null);
+    expect(screen.queryByRole('button', { name: /Score this match|Record|teams/ })).toBeNull();
+    expect(screen.getByText(/^You can't record this match/)).toBeOnTheScreen();
     expect(button(/^Lineups/)).toBeOnTheScreen();
   });
 
@@ -1248,6 +1254,8 @@ function before(node: Node): string {
     const { numberOfLines } = part.props as { numberOfLines?: number };
     const { height, ...style } = flat(part);
     if (height !== undefined) return { height };
+    // A button that stops working gets paler, and stays where it is.
+    delete style.opacity;
     return {
       type: part.type,
       style,
@@ -1307,6 +1315,10 @@ describe.each([1, 2])('what arrives by itself, with text %i times its size', (fo
     const server = football(running());
     await start();
     const normal = network.routes.get(SYNC) as never;
+    // So the clock is this phone's, and stays here when the team is taken.
+    await press('Pause');
+    await advance(200);
+    await press('Continue');
     await goal();
     const at = places();
     const shows = (text: RegExp) => {
@@ -1323,10 +1335,10 @@ describe.each([1, 2])('what arrives by itself, with text %i times its size', (fo
     network.on(SYNC, normal);
     server.give('Farai Dube', 'home');
     await advance(30_000);
-    shows(/^Farai Dube is now scoring this match/);
-    expect(inPage(button('Take over'))).toBe(false);
+    shows(/^Farai Dube now records Dynamos/);
+    expect(inPage(button('Take back'))).toBe(false);
     disk.broken = /INSERT INTO ops/;
-    await goal();
+    await goal('CAPS: Goal', /^4 Sibanda/);
     await press('Cancel');
     shows(/^This phone could not save that/);
   });

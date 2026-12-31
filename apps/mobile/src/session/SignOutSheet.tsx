@@ -12,7 +12,7 @@ function failureKey(blocked: SyncOutcome | null): string {
   if (blocked === 'held') return 'mobile.signOut.failed.held';
   if (blocked !== null && typeof blocked === 'object') {
     return blocked.taken.length > 0
-      ? 'mobile.signOut.failed.takenOver'
+      ? 'mobile.signOut.failed.taken'
       : 'mobile.signOut.failed.forbidden';
   }
   return 'errors.unknown';

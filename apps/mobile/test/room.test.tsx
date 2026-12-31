@@ -212,24 +212,24 @@ describe('the live page', () => {
     expect(heightOf(footer, fontScale)).toBeCloseTo(footerHeight(plan, of));
   });
 
-  it('on a small phone shows one row for the notices, which opens them with "Take over"', async () => {
+  it('on a small phone shows one row for the notices, which opens them with "Take back"', async () => {
     screenOf(320, 568);
     const server = football(running());
     await start();
     await taken(server);
     await lay('between', 185);
     await needs(196);
-    expect(screen.queryByRole('button', { name: 'Take over' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Take back' })).toBeNull();
     expect(flat(box()).height).toBe(48);
     // A screen reader gets all of it.
-    await press(/^Farai Dube is now scoring this match.*not sent\.$/);
-    await press('Take over');
+    await press(/^Farai Dube now records Dynamos.*doesn't count\.$/);
+    await press('Take back');
     expect(screen.getByText('Take over from Farai Dube?')).toBeOnTheScreen();
     await press('Cancel');
     expect(screen.queryByText('Take over from Farai Dube?')).toBeNull();
     // With room, for example after the phone was turned back, they are there in full.
     await lay('between', 500);
-    expect(button('Take over')).toBeOnTheScreen();
+    expect(button('Take back')).toBeOnTheScreen();
   });
 
   it('a question stays open when another notice changes how they are shown', async () => {
@@ -239,8 +239,9 @@ describe('the live page', () => {
     await taken(server);
     await lay('between', 460);
     await needs(196);
-    await press('Take over');
-    await act(async () => network.change({ isConnected: false }));
+    await press('Take back');
+    server.give('Tendai', 'away');
+    await advance(12_500);
     await needs(364);
     expect(flat(box()).height).toBe(48);
     expect(screen.getByText('+1')).toBeOnTheScreen();

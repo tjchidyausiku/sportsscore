@@ -14,7 +14,7 @@ import {
   otherSide,
   partners,
   playersOf,
-  SIDES,
+  takesActions,
   type Moment,
   type Side,
 } from './rules';
@@ -38,11 +38,18 @@ const STACKED = { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' } as const;
 const BESIDE = { flexGrow: 1, flexShrink: 1, flexBasis: 0 } as const;
 
 /**
- * A button for every action of the sport and each team, and the questions that follow. The
- * time of an action is that of its first tap.
+ * A button for every action of the sport and each team that is recorded here, and the questions
+ * that follow. The time of an action is that of its first tap. One team has the whole width, two
+ * buttons to a row. A team that another phone takes meanwhile keeps its place: its buttons only
+ * stop working.
  */
-export function ActionPad(props: { view: MatchView; words: Words; stacked: boolean }) {
-  const { view, words, stacked } = props;
+export function ActionPad(props: {
+  view: MatchView;
+  words: Words;
+  stacked: boolean;
+  sides: readonly Side[];
+}) {
+  const { view, words, stacked, sides } = props;
   const { match, pack, def, act } = view;
   const { t } = useI18n();
   const router = useRouter();
@@ -52,6 +59,16 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
   const once = useOnce();
   const clearing = useSignOffGuard(view, words);
   const started = match.clock.period > 0;
+  /**
+   * Why nothing can be logged yet. Another phone may start the match, so the place of the words
+   * stays when they have gone.
+   */
+  const [waiting] = useState(() =>
+    started ? null : t(view.seat.clock ? 'mobile.live.startFirst' : 'mobile.live.waitForStart'),
+  );
+  const perRow = sides.length === 1 && !stacked ? 2 : 1;
+  const rows: ActionType[][] = [];
+  for (let i = 0; i < def.actions.length; i += perRow) rows.push(def.actions.slice(i, i + perRow));
 
   const close = () => {
     setFlow(null);
@@ -194,9 +211,31 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
     );
   }
 
+  const button = (action: ActionType, side: Side) => (
+    <Button
+      compact
+      kind={action.effects.score || action.effects.opponentScore ? 'primary' : 'secondary'}
+      label={words.action(action.key)}
+      accessibilityLabel={t('mobile.live.actionFor', {
+        team: words.team(side),
+        action: words.action(action.key),
+      })}
+      disabled={!started || !takesActions(view.closure) || !view.seat.records(side)}
+      onPress={() => press(action, side)}
+    />
+  );
   return (
     <View style={{ gap: 12 }}>
-      {!started && <Text muted>{t('mobile.live.startFirst')}</Text>}
+      {waiting !== null && (
+        <Text
+          muted
+          accessibilityElementsHidden={started}
+          importantForAccessibility={started ? 'no-hide-descendants' : 'auto'}
+          style={{ opacity: started ? 0 : 1 }}
+        >
+          {waiting}
+        </Text>
+      )}
       {/* The page itself says when the phone could not save. */}
       {failed && !flow && !view.unsaved && <Banner tone="error" text={failed.text} />}
       {/* A key for each layout, so that the views are made anew. React Native keeps what Yoga
@@ -207,7 +246,7 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
         testID="teams"
         style={{ flexDirection: stacked ? 'column' : 'row', gap: 12 }}
       >
-        {SIDES.map((side) => (
+        {sides.map((side) => (
           <View key={side} style={[{ gap: 8 }, stacked ? STACKED : BESIDE]}>
             {/* On one line when beside the other: both columns of buttons start at one height. */}
             <Text
@@ -218,21 +257,20 @@ export function ActionPad(props: { view: MatchView; words: Words; stacked: boole
             >
               {words.team(side)}
             </Text>
-            {def.actions.map((action) => (
-              <Button
-                key={action.key}
-                compact
-                kind={
-                  action.effects.score || action.effects.opponentScore ? 'primary' : 'secondary'
-                }
-                label={words.action(action.key)}
-                accessibilityLabel={t('mobile.live.actionFor', {
-                  team: words.team(side),
-                  action: words.action(action.key),
-                })}
-                disabled={!started}
-                onPress={() => press(action, side)}
-              />
+            {rows.map((actions) => (
+              <View
+                key={actions[0]?.key}
+                testID="actions"
+                style={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}
+              >
+                {actions.map((action) => (
+                  <View key={action.key} style={BESIDE}>
+                    {button(action, side)}
+                  </View>
+                ))}
+                {/* So that the last one is not wider than the others. */}
+                {actions.length < perRow && <View style={BESIDE} />}
+              </View>
             ))}
           </View>
         ))}

@@ -83,8 +83,8 @@ name: score-offline
     visible: Lineups, Msasa Rovers. 2 starting, 1 on the bench.*Kopje United. 2 starting.*
     timeout: 20000
 
-# With a connection: the start and the first goal.
-- tapOn: Score this match
+# With a connection: who is recorded, the start and the first goal.
+- tapOn: Both teams
 - extendedWaitUntil:
     visible: Start the match
     timeout: 20000

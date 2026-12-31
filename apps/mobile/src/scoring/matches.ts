@@ -1,5 +1,5 @@
 import { localParts } from '@ss/core';
-import { LINEUP_ROLES, type OrgWithRoles, type ScoringFixture, type ScoringState } from '@ss/sdk';
+import { SCORING_ROLES, type OrgWithRoles, type ScoringFixture, type ScoringState } from '@ss/sdk';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How far the list looks back and ahead. */
@@ -23,7 +23,7 @@ export interface MatchDay {
 /** The organisations whose matches the user may open. */
 export const scoringOrgs = (orgs: readonly OrgWithRoles[]): OrgWithRoles[] =>
   orgs.filter((org) =>
-    org.roles.some((role) => (LINEUP_ROLES as readonly string[]).includes(role)),
+    org.roles.some((role) => (SCORING_ROLES as readonly string[]).includes(role)),
   );
 
 /** `date` (YYYY-MM-DD) moved by a number of days. */

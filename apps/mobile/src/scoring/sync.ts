@@ -1,5 +1,5 @@
 import { syncMatch, type ScoringStore, type SyncOutcome } from '@ss/scoring';
-import { createApiClient, type MatchPart } from '@ss/sdk';
+import { ApiError, createApiClient, type MatchPart, type SideKey } from '@ss/sdk';
 import { limitedFetch, noAnswer } from '@/api/http';
 import type { Session } from '@/session/session';
 import { eachLimited } from './limited';
@@ -13,15 +13,30 @@ const SPREAD_MS = 3000;
 /** In whole milliseconds, as timers count: a fraction more would make one fire too early. */
 export const spread = (): number => Math.floor(Math.random() * SPREAD_MS);
 
+/** What became of asking whether a match has changed. The newer state is saved then. */
+export type Followed = 'heard' | 'unanswered' | 'forbidden';
+
 export interface ScoringSync {
+  readonly deviceId: string;
+  /**
+   * The matches in which something that the user did to the clock was dropped, because another
+   * phone runs it, until they were told. Also those that were not open then.
+   */
+  readonly clockLost: Set<string>;
+  /**
+   * Asks for the state of the match unless it is still at this revision. Rejects never: what
+   * the phone could not save comes with the next question.
+   */
+  follow(orgId: string, fixtureId: string, revision: number): Promise<Followed>;
   /**
    * Sends what the signed-in user logged for the match. `take`: only what they asked for.
+   * `join`: sides to get if nobody has them; see `syncMatch`.
    * Ends early, as `offline`, when `signal` does, and as `signedOut` when the user changes.
    * Rejects only when the phone's database fails.
    */
   sync(
     fixtureId: string,
-    options?: { take?: readonly MatchPart[]; signal?: AbortSignal },
+    options?: { take?: readonly MatchPart[]; join?: readonly SideKey[]; signal?: AbortSignal },
   ): Promise<SyncOutcome>;
   /**
    * Sends every match that has something to send, until one gets no answer: then the others
@@ -65,13 +80,31 @@ export function createScoringSync(deps: {
   const { session, baseUrl, deviceId } = deps;
   const userId = () => session.state().user?.id ?? null;
   const answered = new Set<() => void>();
+  const clockLost = new Set<string>();
   let busyUntil = 0;
+  const isBusy = (): void => {
+    busyUntil = Date.now() + BUSY_MS + spread();
+  };
 
   /** Signing out deletes the squads. An answer that comes later must not bring them back. */
   const store: ScoringStore = {
     ...deps.store,
     savePack: async (user, ...rest) => {
-      if (userId() === user) await deps.store.savePack(user, ...rest);
+      if (userId() !== user) return;
+      const [, pack] = rest;
+      const { id } = pack.fixture;
+      const before = await deps.store.pack(id, user);
+      const chosen = await deps.store.sides(user, id);
+      await deps.store.savePack(user, ...rest);
+      // Whoever lost a team does not become its stand-in without having chosen to.
+      const lost = (side: SideKey) =>
+        before?.mySides.includes(side) && !pack.mySides.includes(side);
+      if (!chosen?.some(lost)) return;
+      await deps.store.setSides(
+        user,
+        id,
+        chosen.filter((side) => !lost(side)),
+      );
     },
     settle: async (...args) => {
       await deps.store.settle(...args);
@@ -85,12 +118,13 @@ export function createScoringSync(deps: {
   session.subscribe(() => {
     if (userId() === user) return;
     user = userId();
+    clockLost.clear();
     for (const end of attempts) end('signedOut');
   });
 
   async function sync(
     fixtureId: string,
-    { take = [], signal }: { take?: readonly MatchPart[]; signal?: AbortSignal } = {},
+    { take = [], join = [], signal }: Parameters<ScoringSync['sync']>[1] = {},
   ): Promise<SyncOutcome> {
     const user = userId();
     if (user === null) return 'signedOut';
@@ -110,7 +144,7 @@ export function createScoringSync(deps: {
           getAccessToken: () => token,
           fetch: async (...request) => {
             const answer = await ask(...request);
-            if (answer.status === 429) busyUntil = Date.now() + BUSY_MS + spread();
+            if (answer.status === 429) isBusy();
             return answer;
           },
         }),
@@ -118,6 +152,7 @@ export function createScoringSync(deps: {
         fixtureId,
         userId: user,
         take,
+        join,
         now: Date.now,
       });
     /** Null when it is no longer this user who is signed in. */
@@ -156,7 +191,9 @@ export function createScoringSync(deps: {
     attempts.add(end);
     try {
       if (signal?.aborted) return 'offline';
-      return await Promise.race([ended, run()]);
+      const outcome = await Promise.race([ended, run()]);
+      if (typeof outcome === 'object' && outcome.taken.includes('clock')) clockLost.add(fixtureId);
+      return outcome;
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', stop);
@@ -212,7 +249,30 @@ export function createScoringSync(deps: {
   }
 
   return {
+    deviceId,
+    clockLost,
     sync,
+
+    async follow(orgId, fixtureId, revision) {
+      const user = userId();
+      try {
+        // First, so that the times are those of the request alone.
+        await session.accessToken();
+        const sentAt = Date.now();
+        const answer = await session.api.scoring.state(orgId, fixtureId, revision);
+        const receivedAt = Date.now();
+        // The sign-in page of a public network also arrives as a success.
+        if (answer?.state === undefined || user === null || userId() !== user) return 'unanswered';
+        if (answer.state) {
+          await deps.store.settle(fixtureId, [], answer.state, { sentAt, receivedAt });
+        }
+        return 'heard';
+      } catch (err) {
+        const status = err instanceof ApiError ? err.status : null;
+        if (status === 429) isBusy();
+        return status === 403 || status === 404 ? 'forbidden' : 'unanswered';
+      }
+    },
 
     async syncAll(signal) {
       const user = userId();

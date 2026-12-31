@@ -218,12 +218,12 @@ describe('the score tab', () => {
     await open('/score');
     await screen.findByText(/Ngezi/);
     await press(/^Ngezi v Herentals/);
-    expect(await screen.findByRole('button', { name: 'Score this match' })).toBeOnTheScreen();
+    expect(await screen.findByRole('button', { name: 'Both teams' })).toBeOnTheScreen();
     await screen.unmount();
 
     network.down = true;
     await renderRouter('./app', { initialUrl: `/scoring/o1/${LATER.id}` });
-    expect(await screen.findByRole('button', { name: 'Score this match' })).toBeOnTheScreen();
+    expect(await screen.findByRole('button', { name: 'Both teams' })).toBeOnTheScreen();
   });
 
   it('says so when a match was never opened and there is no connection', async () => {

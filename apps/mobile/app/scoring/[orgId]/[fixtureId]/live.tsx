@@ -1,3 +1,4 @@
+import type { LocalEvent } from '@ss/scoring';
 import { useKeepAwake } from 'expo-keep-awake';
 import { HeaderHeightContext } from 'expo-router/react-navigation';
 import { useContext, useEffect, useRef, useState } from 'react';
@@ -8,28 +9,50 @@ import { ActionPad } from '@/scoring/ActionPad';
 import { ClockControls, ClockFace } from '@/scoring/ClockBar';
 import { LastAction } from '@/scoring/LastAction';
 import { matchScreen } from '@/scoring/MatchGate';
-import { ClosedNotice, useNotices } from '@/scoring/MatchNotices';
+import { CLOSED, ClosedNotice, MatchNotices, useNotices } from '@/scoring/MatchNotices';
 import { NoticeArea } from '@/scoring/NoticeArea';
 import { noticeLimit, pageEnd, planOf, spaceOf, type Plan } from '@/scoring/room';
 import { SIDES, takesActions, type Side } from '@/scoring/rules';
+import { RunClock } from '@/scoring/RunClock';
+import { SideChooser } from '@/scoring/SideChooser';
 import { SyncBadge } from '@/scoring/SyncBadge';
 import { TimelineList } from '@/scoring/TimelineList';
 import { useMatch, type MatchView } from '@/scoring/useMatch';
+import { OtherPhone, useQuiet } from '@/scoring/useOtherPhone';
 import { useWords, type Words } from '@/scoring/words';
 import { GAP, usePalette } from '@/theme';
 import { Screen, Text } from '@/ui';
 
 export default matchScreen(Live);
 
+/** More new actions than this at once are only counted. */
+const MANY = 3;
+
+function Live({ fixtureId }: { fixtureId: string }) {
+  const view = useMatch(fixtureId);
+  const words = useWords(view);
+  const { sides } = view.seat;
+  // From then on the page stays, whatever another phone takes.
+  const [begun, setBegun] = useState(false);
+  if (!begun && (sides !== null || view.closure === 'role')) setBegun(true);
+  if (begun) return <Recording view={view} words={words} />;
+  return (
+    <Screen>
+      <SyncBadge view={view} words={words} />
+      <MatchNotices view={view} />
+      <SideChooser view={view} onChosen={() => {}} />
+    </Screen>
+  );
+}
+
 /**
  * What the scorer uses during the match. Clock and score stay, the rest scrolls. What arrives by
  * itself never moves a button, or a tap would land on another one: the state of sending has a
- * line of a set height, and the notices stand below the part that scrolls.
+ * line of a set height, the notices stand below the part that scrolls, and what another phone
+ * takes or ends keeps its place.
  */
-function Live({ fixtureId }: { fixtureId: string }) {
+function Recording({ view, words }: { view: MatchView; words: Words }) {
   const { t } = useI18n();
-  const view = useMatch(fixtureId);
-  const words = useWords(view);
   const c = usePalette();
   const { bottom } = useSafeAreaInsets();
   const { height, width, fontScale } = useWindowDimensions();
@@ -39,8 +62,23 @@ function Live({ fixtureId }: { fixtureId: string }) {
   const layout = [height, width, fontScale].join(' ');
   useKeepAwake();
 
-  const { closure, unsaved } = view;
+  const { unsaved, record, seat, match } = view;
+  useEffect(() => record(), [record]);
+  /** As the page was opened. A match that is closed may open again; then it needs its buttons. */
+  const [opened, setOpened] = useState({ closure: view.closure, sides: seat.sides ?? [] });
+  if (opened.closure !== null && opened.closure !== view.closure) {
+    setOpened({ ...opened, closure: view.closure });
+  }
+  const { closure } = opened;
   const notices = useNotices(view);
+  const quiet = useQuiet(view);
+  if (view.closure !== null && closure === null && !seat.denied) {
+    notices.unshift({ key: 'closed', tone: 'warning', text: t(CLOSED[view.closure]) });
+  }
+  const isOver = match.status !== 'SCHEDULED' && match.status !== 'LIVE';
+  if (quiet && !isOver && !seat.clock && !seat.alone && !seat.denied) {
+    notices.push({ key: 'quiet', tone: 'info', text: t('mobile.clock.quiet') });
+  }
   if (unsaved) {
     notices.unshift({ key: 'unsaved', tone: 'error', text: t('mobile.live.unsaved') });
   }
@@ -68,7 +106,9 @@ function Live({ fixtureId }: { fixtureId: string }) {
 
   // A match that is over is corrected in its timeline, where no stray tap changes it.
   const undoable = closure === null;
-  const footer = plan.footer && undoable && (view.last !== null || view.undone !== null);
+  const [acted, setActed] = useState(false);
+  if (!acted && (view.last !== null || view.undone !== null)) setActed(true);
+  const footer = plan.footer && undoable && acted;
   const header = <Header view={view} words={words} plan={plan} />;
   return (
     <Screen scroll={false}>
@@ -92,10 +132,13 @@ function Live({ fixtureId }: { fixtureId: string }) {
           keyboardShouldPersistTaps="handled"
         >
           {plan.header === 'page' && header}
-          <ClosedNotice view={view} />
-          {closure === null && <ClockControls view={view} words={words} />}
+          {closure !== null && <ClosedNotice view={view} />}
+          <OtherPhone view={view} />
+          {closure === null && (
+            <ClockZone view={view} words={words} quiet={quiet} layout={layout} />
+          )}
           {takesActions(closure) && (closure === null || view.match.clock.period > 0) && (
-            <ActionPad view={view} words={words} stacked={plan.stacked} />
+            <ActionPad view={view} words={words} stacked={plan.stacked} sides={opened.sides} />
           )}
           {!plan.footer && undoable && <LastAction view={view} words={words} />}
           <TimelineList view={view} words={words} />
@@ -125,6 +168,37 @@ function Live({ fixtureId }: { fixtureId: string }) {
         />
       )}
     </Screen>
+  );
+}
+
+/**
+ * The buttons of the clock, or the one that brings them here. Another phone may take the clock or
+ * end the match at any time: what is below then stays where it is.
+ */
+function ClockZone(props: { view: MatchView; words: Words; quiet: boolean; layout: string }) {
+  const { view, words, quiet, layout } = props;
+  const { seat, closure } = view;
+  const shows = closure !== null ? 'nothing' : seat.clock ? 'controls' : 'here';
+  /** How high it is, and how high it has to stay. In another layout both are new. */
+  const [zone, setZone] = useState({ layout, shows, height: 0, least: 0 });
+  if (zone.layout !== layout) setZone({ layout, shows, height: 0, least: 0 });
+  else if (zone.shows !== shows) {
+    // The scorer has the controls after a tap of their own.
+    const least = shows === 'controls' ? 0 : Math.max(zone.least, zone.height);
+    setZone({ ...zone, shows, least });
+  }
+  return (
+    <View
+      testID="clockZone"
+      style={{ minHeight: zone.least }}
+      onLayout={({ nativeEvent }) => {
+        const { height } = nativeEvent.layout;
+        setZone((now) => (now.layout === layout ? { ...now, height } : now));
+      }}
+    >
+      {shows === 'controls' && <ClockControls view={view} words={words} />}
+      {shows === 'here' && <RunClock view={view} words={words} quiet={quiet} />}
+    </View>
   );
 }
 
@@ -234,18 +308,34 @@ function Header(props: { view: MatchView; words: Words; plan: Plan }) {
 }
 
 /** Reads out what changed for somebody who cannot see the screen, or is not looking at it. */
-function useAnnouncements({ undone }: MatchView, { score, event }: Words, notices: string[]): void {
+function useAnnouncements(view: MatchView, words: Words, notices: string[]): void {
+  const { undone, match } = view;
+  const { score, event, team } = words;
   const { t } = useI18n();
   const before = useRef({ score, undone, notices });
+  /** The actions that this page has shown. */
+  const known = useRef<Set<string | null> | null>(null);
   useEffect(() => {
     const last = before.current;
     before.current = { score, undone, notices };
+    const seen = known.current;
+    known.current ??= new Set();
+    const idOf = (e: LocalEvent) => e.opId ?? e.eventId;
+    // What another phone logged. This one's scorer knows what they did.
+    const theirs = seen ? match.timeline.filter((e) => !e.mine && !seen.has(idOf(e))) : [];
+    for (const e of match.timeline) known.current.add(idOf(e));
+    const [one] = theirs;
+    const entries =
+      one && theirs.length > MANY
+        ? [t('mobile.live.newEntries', { team: team(one.side), count: theirs.length })]
+        : theirs.map((e) => t('mobile.live.actionFor', { team: team(e.side), action: event(e) }));
     const news = [
+      ...entries,
       undone && undone !== last.undone && t('mobile.live.undone', { action: event(undone) }),
       score !== last.score && score,
       // Android reads a new banner out by itself.
       ...(Platform.OS === 'ios' ? notices.filter((text) => !last.notices.includes(text)) : []),
     ].filter(Boolean);
     if (news.length > 0) AccessibilityInfo.announceForAccessibility(news.join('. '));
-  }, [score, undone, notices, event, t]);
+  }, [score, undone, notices, event, team, match, t]);
 }

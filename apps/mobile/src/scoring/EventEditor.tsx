@@ -42,7 +42,8 @@ export function EventEditor(props: EventEditorProps) {
 /** The same, for a panel that is open already. */
 export function EventCorrection(props: EventEditorProps) {
   const event = findEvent(props.view.match, props.event);
-  return event ? <Correcting {...props} event={event} /> : <EventGone onClose={props.onClose} />;
+  if (event?.mine) return <Correcting {...props} event={event} />;
+  return <EventGone taken={props.view.seat.isTheirs(props.event)} onClose={props.onClose} />;
 }
 
 function Correcting(props: EventEditorProps) {

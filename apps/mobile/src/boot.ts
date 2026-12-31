@@ -5,7 +5,7 @@ import { apiUrl, projectId } from './config';
 import { openKeyValue, type KeyValue } from './db/key-value';
 import { openFan, type Fan } from './fan/fan';
 import type { LanguageChoice } from './i18n';
-import { createOpenMatches, mayScoreIn, type OpenMatches } from './scoring/openMatch';
+import { createOpenMatches, type OpenMatches } from './scoring/openMatch';
 import { openPhoneId } from './scoring/phoneId';
 import { deletePictures } from './scoring/pictures';
 import { createSender, type Sender } from './scoring/sender';
@@ -41,11 +41,7 @@ export async function boot(): Promise<Booted> {
   const session = createSession({ store, kv, baseUrl });
   await session.restore();
   const scoring = createScoringSync({ session, store, baseUrl, deviceId });
-  const openMatches = createOpenMatches({
-    store,
-    scoring,
-    mayScore: (orgId) => mayScoreIn(session.state().orgs, orgId),
-  });
+  const openMatches = createOpenMatches({ store, scoring });
   return {
     store,
     kv,

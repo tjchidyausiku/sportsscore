@@ -553,11 +553,12 @@ describe('the report', () => {
     expect(shown).not.toMatch(/Not official/);
   });
 
-  it('someone who only sets lineups cannot finish again', async () => {
+  it('someone without a team in it cannot finish again', async () => {
     serve({ orgs: [org('o1', 'Harare League', ['TEAM_MANAGER'])], fixtures: [FOOTBALL] });
     const server = finished(false);
+    server.pack.mySides = [];
     log(server, 'goal', 'a4', 2, 85);
-    await start('/report');
+    await start('/report', FOOTBALL, null);
     expect(text(/Actions arrived later/)).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Finish again' })).toBeNull();
   });
@@ -688,7 +689,7 @@ describe('signing off', () => {
     expect(screen.getByLabelText('Name').props.value).toBe('Tariro');
   });
 
-  it('is not possible before the end, nor without the role for it', async () => {
+  it('is not possible before the end, nor without a team in the match', async () => {
     played();
     await start('/sign-off');
     expect(text(/^The match can be signed off once it is finished/)).toBeOnTheScreen();
@@ -696,8 +697,8 @@ describe('signing off', () => {
     await screen.unmount();
 
     serve({ orgs: [org('o1', 'Harare League', ['TEAM_MANAGER'])], fixtures: [FOOTBALL] });
-    finished();
-    await start('/sign-off');
+    finished().pack.mySides = [];
+    await start('/sign-off', FOOTBALL, null);
     expect(screen.queryByLabelText('Name')).toBeNull();
   });
 });
@@ -906,14 +907,14 @@ describe('after full time', () => {
     expect(kinds(server.applied)).toEqual(['void', 'void', 'finish']);
   });
 
-  it('someone who may not finish cannot change the lineups either', async () => {
-    serve({ orgs: [org('o1', 'Harare League', ['TEAM_MANAGER'])], fixtures: [FOOTBALL] });
+  it('a lineup brings no finish where another phone runs the clock', async () => {
     const server = finished(false);
+    server.applied.length = 0;
+    server.give('Tendai', 'clock');
     await start('/lineups');
     await press(/Phiri.*On the bench/);
     await press('Save lineups');
-    expect(alerts().join()).toMatch(/^Nothing was changed/);
-    expect(server.applied).toEqual([]);
+    expect(kinds(server.applied)).toEqual(['lineup']);
   });
 
   it('a correction of a typed result brings no finish', async () => {

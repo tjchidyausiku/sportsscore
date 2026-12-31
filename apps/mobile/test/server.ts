@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   EventRef,
   MatchPart,
@@ -12,7 +13,9 @@ import type {
   SideKey,
   SyncInput,
   SyncOpResult,
+  SyncResult,
 } from '@ss/sdk';
+import type { NewOp } from '@ss/scoring';
 import { liveScore } from '@ss/sport-engine';
 import { SPORTS } from '@ss/sports';
 import { network, secure } from './fakes';
@@ -118,6 +121,9 @@ export function pack(of: ScoringFixture): ScoringPack {
   };
 }
 
+/** Where a phone asks whether the match has changed. */
+export const STATE = 'GET /orgs/*/scoring/fixtures/*/state';
+
 /** Answers everything the app asks for a scorer of `ORG`. */
 export function serve({ orgs = [ORG], fixtures = [] as ScoringFixture[], me = ME } = {}): void {
   network.on('POST /auth/login', () => ({ status: 200, body: { user: me, ...pair('refresh-1') } }));
@@ -131,6 +137,11 @@ export function serve({ orgs = [ORG], fixtures = [] as ScoringFixture[], me = ME
     return found
       ? { status: 200, body: pack(found) }
       : { status: 404, body: { message: 'fixtures.notFound' } };
+  });
+  network.on(STATE, (request) => {
+    const found = fixtures.find((f) => request.path.includes(`/${f.id}/`));
+    const asked = new URLSearchParams(request.path.split('?')[1]).get('revision');
+    return { status: 200, body: { state: found && asked !== '0' ? pack(found).state : null } };
   });
   network.on('POST /orgs/*/scoring/fixtures/*/sync', (request) => {
     const { ops } = request.body as { ops: { opId: string }[] };
@@ -170,6 +181,9 @@ type Entry = ScoringPack['state']['lineups']['home'][number];
 /** `[number, name, position]`, the starters first. Ids are the side and the number: `h9`. */
 export type TeamSheet = { starters: Person[]; bench: Person[] };
 type Person = [number, string, string?];
+
+/** Somebody who records, with their sides as in a pack. */
+type Who = { name: string; mySides: SideKey[]; teamSides: SideKey[] };
 
 /**
  * A server that keeps one match, as the real one does: it applies operations once, in order,
@@ -211,15 +225,14 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
   const ours = new Set<string>();
   /** What was refused for good, and why. */
   const rejected = new Map<string, string>();
-  function claim(part: MatchPart, deviceId: string, name: string): void {
+  function claim(part: MatchPart, deviceId: string, { name, mySides, teamSides }: Who): void {
     if (part === 'clock') {
       state.clockPhone = { deviceId, name };
       return;
     }
-    const isTeam = deviceId !== 'other' && start.teamSides.includes(part);
-    const kind: Seat['kind'] = isTeam
+    const kind: Seat['kind'] = teamSides.includes(part)
       ? 'team'
-      : deviceId === 'other' || start.mySides.includes(part)
+      : mySides.includes(part)
         ? 'neutral'
         : 'covering';
     const seat: Seat = { side: part, deviceId, name, kind, doneAt: null };
@@ -235,9 +248,21 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     refuse: (_: ScoringOp): string | null => null,
     /** Another phone takes these. */
     give(name: string, ...parts: MatchPart[]): void {
-      for (const part of parts) claim(part, 'other', name);
+      const who = { name, mySides: ['home', 'away'], teamSides: [] } satisfies Who;
+      for (const part of parts) claim(part, 'other', who);
       state.revision += 1;
     },
+    /** The phone of somebody else, who may record these sides. It sends as the app does. */
+    phoneOf(name: string, teamSides: SideKey[], deviceId = 'other') {
+      const who = { name, mySides: teamSides, teamSides };
+      return (ops: NewOp[], more: Pick<SyncInput, 'take' | 'cover'> = {}): SyncResult => {
+        const at = Date.now();
+        const sent = ops.map((op) => ({ at, ...op, opId: randomUUID() }) as ScoringOp);
+        return server.receive({ deviceId, sentAt: at, ops: sent, ...more }, who);
+      };
+    },
+    /** What the server does with a request of this person. */
+    receive: (input: SyncInput, who: Who): SyncResult => receive(input, who),
     /** An admin types the result on the website. */
     typeResult(homeScore: number, awayScore: number): void {
       Object.assign(state, { status: 'COMPLETED', resultSource: 'MANUAL', signOffs: [] });
@@ -331,7 +356,21 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
     state.status === 'ABANDONED'
       ? ending.includes(op.kind)
       : ['POSTPONED', 'CANCELLED'].includes(state.status) && op.kind !== 'lineup';
-  network.on('GET /orgs/*/scoring/fixtures/*', () => ({ status: 200, body: server.answer() }));
+  /** Of a side that the user neither may record nor covers, only whom the match names. */
+  const squadOf = (side: SideKey) => {
+    const seat = seatOf(side);
+    const covers = seat?.kind === 'covering' && seat.name === ME.displayName;
+    if (start.mySides.includes(side) || covers) return start.squads[side];
+    const named = new Set([
+      ...state.lineups[side].map((e) => e.playerId),
+      ...state.events.flatMap((e) => [e.playerId, e.secondaryPlayerId]),
+    ]);
+    return start.squads[side].filter((p) => named.has(p.playerId));
+  };
+  network.on('GET /orgs/*/scoring/fixtures/*', () => {
+    const squads = { home: squadOf('home'), away: squadOf('away') };
+    return { status: 200, body: { ...server.answer(), squads } };
+  });
   const seatOf = (side: SideKey) => state.seats.find((s) => s.side === side);
   /** The sides that an operation writes for. `before`: what came before it in the request. */
   function sidesOf(op: ScoringOp, before: ScoringOp[]): SideKey[] {
@@ -346,17 +385,22 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
   }
   type Refusal = Omit<SyncOpResult, 'opId'> & { part: MatchPart };
   /** Why this phone may not do it now: the right to the side comes before its seat. */
-  function refusalOf(op: ScoringOp, sides: SideKey[], deviceId: string): Refusal | null {
+  function refusalOf(
+    op: ScoringOp,
+    sides: SideKey[],
+    deviceId: string,
+    { mySides, teamSides }: Who,
+  ): Refusal | null {
     for (const part of sides) {
       const seat = seatOf(part);
       const covers = seat?.kind === 'covering' && seat.deviceId === deviceId;
-      if (!start.mySides.includes(part) && !covers) {
+      if (!mySides.includes(part) && !covers) {
         return { outcome: 'forbidden', part, error: 'scoring.teamForbidden' };
       }
     }
     for (const part of op.kind === 'lineup' ? [] : sides) {
       const seat = seatOf(part);
-      const isGivenBack = seat?.kind === 'covering' && start.teamSides.includes(part);
+      const isGivenBack = seat?.kind === 'covering' && teamSides.includes(part);
       if (seat && seat.deviceId !== deviceId && !isGivenBack) {
         return { outcome: 'taken', part, holderName: seat.name };
       }
@@ -367,13 +411,24 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       ? { outcome: 'taken', part: 'clock', holderName: clockPhone.name }
       : null;
   }
+  network.on(STATE, ({ path }) => {
+    const known = new URLSearchParams(path.split('?')[1]).get('revision');
+    const isSame = known === String(state.revision);
+    return { status: 200, body: { state: isSame ? null : server.answer().state } };
+  });
   network.on('POST /orgs/*/scoring/fixtures/*/sync', ({ body }) => {
-    const { ops, take = [], cover = [], deviceId } = body as SyncInput;
-    const mine = (part: MatchPart) => claim(part, deviceId, ME.displayName);
+    const { mySides, teamSides } = start;
+    const who = { name: ME.displayName, mySides, teamSides };
+    return { status: 200, body: receive(body as SyncInput, who) };
+  });
+  function receive({ ops, take = [], cover = [], deviceId }: SyncInput, who: Who): SyncResult {
+    const mine = (part: MatchPart) => claim(part, deviceId, who);
     if (!['POSTPONED', 'CANCELLED'].includes(state.status)) {
       const free = cover.filter((side) => !seatOf(side) && !take.includes(side));
       for (const part of [...take, ...free]) {
-        if (part !== 'clock' && !start.mySides.includes(part) && seatOf(part)) continue;
+        const seat = part === 'clock' ? undefined : seatOf(part);
+        const covers = seat?.kind === 'covering' && seat.deviceId === deviceId;
+        if (part !== 'clock' && !who.mySides.includes(part) && seat && !covers) continue;
         mine(part);
         state.revision += 1;
       }
@@ -393,7 +448,7 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
         .map((part) => parts.get(part))
         .find((r) => r && (op.kind !== 'lineup' || r.outcome === 'forbidden'));
       const refusal =
-        refused.get(refOf(op)?.eventOpId ?? '') ?? earlier ?? refusalOf(op, sides, deviceId);
+        refused.get(refOf(op)?.eventOpId ?? '') ?? earlier ?? refusalOf(op, sides, deviceId, who);
       if (refusal) {
         parts.set(refusal.part, refusal);
         refused.set(opId, refusal);
@@ -409,7 +464,7 @@ export function matchServer(of: ScoringFixture, home: TeamSheet, away: TeamSheet
       if (op.kind === 'event' || op.kind === 'void') sides.forEach(mine);
       return { opId, outcome: 'applied' };
     });
-    return { status: 200, body: { results, state: server.answer().state } };
-  });
+    return { results, state: server.answer().state };
+  }
   return server;
 }

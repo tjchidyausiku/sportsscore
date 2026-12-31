@@ -237,11 +237,11 @@ export class CannotFinish extends Error {
   }
 }
 
-/** Why the match takes less than everything; null when it is open. */
+/** Why the match takes less than everything; null when it is open. `role`: no side is theirs. */
 export type Closure = 'role' | 'notPlayable' | 'abandoned' | 'typed' | 'finished' | null;
 
-export function closureOf(match: LocalMatch, mayScore: boolean): Closure {
-  if (!mayScore) return 'role';
+export function closureOf(match: LocalMatch, mayRecord: boolean): Closure {
+  if (!mayRecord) return 'role';
   if (match.status === 'POSTPONED' || match.status === 'CANCELLED') return 'notPlayable';
   if (match.status === 'ABANDONED') return 'abandoned';
   if (isTyped(match)) return 'typed';

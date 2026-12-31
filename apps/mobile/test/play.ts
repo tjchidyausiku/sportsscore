@@ -1,7 +1,7 @@
-import type { ScoringOp, ScoringState } from '@ss/sdk';
+import type { ScoringOp, ScoringState, SideKey, SyncInput } from '@ss/sdk';
 import { act, fireEvent, renderRouter, screen, within } from 'expo-router/testing-library';
 import { boot } from '@/boot';
-import { network } from './fakes';
+import { disk, network, type FakeRequest } from './fakes';
 import { fixture, matchServer } from './server';
 
 /** Matches to score in the real app, and what a scorer does in it. */
@@ -82,18 +82,36 @@ export const ended = (period: number, minutes: number): Partial<ScoringState> =>
   elapsedMs: minutes * MINUTE,
 });
 
-export async function signedIn(): Promise<void> {
-  const { session } = await boot();
+const MATCHES = [FOOTBALL, NETBALL, RUGBY, BASKETBALL];
+/** `sides`: what the scorer chose to record before; null for nothing yet. */
+export async function signedIn(sides: SideKey[] | null = ['home', 'away']): Promise<void> {
+  const { session, store } = await boot();
   await session.signIn('rudo@example.com', 'correct horse');
+  if (sides) {
+    // The app forgets choices for matches that it does not have, and these come only later.
+    const db = await disk.open('scoring.db');
+    await db.execAsync(
+      'CREATE TRIGGER IF NOT EXISTS keep BEFORE DELETE ON match_sides BEGIN SELECT RAISE(IGNORE); END',
+    );
+    for (const { id } of MATCHES) await store.setSides('u1', id, sides);
+  }
   network.requests.length = 0;
 }
 export const advance = (ms: number) => act(() => jest.advanceTimersByTimeAsync(ms));
 export async function open(page: Page = '/live', of = FOOTBALL): Promise<void> {
   await renderRouter('./app', { initialUrl: `/scoring/o1/${of.id}${page}` });
   await advance(100);
+  // The phone got its sides, before anything was logged. Most tests are about what comes then.
+  const isJoin = ({ path, body }: FakeRequest) =>
+    path.endsWith('/sync') && !(body as SyncInput).take && !(body as SyncInput).ops.length;
+  network.requests.splice(0, Infinity, ...network.requests.filter((r) => !isJoin(r)));
 }
-export async function start(page: Page = '/live', of = FOOTBALL): Promise<void> {
-  await signedIn();
+export async function start(
+  page: Page = '/live',
+  of = FOOTBALL,
+  sides?: SideKey[] | null,
+): Promise<void> {
+  await signedIn(sides);
   await open(page, of);
 }
 export const button = (name: string | RegExp) => screen.getByRole('button', { name });

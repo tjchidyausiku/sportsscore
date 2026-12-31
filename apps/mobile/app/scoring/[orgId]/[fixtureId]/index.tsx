@@ -5,9 +5,11 @@ import { useI18n, writeDate } from '@/i18n';
 import { matchScreen } from '@/scoring/MatchGate';
 import { MatchNotices } from '@/scoring/MatchNotices';
 import { SIDES } from '@/scoring/rules';
+import { ChangeSide, optionsOf, SideChooser, SideOptions, useChoose } from '@/scoring/SideChooser';
 import { SyncBadge } from '@/scoring/SyncBadge';
 import { TeamRows } from '@/scoring/TeamRows';
-import { useMatch } from '@/scoring/useMatch';
+import { useMatch, type MatchView } from '@/scoring/useMatch';
+import { OtherPhone } from '@/scoring/useOtherPhone';
 import { useWords } from '@/scoring/words';
 import { Button, ListRow, Screen } from '@/ui';
 
@@ -52,10 +54,10 @@ function Match({ fixtureId }: { fixtureId: string }) {
       <TeamRows view={view} words={words} score={started} />
       {over && report}
       {closure !== 'role' && closure !== 'notPlayable' && (
-        <Button
-          kind={over ? 'secondary' : 'primary'}
-          label={t(closure === null ? 'mobile.match.score' : 'mobile.match.correct')}
-          onPress={() => router.navigate(`/scoring/${orgId}/${fixtureId}/live`)}
+        <Recording
+          view={view}
+          over={over}
+          onOpen={() => router.navigate(`/scoring/${orgId}/${fixtureId}/live`)}
         />
       )}
       {started && !over && report}
@@ -73,5 +75,44 @@ function Match({ fixtureId }: { fixtureId: string }) {
         />
       </View>
     </Screen>
+  );
+}
+
+/** Opens the page with the buttons, once it is known for which team. */
+function Recording(props: { view: MatchView; over: boolean; onOpen: () => void }) {
+  const { view, over, onOpen } = props;
+  const { t } = useI18n();
+  const { closure, pack, seat } = view;
+  const { choose, error, question } = useChoose(view, onOpen);
+  const { sides } = seat;
+  if (sides === null) return <SideChooser view={view} onChosen={onOpen} />;
+  if (closure !== null) {
+    return (
+      <Button
+        kind={over ? 'secondary' : 'primary'}
+        label={t('mobile.match.correct')}
+        onPress={onOpen}
+      />
+    );
+  }
+  const [side] = sides;
+  const label =
+    side !== undefined && sides.length === 1
+      ? t('mobile.side.recordFor', { team: pack.fixture[side].name })
+      : t('mobile.match.score');
+  const neutral = pack.mySides.length === 2;
+  const covers = sides.some((of) => !pack.mySides.includes(of));
+  return (
+    <>
+      <OtherPhone view={view} />
+      {error}
+      <Button label={label} onPress={() => choose([...sides])} />
+      {neutral || covers ? (
+        <ChangeSide view={view} />
+      ) : (
+        <SideOptions view={view} options={optionsOf(view)} onChoose={choose} />
+      )}
+      {question}
+    </>
   );
 }

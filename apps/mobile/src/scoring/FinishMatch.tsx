@@ -111,7 +111,9 @@ function Finishing(props: FinishMatchProps & { onClose: () => void }) {
         <Text>{words.reason(match.problem)}</Text>
         {event && <ListRow title={words.event(event)} subtitle={words.team(event.side)} />}
         {event &&
-          (isOurs(event, mine) ? (
+          (!event.mine ? (
+            <Text>{t('mobile.finish.otherTeam', { team: words.team(event.side) })}</Text>
+          ) : isOurs(event, mine) ? (
             <Button label={t('mobile.finish.correct')} onPress={() => setCorrecting(true)} />
           ) : (
             <Text>{t('mobile.finish.notOurs')}</Text>

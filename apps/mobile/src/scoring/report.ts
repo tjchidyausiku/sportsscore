@@ -88,7 +88,7 @@ type Score = NonNullable<LocalMatch['official']>;
 const isScore = (official: Score | null, { score }: LocalMatch): boolean =>
   official?.home === score.home && official.away === score.away;
 
-export function standingOf({ match, own, mine, sync }: MatchView): Standing {
+export function standingOf({ match, own, mine, sync, seat }: MatchView): Standing {
   const { official } = own;
   const problem = sync.problems.find(({ op }) => op.kind === 'finish');
   if (isTyped(match)) return { kind: 'typed', refused: problem !== undefined };
@@ -97,7 +97,8 @@ export function standingOf({ match, own, mine, sync }: MatchView): Standing {
   if (match.status === 'ABANDONED') return { kind: 'abandoned' };
   if (match.status !== 'COMPLETED') return { kind: 'notFinished' };
   // The result is official before it is signed.
-  const count = mine.filter((op) => op.kind !== 'signOff').length;
+  const signing = mine.filter((op) => op.kind === 'signOff').length;
+  const count = seat.denied ? 0 : sync.waiting - signing;
   if (count > 0) return { kind: 'waiting', count };
   // What is wrong on the server comes before what others have not sent.
   if (own.status === 'COMPLETED') {
@@ -121,7 +122,8 @@ export const canSign = (standing: Standing, { match, own, closure }: MatchView):
   !['refused', 'changed', 'outdated'].includes(standing.kind) &&
   isScore(own.official, match);
 
-/** Whether a new finish is what makes the result right, and the user may give one. */
-export const needsFinish = (standing: Standing, { closure }: MatchView): boolean =>
+/** Whether a new finish is what makes the result right, and the user may give one: whoever runs the clock. */
+export const needsFinish = (standing: Standing, { closure, seat }: MatchView): boolean =>
+  seat.clockHolder === null &&
   (closure === null || closure === 'finished') &&
   ['refused', 'changed', 'outdated'].includes(standing.kind);
