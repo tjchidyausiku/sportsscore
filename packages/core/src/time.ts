@@ -8,20 +8,42 @@ export function formatInZone(utc: Date, timeZone: string, locale = 'en'): string
   }).format(utc);
 }
 
+/** By time zone: making a formatter is slow, and a list needs many times in few zones. */
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+/** The digits of a clock on the wall in `timeZone`; the hour is 00 to 23. */
+function wallClock(utc: Date, timeZone: string): (type: Intl.DateTimeFormatPartTypes) => string {
+  let formatter = formatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    formatters.set(timeZone, formatter);
+  }
+  const parts = formatter.formatToParts(utc);
+  const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
+  // Not every engine keeps to `hourCycle`: it may write midnight as 24, or use AM and PM.
+  const half = get('dayPeriod').toLowerCase();
+  let hour = Number(get('hour'));
+  if (half) hour = (hour % 12) + (half.startsWith('p') ? 12 : 0);
+  const hh = String(hour % 24).padStart(2, '0');
+  return (type) => (type === 'hour' ? hh : get(type));
+}
+
 /** The local date (`YYYY-MM-DD`) and time (`HH:mm`, 24-hour) of a UTC instant in `timeZone`. */
 export function localParts(utc: Date, timeZone: string): { date: string; time: string } {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).formatToParts(utc);
-  const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
-  const hour = get('hour') === '24' ? '00' : get('hour');
-  return { date: `${get('year')}-${get('month')}-${get('day')}`, time: `${hour}:${get('minute')}` };
+  const get = wallClock(utc, timeZone);
+  return {
+    date: `${get('year')}-${get('month')}-${get('day')}`,
+    time: `${get('hour')}:${get('minute')}`,
+  };
 }
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -29,17 +51,8 @@ const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 /** Offset (ms) of `timeZone` from UTC at the UTC instant `utcMs`. */
 function zoneOffsetMs(utcMs: number, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(new Date(utcMs));
-  const get = (type: string): number => Number(parts.find((p) => p.type === type)?.value);
+  const digits = wallClock(new Date(utcMs), timeZone);
+  const get = (type: Intl.DateTimeFormatPartTypes): number => Number(digits(type));
   const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
   return asUtc - Math.floor(utcMs / 1000) * 1000;
 }

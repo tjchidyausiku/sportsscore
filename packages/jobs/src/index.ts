@@ -29,3 +29,5 @@ export function standingsJobOptions(job: StandingsJob): {
     backoff: { type: 'exponential', delay: 1000 },
   };
 }
+
+export * from './notifications';

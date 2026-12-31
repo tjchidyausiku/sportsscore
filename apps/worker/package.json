@@ -2,7 +2,7 @@
   "name": "@ss/worker",
   "version": "0.0.0",
   "private": true,
-  "description": "Background worker: BullMQ standings recomputation",
+  "description": "Background worker: standings recomputation and match notifications",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "dev": "dotenv -e ../../.env -- tsx watch src/main.ts",
@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@ss/db": "workspace:*",
+    "@ss/i18n": "workspace:*",
     "@ss/jobs": "workspace:*",
     "@ss/sport-engine": "workspace:*",
     "@ss/sports": "workspace:*",

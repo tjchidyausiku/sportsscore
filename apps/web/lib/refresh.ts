@@ -5,8 +5,9 @@ import { apiUrl } from './env';
 /**
  * Single-flight refresh across concurrent requests in this server process.
  *
- * The API rotates refresh tokens and revokes the whole family when an old one
- * is reused, so two requests carrying the same cookie must not both refresh.
+ * The API rotates refresh tokens. An old one can be repeated for four hours, but
+ * that kills the pair it gave before, and presenting a dead one revokes the
+ * whole family, so two requests carrying the same cookie must not both refresh.
  * A result is remembered for a short window, so a request that arrives just
  * after the rotation (still carrying the old cookie) gets the same new pair.
  *

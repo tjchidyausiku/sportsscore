@@ -1,4 +1,5 @@
 import type { FixtureStatus, OrgType, Prisma, TeamGender } from '@ss/db';
+import { matchMinute } from '@ss/sport-engine';
 import type {
   SideResult,
   SportDefinition,
@@ -7,6 +8,7 @@ import type {
   TableColumn,
 } from '@ss/sport-engine';
 import { fromDateOnly } from '../competitions/common';
+import { MAX_CLOCK_RUN_MS, type Score } from '../matches/match-state.service';
 import { excerpt } from './excerpt';
 
 /**
@@ -76,6 +78,21 @@ export interface PublicTeamRef {
   logoUrl: string | null;
 }
 
+/** The score and clock of a match in play. */
+export interface PublicLive {
+  home: number;
+  away: number;
+  /** From 1; 0 while no phone has set the clock. */
+  period: number;
+  running: boolean;
+  /** Tells a break between periods from a pause within one. */
+  periodEnded: boolean;
+  /** Time played in the period, at the moment `asOf`. */
+  elapsedMs: number;
+  /** This server's time (ISO). */
+  asOf: string;
+}
+
 export interface PublicFixture {
   id: string;
   divisionId: string;
@@ -96,6 +113,10 @@ export interface PublicFixture {
   status: FixtureStatus;
   homeResult: SideResult | null;
   awayResult: SideResult | null;
+  /** Only while `status` is LIVE. */
+  live: PublicLive | null;
+  /** Rises when the match is scored; 0 before that. */
+  revision: number;
 }
 
 export interface PublicFixturePage {
@@ -115,7 +136,10 @@ export interface PublicTimelineEvent {
   /** null when the sport no longer has this type of event. */
   labelKey: string | null;
   side: 'home' | 'away';
+  /** Starts at 1. */
   minute: number;
+  /** Stoppage time: minute 45, added 3 reads 45+3. */
+  added: number;
   player: PublicPlayer | null;
   secondaryPlayer: PublicPlayer | null;
 }
@@ -188,6 +212,30 @@ export interface PublicNewsPost {
   publishedAt: string;
 }
 
+export interface PublicDirectoryItem {
+  slug: string;
+  name: string;
+  type: OrgType;
+  logoUrl: string | null;
+}
+
+export interface PublicDirectoryPage {
+  items: PublicDirectoryItem[];
+  nextCursor: string | null;
+}
+
+export interface PublicLeaderRow {
+  /** Equal values share a rank. */
+  rank: number;
+  player: PublicPlayer;
+  team: PublicTeamRef;
+  value: number;
+}
+
+export interface PublicLeaders {
+  boards: { stat: string; labelKey: string; rows: PublicLeaderRow[] }[];
+}
+
 export const PUBLIC_ORG_SELECT = {
   slug: true,
   name: true,
@@ -207,6 +255,20 @@ export const PUBLIC_SETTINGS_SELECT = {
   xUrl: true,
   youtubeUrl: true,
 } as const satisfies Prisma.SiteSettingsSelect;
+
+/** What a list of sites shows of each. */
+export const PUBLIC_DIRECTORY_SELECT = {
+  slug: true,
+  name: true,
+  type: true,
+  logoUrl: true,
+} as const satisfies Prisma.OrganisationSelect;
+
+export const PUBLIC_STAT_SELECT = {
+  playerId: true,
+  teamId: true,
+  stats: true,
+} as const satisfies Prisma.PlayerMatchStatSelect;
 
 export const PUBLIC_COMPETITION_SELECT = {
   id: true,
@@ -237,6 +299,17 @@ export const PUBLIC_TEAM_SELECT = {
   logoUrl: true,
 } as const satisfies Prisma.TeamSelect;
 
+export const PUBLIC_STATE_SELECT = {
+  period: true,
+  running: true,
+  periodEnded: true,
+  elapsedMs: true,
+  anchorAt: true,
+  homeScore: true,
+  awayScore: true,
+  revision: true,
+} as const satisfies Prisma.MatchStateSelect;
+
 /** With `seasonId` the competition can be looked up: the scoped client selects one level deep. */
 export const PUBLIC_FIXTURE_SELECT = {
   id: true,
@@ -249,6 +322,7 @@ export const PUBLIC_FIXTURE_SELECT = {
   homeTeam: { select: PUBLIC_TEAM_SELECT },
   awayTeam: { select: PUBLIC_TEAM_SELECT },
   venue: { select: { name: true, address: true, latitude: true, longitude: true } },
+  matchState: { select: PUBLIC_STATE_SELECT },
 } as const satisfies Prisma.FixtureSelect;
 
 /**
@@ -274,6 +348,7 @@ export const PUBLIC_EVENT_SELECT = {
   playerId: true,
   secondaryPlayerId: true,
   clockMs: true,
+  period: true,
 } as const satisfies Prisma.MatchEventSelect;
 
 /** `id` only orders posts and makes cursors: it is not part of a view. */
@@ -317,6 +392,12 @@ export function toPublicSite(
       youtube: settings.youtubeUrl,
     },
   };
+}
+
+export function toPublicDirectoryItem(
+  org: Prisma.OrganisationGetPayload<{ select: typeof PUBLIC_DIRECTORY_SELECT }>,
+): PublicDirectoryItem {
+  return { slug: org.slug, name: org.name, type: org.type, logoUrl: org.logoUrl };
 }
 
 export function toPublicDivision(
@@ -364,11 +445,32 @@ function toPublicResult(stored: Prisma.JsonValue): SideResult | null {
   return numbersOf(stored) as SideResult;
 }
 
+type PublicStateRow = Prisma.MatchStateGetPayload<{ select: typeof PUBLIC_STATE_SELECT }>;
+
+function toPublicLive(state: PublicStateRow | null, scoreOfEvents: () => Score): PublicLive {
+  const now = new Date();
+  const ran = state?.running ? now.getTime() - state.anchorAt.getTime() : 0;
+  // Nobody has touched the clock for hours: whoever ran it is gone, so it stopped somewhere since.
+  const running = state?.running === true && ran < MAX_CLOCK_RUN_MS;
+  const score = state ? { home: state.homeScore, away: state.awayScore } : scoreOfEvents();
+  return {
+    home: score.home,
+    away: score.away,
+    period: state?.period ?? 0,
+    running,
+    periodEnded: state?.periodEnded ?? false,
+    elapsedMs: (state?.elapsedMs ?? 0) + (running ? Math.max(0, ran) : 0),
+    asOf: now.toISOString(),
+  };
+}
+
+/** `scoreOfEvents` gives the score of a live match that has no state (see `needsEventScore`). */
 export function toPublicFixture(
   fixture: PublicFixtureRow,
   competition: { name: string; sport: string },
+  scoreOfEvents: (fixtureId: string) => Score,
 ): PublicFixture {
-  const { venue } = fixture;
+  const { venue, matchState } = fixture;
   return {
     id: fixture.id,
     divisionId: fixture.division.id,
@@ -388,8 +490,15 @@ export function toPublicFixture(
     status: fixture.status,
     homeResult: toPublicResult(fixture.homeResult),
     awayResult: toPublicResult(fixture.awayResult),
+    live:
+      fixture.status === 'LIVE' ? toPublicLive(matchState, () => scoreOfEvents(fixture.id)) : null,
+    revision: matchState?.revision ?? 0,
   };
 }
+
+/** Matches scored before states were kept have events, but no state until their next change. */
+export const needsEventScore = (fixture: PublicFixtureRow): boolean =>
+  fixture.status === 'LIVE' && fixture.matchState === null;
 
 export function toPublicLineupEntry(
   entry: Prisma.LineupEntryGetPayload<{ select: typeof PUBLIC_LINEUP_SELECT }>,
@@ -413,7 +522,10 @@ export function toPublicTimelineEvent(
     type: event.type,
     labelKey: sport?.actions.find((a) => a.key === event.type)?.labelKey ?? null,
     side: event.teamId === homeTeamId ? 'home' : 'away',
-    minute: Math.floor(event.clockMs / 60_000) + 1,
+    // Without the sport there are no periods to count stoppage time against.
+    ...(sport
+      ? matchMinute(sport, event)
+      : { minute: Math.floor(event.clockMs / 60_000) + 1, added: 0 }),
     player: namePlayer(event.playerId),
     secondaryPlayer: namePlayer(event.secondaryPlayerId),
   };

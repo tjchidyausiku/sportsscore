@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 30
     env:
       CI: 'true'
+      EXPO_NO_TELEMETRY: '1'
       PGPASSWORD: sportsscore
     services:
       postgres:
@@ -81,6 +82,9 @@ jobs:
 
       - name: Unit tests
         run: pnpm test
+
+      - name: Bundle the mobile app
+        run: pnpm --filter @ss/mobile build
 
       - name: Install Playwright Chromium
         run: pnpm --filter @ss/web exec playwright install --with-deps chromium

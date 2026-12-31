@@ -11,9 +11,10 @@ Follow these rules for every new model and route.
 - A **tenant model** is any model whose rows belong to one organisation. Today:
   `Membership`, `Invitation`, `AuditLog`, and the competition models `Venue`,
   `Team`, `Player`, `Competition`, `Season`, `Division`, `DivisionEntry`,
-  `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `PlayerMatchStat`,
-  `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
-  `SiteSettings`, `NewsPost`. `Organisation` itself is not one.
+  `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `MatchState`,
+  `ScoringOp`, `MatchSignOff`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
+  `SiteSettings`, `NewsPost`, and `Follow`. `Organisation` itself is not one, nor is
+  `Device` (a fan's phone, which belongs to no organisation).
 - Every model with an `organisationId` field **must** be listed in
   `TENANT_MODELS` (`packages/db/src/index.ts`). The only way out is the
   `TENANT_EXEMPT` allowlist next to it (empty today), with a comment saying why.
@@ -58,11 +59,35 @@ check is missed.
   `apps/api/test/tenancy.e2e-spec.ts`; it checks 404 for foreign and missing
   orgs, and 401 without a token, for each route.
 
+## Phones and their follows
+
+Fans have no account. `/v1/devices` is for their phones: `x-device:
+<deviceId>.<secret>` says which one (`DeviceAuth`), and nothing about a user or
+about the scorer's `deviceId` of the sync route. `Device` is not a tenant model.
+
+A `Follow` is one, but the list of a phone spans organisations. So
+`DevicesService`, and only for the phone that asks:
+
+- reads and deletes its follows on the unscoped client, always `where: { deviceId }`;
+- writes each organisation's rows, and checks their targets, with that
+  organisation's `forOrg` client. The scoped creates and the delete run in one
+  `prisma.$transaction([...])`, which first updates the `Device` row to lock it.
+
+`targetId` has no foreign key (it is a team, competition or fixture, by `kind`):
+a row may outlive its target, or its site may be unpublished, so whoever reads
+follows checks that the target is still public. Anything that acts on follows
+(notifications) starts from `organisationId`, with that organisation's client.
+
+The worker does so in `apps/worker/src/notify/`: it finds the follows of a match with
+the scoped client, then reads and clears push tokens by device id on the unscoped one.
+Push tokens stay in the database: never in a job, an error or a log. Messages name no
+player, whatever the site shows.
+
 ## Public routes
 
-`/v1/public/...` needs no login. It is read-only, and is the only place where
-tenant data leaves without a membership. [public-api.md](../public-api.md)
-describes it for outside developers; `apps/api/test/public-docs.e2e-spec.ts`
+`/v1/public/...` needs no login. It is read-only. Only here and over the live
+socket (below) does tenant data leave without a membership.
+[public-api.md](../public-api.md) describes both for outside developers; `apps/api/test/public-docs.e2e-spec.ts`
 fails when its routes and the router's differ.
 
 **The way in**
@@ -71,14 +96,18 @@ fails when its routes and the router's differ.
   `@UseGuards(RateLimitGuard, PublicSiteGuard)`, in that order, so that guessing
   at slugs is limited too, and `@UseInterceptors(PublicCacheInterceptor)`.
   Handlers reach tenant data only through `@Site()`'s `db`.
-- `GET /public/media/:key` is the one route with no site: rate limited only, and
-  it serves uploaded logos and crests by their unguessable key.
+- Two routes have no site and are rate limited only. `GET /public/media/:key`
+  serves uploaded logos and crests by their unguessable key.
+  `GET /public/directory` lists the organisations for which `publicSiteOf` finds a
+  site: slug, name, type and logo, nothing else.
 - An unknown, reserved, malformed or unpublished slug always gets the same
   **404 `sites.notFound`**. A row that is hidden, foreign or missing gives its
   area's `notFound` key, the same for all three.
 
 **What may be read**
 
+- What makes a site, a team or a fixture public is defined in
+  `packages/db/src/public.ts`, for the API and the worker's notifications alike.
 - Nothing of an archived competition: every query for its seasons, divisions,
   fixtures and tables filters on `archivedAt`, also the queries behind a filter
   (`teamId`, `divisionId`). A team is listed only while it is not archived and is
@@ -126,6 +155,21 @@ Anyone not named is `null`, or left out of a list: not even their id leaves.
   missing; store any new private value there.
 - Describe it in `docs/public-api.md`.
 
+**The live socket** (`/v1/live`, `apps/api/src/live/`) sends a watched match to
+anyone, whenever it changes.
+
+- What it sends is built by `PublicMatchesService`, so all of the above holds for
+  it. Never put anything else into a message.
+- The slug given with `watch` decides the organisation, and only ids that its own
+  client finds are watched. Every message is built anew from the database, after
+  checking again that the site is published.
+- Between API processes only the ids of a changed match travel, on the Redis
+  channel `<QUEUE_PREFIX>:live`.
+- **Whatever changes what a public match shows must call
+  `LivePublisher.changed(orgId, fixtureId)` once, after its commit.** It never
+  throws or waits: without Redis, scoring goes on, and watchers
+  get the match once the API listens again or with its next change.
+
 ## What `tenantScoped()` does and does not do
 
 On tenant models it ANDs `organisationId` onto every read, count, aggregate,
@@ -150,7 +194,7 @@ update and delete, and pins creates and upserts to the org. It **rejects**
 
 It does **not** scope:
 
-- non-tenant models (`Organisation`, `User`, `Country`, `RefreshToken`),
+- non-tenant models (`Organisation`, `User`, `Country`, `RefreshToken`, `Device`),
   including their includes of tenant relations;
 - raw SQL (`$queryRaw`, `$executeRaw`). Avoid raw SQL on tenant tables; if
   unavoidable, filter by `organisationId` by hand and get it reviewed.

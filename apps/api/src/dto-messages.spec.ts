@@ -3,8 +3,10 @@ import { getMetadataStorage, type ValidationArguments } from 'class-validator';
 import * as auth from './auth/dto';
 import * as club from './club/dto';
 import * as competitions from './competitions/dto';
+import * as devices from './devices/dto';
 import * as matches from './matches/dto';
 import * as orgs from './orgs/dto';
+import * as scoring from './scoring/dto';
 import * as sites from './sites/dto';
 
 type Dto = abstract new () => object;
@@ -39,7 +41,7 @@ function messagesOf(dto: Dto): { property: string; message: string }[] {
 }
 
 describe('DTO validation messages', () => {
-  const dtos = [auth, club, competitions, matches, orgs, sites].flatMap(
+  const dtos = [auth, club, competitions, devices, matches, orgs, scoring, sites].flatMap(
     (module) => Object.values(module).filter((value) => typeof value === 'function') as Dto[],
   );
 

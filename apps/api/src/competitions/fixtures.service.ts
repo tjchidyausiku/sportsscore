@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { localDateTimeToUtc, localParts } from '@ss/core';
-import { FixtureStatus, Prisma } from '@ss/db';
+import { FixtureStatus, Prisma, type ResultSource } from '@ss/db';
 import { roundRobin } from '@ss/sport-engine';
 import {
   audit,
@@ -31,7 +31,10 @@ import type {
 } from './dto';
 import { isSupportedDate, roundKickoff } from './fixture-time';
 import { bumpDivisions, enqueueBumped, type BumpedDivision } from '../matches/results-version';
+import { assertExpected, type ExpectedMatch } from '../matches/expected';
 import { StandingsQueueService } from '../matches/standings-queue.service';
+import { LivePublisher } from '../live/live-publisher.service';
+import { MatchStateService } from '../matches/match-state.service';
 
 export interface FixtureView {
   id: string;
@@ -44,7 +47,7 @@ export interface FixtureView {
   status: FixtureStatus;
   homeResult: Prisma.JsonValue | null;
   awayResult: Prisma.JsonValue | null;
-  resultSource: string | null;
+  resultSource: ResultSource | null;
   /** The sport of the fixture's teams, which always equals its competition's. */
   sport: string;
 }
@@ -160,9 +163,33 @@ export async function readFixtureView(db: TenantTx, id: string): Promise<Fixture
   return toView(row);
 }
 
+/** The matching fixtures as the API shows them, in kickoff order. */
+export async function readFixtureViews(
+  db: TenantTx,
+  where: Prisma.FixtureWhereInput,
+): Promise<FixtureView[]> {
+  const rows = await db.fixture.findMany({
+    where,
+    include: WITH_NAMES,
+    orderBy: [{ kickoffAt: 'asc' }, { id: 'asc' }],
+  });
+  return rows.map(toView);
+}
+
+/** What an edit did, once it has committed. */
+interface FixtureUpdate {
+  view: FixtureView;
+  changed: boolean;
+  bumped: BumpedDivision[];
+}
+
 @Injectable()
 export class FixturesService {
-  constructor(private readonly queue: StandingsQueueService) {}
+  constructor(
+    private readonly queue: StandingsQueueService,
+    private readonly states: MatchStateService,
+    private readonly live: LivePublisher,
+  ) {}
 
   private readOne(db: TenantTx, id: string): Promise<FixtureView> {
     return readFixtureView(db, id);
@@ -281,7 +308,8 @@ export class FixturesService {
   /**
    * Deletes every fixture of a division (a wrongly generated list) with their
    * lineups, which the database cascades. Refused once anything was recorded: a
-   * result, or a match event, voided or not. Lock order: the division, then all its
+   * result, or a match event, voided or not; and while a match is on, when a phone may
+   * have only started its clock. Lock order: the division, then all its
    * fixtures, because events and lineups are saved under the fixture's lock alone.
    */
   async removeAll(ctx: ClubCtx, divisionId: string): Promise<{ deleted: number }> {
@@ -308,6 +336,9 @@ export class FixturesService {
       const events = await tx.matchEvent.count({ where: { fixtureId: { in: fixtureIds } } });
       if (withResult > 0 || events > 0) {
         throw new ConflictException({ message: 'fixtures.haveResults' });
+      }
+      if ((await tx.fixture.count({ where: { divisionId, status: 'LIVE' } })) > 0) {
+        throw new ConflictException({ message: 'fixtures.beingPlayed' });
       }
       await tx.fixture.deleteMany({ where: { divisionId } });
       await audit(tx, ctx, 'fixture.deleteAll', 'Division', divisionId, { count });
@@ -358,18 +389,24 @@ export class FixturesService {
     }
   }
 
-  async update(ctx: ClubCtx, id: string, dto: UpdateFixtureDto): Promise<FixtureView> {
+  async update(
+    ctx: ClubCtx,
+    id: string,
+    dto: UpdateFixtureDto,
+    expected: ExpectedMatch = {},
+  ): Promise<FixtureView> {
     if (!isId(id)) throw notFound(FIXTURE_NOT_FOUND);
     const timeZone =
       dto.kickoffDate !== undefined || dto.kickoffTime !== undefined
         ? await orgTimezone(ctx)
         : null;
-    let outcome: { view: FixtureView; bumped: BumpedDivision[] };
+    let outcome: FixtureUpdate;
     try {
-      outcome = await this.updateIn(ctx, id, dto, timeZone);
+      outcome = await this.updateIn(ctx, id, dto, timeZone, expected);
     } catch (err) {
       throw mapForeignKey(err);
     }
+    if (outcome.changed) this.live.changed(ctx.orgId, id);
     await enqueueBumped(this.queue, ctx.orgId, outcome.bumped);
     return outcome.view;
   }
@@ -379,7 +416,8 @@ export class FixturesService {
     id: string,
     dto: UpdateFixtureDto,
     timeZone: string | null,
-  ): Promise<{ view: FixtureView; bumped: BumpedDivision[] }> {
+    expected: ExpectedMatch,
+  ): Promise<FixtureUpdate> {
     return ctx.db.$transaction(async (tx) => {
       if (timeZone !== null) {
         // A date-only and a time-only edit each read the other half from the row, so
@@ -390,7 +428,10 @@ export class FixturesService {
         if (!where) throw notFound(FIXTURE_NOT_FOUND);
         await lockDivision(tx, where.divisionId);
         await lockFixture(tx, id);
+      } else if (Object.keys(expected).length > 0) {
+        await lockFixture(tx, id);
       }
+      await assertExpected(tx, id, expected);
       const current = await tx.fixture.findUnique({
         where: { id },
         select: { status: true, kickoffAt: true, divisionId: true, venueId: true },
@@ -422,7 +463,9 @@ export class FixturesService {
         checkStatusMove(current.status, dto.status);
         data.status = dto.status;
       }
-      if (Object.keys(data).length === 0) return { view: await this.readOne(tx, id), bumped: [] };
+      if (Object.keys(data).length === 0) {
+        return { view: await this.readOne(tx, id), changed: false, bumped: [] };
+      }
 
       if (data.status !== undefined) {
         // Only if nobody changed the status since it was read.
@@ -433,6 +476,11 @@ export class FixturesService {
         if (changed.count === 0) {
           throw new ConflictException({ message: 'fixtures.statusChanged' });
         }
+        // The update holds the fixture's row lock. No status an admin can set is one
+        // of a match in play.
+        await this.states.touchState(tx, ctx, id);
+        await this.states.stopClock(tx, id);
+        if (data.status === 'SCHEDULED') await this.states.resetClockIfNoEvents(tx, id);
       } else {
         await tx.fixture.update({ where: { id }, data });
       }
@@ -445,7 +493,7 @@ export class FixturesService {
         fields: fieldNames(data),
         ...(data.status === undefined ? {} : { statusFrom: current.status, statusTo: dto.status }),
       } as Prisma.InputJsonObject);
-      return { view: await this.readOne(tx, id), bumped };
+      return { view: await this.readOne(tx, id), changed: true, bumped };
     });
   }
 }

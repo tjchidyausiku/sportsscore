@@ -5,6 +5,9 @@ export const miniSport: SportDefinition = {
   key: 'mini',
   version: 1,
   nameKey: 'sports.mini',
+  clock: 'up',
+  notify: 'everyScore',
+  leaders: [{ stat: 'goals', labelKey: 'leaders.goals' }],
   periods: { count: 2, minutes: 45 },
   positions: [{ key: 'any', labelKey: 'positions.any', group: 'all' }],
   actions: [

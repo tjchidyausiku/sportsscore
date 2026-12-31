@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_LOCALE,
   SUPPORTED_LOCALES,
+  clockWords,
   createTranslator,
   isLocale,
+  periodName,
   resetMissingKeyWarnings,
 } from '../src';
 
@@ -67,5 +69,31 @@ describe('i18n', () => {
     expect(t('sports.football.column.A')).toBe('Goals against');
     expect(t('sports.rugby.column.PTS')).toBe('League points');
     expect(t('sports.basketball.column.PTS')).toBe('League points');
+  });
+});
+
+describe('periods in words', () => {
+  const t = createTranslator('en');
+  const halves = { periods: { count: 2 } };
+  const quarters = { periods: { count: 4 } };
+
+  it.each([
+    [halves, 1, '1st half'],
+    [halves, 2, '2nd half'],
+    [halves, 3, 'Extra time'],
+    [halves, 4, 'Extra time 2'],
+    [quarters, 1, 'Quarter 1'],
+    [quarters, 5, 'Extra time'],
+    [{ periods: { count: 3 } }, 2, 'Period 2'],
+  ])('%j, period %i: %s', (sport, period, words) => {
+    expect(periodName(t, sport, period)).toBe(words);
+  });
+
+  it('tells a break and a pause from play', () => {
+    const at = { period: 1, running: false, periodEnded: false };
+    expect(clockWords(t, halves, { ...at, running: true })).toBe('1st half');
+    expect(clockWords(t, halves, at)).toBe('1st half, paused');
+    expect(clockWords(t, halves, { ...at, periodEnded: true })).toBe('1st half ended');
+    expect(clockWords(t, halves, { ...at, period: 0 })).toBe('Not started');
   });
 });

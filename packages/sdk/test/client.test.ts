@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, createApiClient, type FetchLike, type FetchResponseLike } from '../src';
+import {
+  ApiError,
+  createApiClient,
+  type FetchLike,
+  type FetchResponseLike,
+  type ScoringOp,
+} from '../src';
 
 function res(status: number, body?: unknown): FetchResponseLike {
   const text = body === undefined ? '' : JSON.stringify(body);
@@ -7,6 +13,8 @@ function res(status: number, body?: unknown): FetchResponseLike {
 }
 
 const ME = { id: 'u1', email: 'a@b.co', displayName: 'Taka', locale: 'en', memberships: [] };
+
+const FINISH: ScoringOp = { opId: '3f0c', at: 1, kind: 'finish' };
 
 type Call = {
   url: string;
@@ -692,6 +700,26 @@ describe('resource groups', () => {
         { published: true },
       ],
       ['news.remove', () => api.news.remove('o1', 'p1'), 'DELETE', `${base}/news/p1`],
+      [
+        'scoring.fixtures',
+        () => api.scoring.fixtures('o1', { from: '2027-03-01', to: '2027-03-31' }),
+        'GET',
+        `${base}/scoring/fixtures?from=2027-03-01&to=2027-03-31`,
+      ],
+      [
+        'scoring.fixtures without dates',
+        () => api.scoring.fixtures('o1'),
+        'GET',
+        `${base}/scoring/fixtures`,
+      ],
+      ['scoring.pack', () => api.scoring.pack('o1', 'f1'), 'GET', `${base}/scoring/fixtures/f1`],
+      [
+        'scoring.sync',
+        () => api.scoring.sync('o1', 'f1', { deviceId: 'd1', sentAt: 2, ops: [FINISH] }),
+        'POST',
+        `${base}/scoring/fixtures/f1/sync`,
+        { deviceId: 'd1', sentAt: 2, ops: [FINISH] },
+      ],
     ];
     for (const [name, call, method, url, body] of table) {
       calls.length = 0;
@@ -750,6 +778,11 @@ describe('ApiError details', () => {
     });
   });
 
+  it('says who holds a match that was taken over', async () => {
+    const err = await errorFor(409, { message: 'scoring.takenOver', holderName: 'Rudo' });
+    expect(err).toMatchObject({ status: 409, details: { holderName: 'Rudo' } });
+  });
+
   it('has no details when the body carries nothing extra', async () => {
     const err = await errorFor(404, { message: 'seasons.notFound', statusCode: 404 });
     expect(err).toMatchObject({ status: 404, message: 'seasons.notFound' });
@@ -762,5 +795,23 @@ describe('ApiError details', () => {
     const raw = await errorFor(400, { message: 'Cannot PUT /x', column: 'x' });
     expect(raw).toMatchObject({ message: 'errors.validation' });
     expect((raw as ApiError).details).toBeUndefined();
+  });
+
+  it('names what a change of a match was based on only when asked to', async () => {
+    const { fetch, calls } = mockFetch(() => res(200, {}));
+    const api = createApiClient({ baseUrl: 'http://api.test', getAccessToken: () => 'A1', fetch });
+    const input = { home: { score: 1 }, away: { score: 0 } };
+    await api.fixtures.setResult('o', 'f', input, { revision: 0, holder: null });
+    await api.fixtures.resultFromEvents('o', 'f', { revision: 3, holder: 'a b&c' });
+    await api.fixtures.clearResult('o', 'f', { revision: 3, holder: 'p' });
+    await api.fixtures.update('o', 'f', { status: 'ABANDONED' }, { revision: 3, holder: 'p' });
+    await api.fixtures.clearResult('o', 'f');
+    expect(calls.map((c) => c.url.replace('http://api.test/v1/orgs/o/fixtures/f', ''))).toEqual([
+      '/result?ifRevision=0&ifHolder=',
+      '/result/from-events?ifRevision=3&ifHolder=a%20b%26c',
+      '/result?ifRevision=3&ifHolder=p',
+      '?ifRevision=3&ifHolder=p',
+      '/result',
+    ]);
   });
 });

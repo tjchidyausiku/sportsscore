@@ -4,7 +4,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
 import request from 'supertest';
+import { io } from '../../../packages/sdk/test/raw-socket';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
 import { solid } from '../src/media/test-images';
@@ -48,6 +50,10 @@ const SENTINELS = {
   'a member’s email': uniqueEmail('zqmember'),
   'a member’s name': 'Zqmembername',
   'another organisation’s team': 'Zqforeignteam',
+  'a scoring phone’s id for an event': 'Zqclientid',
+  'a scoring phone': 'Zqdeviceid',
+  'a scorer’s id': 'Zqscorerid',
+  'a sign-off name': 'Zqsignoffname',
 };
 
 /** The title of the published post: news routes must give it, or they were read empty. */
@@ -69,6 +75,9 @@ const PRIVATE_FIELDS = [
   'organisationId',
   'userId',
   'createdById',
+  'clientId',
+  'deviceId',
+  'scorerUserId',
   'passwordHash',
   'email',
   'reason',
@@ -112,12 +121,16 @@ describe('Privacy sweep of the public API', () => {
 
   /** Every public route as registered, with a request for the seeded organisation. */
   const PUBLIC_ROUTES: Record<string, (siteSlug: string) => string> = {
+    // Not of one site: asked for this organisation by name.
+    '/v1/public/directory': () => '/v1/public/directory?q=Sweep+League',
     '/v1/public/sites/:slug': (s) => `/v1/public/sites/${s}`,
     '/v1/public/sites/:slug/competitions': (s) => `/v1/public/sites/${s}/competitions`,
     '/v1/public/sites/:slug/fixtures': (s) => `/v1/public/sites/${s}/fixtures`,
     '/v1/public/sites/:slug/fixtures/:id': (s) => `/v1/public/sites/${s}/fixtures/${fixtureId}`,
     '/v1/public/sites/:slug/divisions/:id/standings': (s) =>
       `/v1/public/sites/${s}/divisions/${divisionId}/standings`,
+    '/v1/public/sites/:slug/divisions/:id/leaders': (s) =>
+      `/v1/public/sites/${s}/divisions/${divisionId}/leaders`,
     '/v1/public/sites/:slug/teams': (s) => `/v1/public/sites/${s}/teams`,
     '/v1/public/sites/:slug/teams/:id': (s) => `/v1/public/sites/${s}/teams/${teamId}`,
     '/v1/public/sites/:slug/calendar.ics': (s) => `/v1/public/sites/${s}/calendar.ics`,
@@ -289,6 +302,28 @@ describe('Privacy sweep of the public API', () => {
       });
     }
     await send('post', `/${orgId}/fixtures/${fixtureId}/result/from-events`, {});
+    // What only the scoring side knows. No route writes these yet.
+    const scored = { organisationId: orgId, fixtureId };
+    const first = await db.matchEvent.findFirstOrThrow({ where: scored, orderBy: { seq: 'asc' } });
+    await db.matchEvent.update({
+      where: { id: first.id },
+      data: { clientId: SENTINELS['a scoring phone’s id for an event'] },
+    });
+    await db.matchState.update({
+      where: { fixtureId },
+      data: {
+        deviceId: SENTINELS['a scoring phone'],
+        scorerUserId: SENTINELS['a scorer’s id'],
+      },
+    });
+    await db.matchSignOff.create({
+      data: {
+        ...scored,
+        role: 'REFEREE',
+        name: SENTINELS['a sign-off name'],
+        signedAt: new Date(),
+      },
+    });
     await add(`/${orgId}/divisions/${divisionId}/adjustments`, {
       teamId: away,
       column: 'PTS',
@@ -347,7 +382,14 @@ describe('Privacy sweep of the public API', () => {
     const pages = await Promise.all(paths.map((p) => raw(p, owner.accessToken)));
     expect(pages.map((p) => p.status)).toEqual(paths.map(() => 200));
     const inOrg = { where: { organisationId: orgId }, select: { name: true } };
-    const stored = [await db.season.findMany(inOrg), await db.division.findMany(inOrg)];
+    const all = { where: { organisationId: orgId } };
+    const stored = [
+      await db.season.findMany(inOrg),
+      await db.division.findMany(inOrg),
+      await db.matchEvent.findMany(all),
+      await db.matchState.findMany(all),
+      await db.matchSignOff.findMany(all),
+    ];
     const found = leaks(pages.map((p) => p.text).join('\n') + JSON.stringify(stored));
     expect(found).toEqual(expect.arrayContaining(Object.keys(SENTINELS)));
     expect(leaks(rawText({ 'x-name': 'zqchildfirst' }, ''))).toEqual(['a child’s first name']);
@@ -364,6 +406,48 @@ describe('Privacy sweep of the public API', () => {
       expect(res.headers['cache-control']).toMatch(/^public, max-age=\d+/);
       expect(res.headers['set-cookie']).toBeUndefined();
     });
+  });
+
+  it('a live message gives nothing private away', async () => {
+    const server = app.getHttpServer() as { address(): AddressInfo; listen(port: number): void };
+    if (!server.address()) await app.listen(0, '127.0.0.1');
+    const socket = io(`http://127.0.0.1:${server.address().port}`, {
+      path: '/v1/live',
+      transports: ['websocket'],
+      reconnection: false,
+    });
+    try {
+      // The raw frames, before the client reads anything out of them.
+      const frames: string[] = [];
+      socket.io.on('open', () =>
+        socket.io.engine.on('packet', (packet) => frames.push(JSON.stringify(packet))),
+      );
+      const message = new Promise((resolve) => socket.once('match', resolve));
+      const answer: unknown = await socket.emitWithAck('watch', { slug, fixtureIds: [fixtureId] });
+      expect(answer).toEqual({ ok: true });
+      const match = (await message) as {
+        fixture: { id: string };
+        lineups: { home: { player: { name: string } | null }[] };
+        timeline: { player: { name: string } | null }[];
+      };
+      const text = `${frames.join('\n')}\n${JSON.stringify(match)}`;
+      expect(frames.join()).toContain('timeline');
+      expect(leaks(text)).toEqual([]);
+      expect(unnamedIds.filter((id) => text.includes(id))).toEqual([]);
+      // It is the full match, with the one player who may be named.
+      expect(match.fixture.id).toBe(fixtureId);
+      expect(match.lineups.home.map((e) => e.player?.name ?? null).sort()).toEqual(
+        [ADULT_NAME, null, null, null].sort(),
+      );
+      expect(match.timeline.map((e) => e.player?.name ?? null)).toEqual([
+        ADULT_NAME,
+        null,
+        null,
+        null,
+      ]);
+    } finally {
+      socket.disconnect();
+    }
   });
 
   it.each(READS.filter(([route]) => route.includes('/news')))(
@@ -410,6 +494,20 @@ describe('Privacy sweep of the public API', () => {
       ADULT_NAME,
     ]);
     expect(match.pastMeetings).toHaveLength(1);
+  });
+
+  it('names only the visible adult among the leaders, first', async () => {
+    const { boards } = JSON.parse(
+      (await raw(`/v1/public/sites/${slug}/divisions/${divisionId}/leaders`)).body,
+    ) as { boards: { rows: { rank: number; player: { name: string } }[] }[] };
+    const named = boards.map((b) => b.rows.map((r) => [r.rank, r.player.name]));
+    expect(named).toEqual([[[1, ADULT_NAME]], [[1, ADULT_NAME]]]);
+  });
+
+  it('the directory holds the published organisation, not the unpublished one', async () => {
+    const read = async (q: string) => (await raw(`/v1/public/directory?q=${q}`)).body;
+    expect(await read('Sweep+League')).toContain(slug);
+    expect(await read('Other+League')).toBe('{"items":[],"nextCursor":null}');
   });
 
   it.each(READS.filter(([route]) => route.includes(':slug')))(

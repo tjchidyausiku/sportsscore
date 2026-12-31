@@ -32,3 +32,8 @@ export function canEnterResults(roles: readonly Role[]): boolean {
 export function canEditSquads(roles: readonly Role[]): boolean {
   return roles.some((r) => (LINEUP_ROLES as readonly string[]).includes(r));
 }
+
+/** Whether the scorer, the events and the sign-offs of a match are shown. The API enforces it too. */
+export function canSeeScoring(roles: readonly Role[]): boolean {
+  return roles.some((r) => (LINEUP_ROLES as readonly string[]).includes(r));
+}

@@ -1,14 +1,21 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { Prisma } from '@ss/db';
-import type { SportDefinition, SportRegistry, TableConfig } from '@ss/sport-engine';
+import { PUBLIC_FIXTURE, type Prisma } from '@ss/db';
+import {
+  periodOf,
+  type SportDefinition,
+  type SportRegistry,
+  type TableConfig,
+} from '@ss/sport-engine';
 import { isId, notFound } from '../club/common';
 import { DIVISION_NOT_FOUND, FIXTURE_NOT_FOUND, invalid } from '../competitions/common';
 import { startOfDay } from '../competitions/fixture-time';
 import { decodeCursor, encodeCursor } from '../competitions/fixtures.service';
 import { parseLimit } from './paging';
+import { MatchStateService } from '../matches/match-state.service';
 import { SPORT_REGISTRY } from '../sports/sport-registry.provider';
 import type { PublicSiteCtx } from './public-site.guard';
 import {
+  needsEventScore,
   PUBLIC_EVENT_SELECT,
   PUBLIC_FIXTURE_SELECT,
   PUBLIC_LINEUP_SELECT,
@@ -31,12 +38,9 @@ const VIEWS = ['upcoming', 'results', 'all'] as const;
 type View = (typeof VIEWS)[number];
 
 const PAST_MEETINGS = 5;
+/** A match still in play stays in the upcoming view this long after its kickoff. */
+const LIVE_UPCOMING_MS = 24 * 60 * 60 * 1000;
 const INVALID_LIMIT = 'fixtures.invalidLimit';
-
-/** Fixtures whose competition is not archived: ANDed onto every fixture query here. */
-export const NOT_ARCHIVED = {
-  division: { season: { competition: { archivedAt: null } } },
-} as const satisfies Prisma.FixtureWhereInput;
 
 /** The query string as it came: anything may be missing, repeated or nested. */
 export type RawFixturesQuery = Record<string, unknown>;
@@ -54,9 +58,30 @@ function parseCursor(value: unknown): { kickoffAt: Date; id: string } | null {
   return decodeCursor(value);
 }
 
+/**
+ * By period, then clock, then seq: stoppage time of one half comes before the next
+ * half's first minutes. `events` arrive by clock and seq, which the sort keeps.
+ */
+function inPlayOrder<T extends { period: number | null; clockMs: number }>(
+  events: T[],
+  sport: SportDefinition | undefined,
+): T[] {
+  if (!sport) return events;
+  const period = (e: T): number => e.period ?? periodOf(sport, e.clockMs);
+  return [...events].sort((a, b) => period(a) - period(b));
+}
+
+/** One match, as a page or a live message shows it. */
+export interface PublicMatchDetail extends Pick<PublicMatch, 'lineups' | 'timeline'> {
+  fixture: PublicFixture;
+}
+
 @Injectable()
 export class PublicMatchesService {
-  constructor(@Inject(SPORT_REGISTRY) private readonly registry: SportRegistry) {}
+  constructor(
+    @Inject(SPORT_REGISTRY) private readonly registry: SportRegistry,
+    private readonly states: MatchStateService,
+  ) {}
 
   async list(site: PublicSiteCtx, query: RawFixturesQuery): Promise<PublicFixturePage> {
     const view = parseView(query.view);
@@ -64,7 +89,7 @@ export class PublicMatchesService {
     const after = parseCursor(query.cursor);
     const { divisionId, teamId } = query;
 
-    const and: Prisma.FixtureWhereInput[] = [NOT_ARCHIVED];
+    const and: Prisma.FixtureWhereInput[] = [PUBLIC_FIXTURE];
     // Whatever cannot be found, for whatever reason, has no fixtures.
     if (divisionId !== undefined) {
       if (!isId(divisionId)) return { items: [], nextCursor: null };
@@ -76,10 +101,16 @@ export class PublicMatchesService {
     }
     if (view === 'results') and.push({ status: 'COMPLETED' });
     if (view === 'upcoming') {
+      const now = new Date();
       and.push({
-        // With cancelled and abandoned ones: a match that just vanished would tell nobody.
-        status: { not: 'COMPLETED' },
-        kickoffAt: { gte: startOfDay(new Date(), site.timezone) },
+        OR: [
+          {
+            // With cancelled and abandoned ones: a match that just vanished would tell nobody.
+            status: { not: 'COMPLETED' },
+            kickoffAt: { gte: startOfDay(now, site.timezone) },
+          },
+          { status: 'LIVE', kickoffAt: { gte: new Date(now.getTime() - LIVE_UPCOMING_MS) } },
+        ],
       });
     }
     const newestFirst = view === 'results';
@@ -108,15 +139,55 @@ export class PublicMatchesService {
   }
 
   async get(site: PublicSiteCtx, id: string): Promise<PublicMatch> {
+    const row = await this.row(site, id);
+    const [{ fixture, lineups, timeline }, pastMeetings] = await Promise.all([
+      this.detailOf(site, row),
+      this.pastMeetings(site, row),
+    ]);
+    return { ...fixture, lineups, timeline, pastMeetings };
+  }
+
+  /** A match without its past meetings; 404 when it is not public. */
+  async detail(site: PublicSiteCtx, id: string): Promise<PublicMatchDetail> {
+    return this.detailOf(site, await this.row(site, id));
+  }
+
+  private async row(site: PublicSiteCtx, id: string): Promise<PublicFixtureRow> {
     if (!isId(id)) throw notFound(FIXTURE_NOT_FOUND);
     const row = await site.db.fixture.findFirst({
-      where: { AND: [{ id }, NOT_ARCHIVED] },
+      where: { AND: [{ id }, PUBLIC_FIXTURE] },
       select: PUBLIC_FIXTURE_SELECT,
     });
     if (!row) throw notFound(FIXTURE_NOT_FOUND);
-    const [homeTeamId, awayTeamId] = [row.homeTeam.id, row.awayTeam.id];
+    return row;
+  }
 
-    const [entries, events, meetings] = await Promise.all([
+  private async pastMeetings(site: PublicSiteCtx, row: PublicFixtureRow): Promise<PublicFixture[]> {
+    const [homeTeamId, awayTeamId] = [row.homeTeam.id, row.awayTeam.id];
+    const meetings = await site.db.fixture.findMany({
+      where: {
+        AND: [
+          PUBLIC_FIXTURE,
+          { status: 'COMPLETED', kickoffAt: { lt: row.kickoffAt } },
+          {
+            OR: [
+              { homeTeamId, awayTeamId },
+              { homeTeamId: awayTeamId, awayTeamId: homeTeamId },
+            ],
+          },
+        ],
+      },
+      select: PUBLIC_FIXTURE_SELECT,
+      orderBy: [{ kickoffAt: 'desc' }, { id: 'asc' }],
+      take: PAST_MEETINGS,
+    });
+    return this.toFixtures(site, meetings);
+  }
+
+  private async detailOf(site: PublicSiteCtx, row: PublicFixtureRow): Promise<PublicMatchDetail> {
+    const id = row.id;
+    const homeTeamId = row.homeTeam.id;
+    const [entries, events] = await Promise.all([
       site.db.lineupEntry.findMany({
         where: { fixtureId: id },
         select: PUBLIC_LINEUP_SELECT,
@@ -127,27 +198,9 @@ export class PublicMatchesService {
         select: PUBLIC_EVENT_SELECT,
         orderBy: [{ clockMs: 'asc' }, { seq: 'asc' }],
       }),
-      site.db.fixture.findMany({
-        where: {
-          AND: [
-            NOT_ARCHIVED,
-            { status: 'COMPLETED', kickoffAt: { lt: row.kickoffAt } },
-            {
-              OR: [
-                { homeTeamId, awayTeamId },
-                { homeTeamId: awayTeamId, awayTeamId: homeTeamId },
-              ],
-            },
-          ],
-        },
-        select: PUBLIC_FIXTURE_SELECT,
-        orderBy: [{ kickoffAt: 'desc' }, { id: 'asc' }],
-        take: PAST_MEETINGS,
-      }),
     ]);
-    const [fixtures, pastMeetings, namePlayer] = await Promise.all([
+    const [fixtures, namePlayer] = await Promise.all([
       this.toFixtures(site, [row]),
-      this.toFixtures(site, meetings),
       loadPublicPlayers(site, [
         ...entries.map((e) => e.playerId),
         ...events.flatMap((e) => [e.playerId, e.secondaryPlayerId]),
@@ -161,10 +214,12 @@ export class PublicMatchesService {
     const lineup = (teamId: string) =>
       entries.filter((e) => e.teamId === teamId).map((e) => toPublicLineupEntry(e, namePlayer));
     return {
-      ...fixture,
-      lineups: entries.length === 0 ? null : { home: lineup(homeTeamId), away: lineup(awayTeamId) },
-      timeline: events.map((e) => toPublicTimelineEvent(e, homeTeamId, sport, namePlayer)),
-      pastMeetings,
+      fixture,
+      lineups:
+        entries.length === 0 ? null : { home: lineup(homeTeamId), away: lineup(row.awayTeam.id) },
+      timeline: inPlayOrder(events, sport).map((e) =>
+        toPublicTimelineEvent(e, homeTeamId, sport, namePlayer),
+      ),
     };
   }
 
@@ -234,7 +289,10 @@ export class PublicMatchesService {
     return this.registry.list().find((s) => s.key === key);
   }
 
-  /** Adds the competitions, in one query for all rows. A row archived meanwhile is left out. */
+  /**
+   * Adds the competitions, and the scores that only events tell, each in one query
+   * for all rows. A row archived meanwhile is left out.
+   */
   async toFixtures(
     site: PublicSiteCtx,
     rows: readonly PublicFixtureRow[],
@@ -248,9 +306,17 @@ export class PublicMatchesService {
       select: { id: true, competition: { select: { name: true, sport: true } } },
     });
     const competitions = new Map(seasons.map((s) => [s.id, s.competition]));
+    const scoreOfEvents = await this.states.liveScoresOf(
+      site.db,
+      rows.filter(needsEventScore).map((row) => ({
+        id: row.id,
+        homeTeamId: row.homeTeam.id,
+        sport: competitions.get(row.division.seasonId)?.sport ?? '',
+      })),
+    );
     return rows.flatMap((row) => {
       const competition = competitions.get(row.division.seasonId);
-      return competition ? [toPublicFixture(row, competition)] : [];
+      return competition ? [toPublicFixture(row, competition, scoreOfEvents)] : [];
     });
   }
 }

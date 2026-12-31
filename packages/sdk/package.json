@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./live": {
+      "types": "./dist/live.d.ts",
+      "default": "./dist/live.js"
     }
   },
   "files": [
@@ -24,5 +28,8 @@
   "devDependencies": {
     "@types/node": "^22.10.0",
     "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "socket.io-client": "^4.8.1"
   }
 }

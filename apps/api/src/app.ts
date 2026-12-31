@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import type { CorsOptions } from '@nestjs/common/interfaces/external/cors-options.interface';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import type { Express, NextFunction, Request, Response } from 'express';
 import type { RedisOptions } from 'ioredis';
@@ -9,6 +10,11 @@ import type { AppConfig } from './config';
 
 /** Like Express's own routing: whatever the case, whole segments only. */
 const PUBLIC_PATH = /^\/v1\/public(\/|$)/i;
+
+/** Where a scoring phone sends its operations. */
+const SYNC_PATH = /^\/v1\/orgs\/[^/]+\/scoring\/fixtures\/[^/]+\/sync\/?$/i;
+/** More than the largest batch: 100 lineups of 60 players. Elsewhere the default (100 kB) holds. */
+const SYNC_BODY_LIMIT = '2mb';
 
 type CorsDecision = (err: null, options: CorsOptions) => void;
 
@@ -36,6 +42,15 @@ export function configureApp(app: INestApplication, config: AppConfig): void {
   app.enableCors((req: Request, decide: CorsDecision) =>
     decide(null, PUBLIC_PATH.test(req.path) ? publicCors : ownCors),
   );
+  // Nest adds no JSON parser of its own once there is one, so the usual one follows here.
+  const parsers = app as NestExpressApplication;
+  parsers.useBodyParser('json', {
+    limit: SYNC_BODY_LIMIT,
+    type: (req) =>
+      SYNC_PATH.test((req.url ?? '').split('?')[0] ?? '') &&
+      /^application\/json\b/i.test(req.headers['content-type'] ?? ''),
+  });
+  parsers.useBodyParser('json');
   app.enableShutdownHooks();
 }
 

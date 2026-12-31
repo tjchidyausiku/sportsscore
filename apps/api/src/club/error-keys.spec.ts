@@ -3,11 +3,21 @@ import { join } from 'node:path';
 import en from '../../../../packages/i18n/src/locales/en.json';
 
 const KEY = /^[a-z]+(\.[A-Za-z]+)+$/;
-const SOURCES = ['club', 'sports', 'competitions', 'matches', 'sites', 'media', 'public'].flatMap(
-  (dir) =>
-    readdirSync(join(__dirname, '..', dir))
-      .filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && f !== 'dto.ts')
-      .map((f) => readFileSync(join(__dirname, '..', dir, f), 'utf8')),
+const SOURCES = [
+  'club',
+  'sports',
+  'competitions',
+  'devices',
+  'live',
+  'matches',
+  'sites',
+  'media',
+  'public',
+  'scoring',
+].flatMap((dir) =>
+  readdirSync(join(__dirname, '..', dir))
+    .filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && f !== 'dto.ts')
+    .map((f) => readFileSync(join(__dirname, '..', dir, f), 'utf8')),
 );
 
 describe('club, sports and competitions error keys', () => {
@@ -55,6 +65,8 @@ describe('club, sports and competitions error keys', () => {
       'fixtures.invalidCursor',
       'fixtures.invalidView',
       'fixtures.invalidLimit',
+      'fixtures.invalidWatch',
+      'fixtures.tooManyWatched',
       'fixtures.useResultEndpoint',
       'fixtures.invalidStatus',
       'fixtures.statusChanged',
@@ -75,10 +87,17 @@ describe('club, sports and competitions error keys', () => {
       'media.notFound',
       'sites.notFound',
       'rate.limited',
+      'devices.unauthorized',
       'news.notFound',
       'news.duplicate',
       'news.invalidCursor',
       'news.invalidLimit',
+      'scoring.finished',
+      'scoring.invalid',
+      'scoring.invalidRange',
+      'scoring.notFinished',
+      'scoring.resultEntered',
+      'scoring.takenOver',
     ]) {
       expect(keys).toContain(k);
     }

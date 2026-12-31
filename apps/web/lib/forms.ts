@@ -1,8 +1,32 @@
 import 'server-only';
 import { isLocale, type Locale } from '@ss/i18n';
-import { ApiError } from '@ss/sdk';
+import { ApiError, type SideResult } from '@ss/sdk';
 import { redirect } from 'next/navigation';
 import { equationProblem, type EquationProblem } from './equations';
+
+/** What the person should know before a match is changed, and what the form sends back then. */
+export interface MatchQuestion {
+  /** Who scores the match on a phone, '' when the name is not known; null for nobody. */
+  scorer: string | null;
+  /** The answer "yes", for this scorer only. */
+  confirm: string;
+  /** The result is not the one that the person saw. */
+  changed: boolean;
+  /** The stored result, which they see now: see `seenResult`. */
+  seen: string;
+  home: SideResult | null;
+  away: SideResult | null;
+  /** What saving a typed result removes with the stored one. All false for other changes. */
+  loses: MatchLosses;
+}
+
+export interface MatchLosses {
+  /** The stored result was worked out from the match events. */
+  events: boolean;
+  /** With it came player statistics: only players in a lineup have them. */
+  stats: boolean;
+  signOffs: boolean;
+}
 
 /** What a form action hands back: an error key and the typed values, so a failed save keeps them. */
 export interface FormState {
@@ -12,6 +36,8 @@ export interface FormState {
   problem?: EquationProblem;
   /** Set by an action that stays on its page, once it has saved. */
   saved?: boolean;
+  /** Set instead of changing a match, when that would undo something: see `changeMatch`. */
+  question?: MatchQuestion;
   /** The inputs the API refused, so each can show its own message. */
   invalidFields?: string[];
 }

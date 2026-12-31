@@ -8,6 +8,10 @@ export interface ActionType {
   secondary: 'assist' | 'subOn' | null;
   substitution?: true;
   sendOff?: true;
+  /** Somebody who is not on the field can do it too: a substitute can be shown a card. */
+  fromBench?: true;
+  /** Moves the acting player to the event's `position` from then on. */
+  setsPosition?: true;
   /** When set, the acting player's lineup position must be in this list. */
   allowedPositions?: string[];
   effects: {
@@ -47,8 +51,12 @@ export interface MatchEventInput {
   side: 'home' | 'away';
   playerId?: string;
   secondaryPlayerId?: string;
-  /** Cumulative milliseconds from kickoff. */
+  /** The nominal match clock: the period's start plus the time elapsed in it. */
   clockMs: number;
+  /** Counts from 1; periods after `periods.count` are extra time. Older events have none. */
+  period?: number;
+  /** The new position, for an action with `setsPosition`. */
+  position?: string;
   voided?: boolean;
 }
 
@@ -84,6 +92,12 @@ export interface SportDefinition {
   version: number;
   nameKey: string;
   periods: { count: number; minutes: number; overtimeMinutes?: number };
+  /** Which way the clock a scorer sees runs. */
+  clock: 'up' | 'down';
+  /** When followers are told the score. */
+  notify: 'everyScore' | 'periodEnd';
+  /** Player stats worth a leaderboard, in display order. */
+  leaders: { stat: string; labelKey: string }[];
   positions: Position[];
   actions: ActionType[];
   sideFields: string[];

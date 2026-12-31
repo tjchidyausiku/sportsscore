@@ -24,6 +24,28 @@ describe('SPORTS', () => {
     for (const s of SPORTS.list()) expect(() => validateDefinition(s)).not.toThrow();
   });
 
+  it('says how each sport times, announces and ranks its matches', () => {
+    expect(
+      SPORTS.list().map((s) => [s.key, s.version, s.clock, s.notify, s.leaders.map((l) => l.stat)]),
+    ).toEqual([
+      ['basketball', 2, 'down', 'periodEnd', ['points', 'rebounds', 'assists']],
+      ['football', 2, 'up', 'everyScore', ['goals', 'assists']],
+      ['netball', 2, 'down', 'periodEnd', ['goals', 'intercepts']],
+      ['rugby', 2, 'up', 'everyScore', ['tries']],
+    ]);
+  });
+
+  it('says which actions somebody on the bench can do too', () => {
+    expect(
+      SPORTS.list().map((s) => [s.key, s.actions.filter((a) => a.fromBench).map((a) => a.key)]),
+    ).toEqual([
+      ['basketball', []],
+      ['football', ['yellowCard', 'redCard']],
+      ['netball', []],
+      ['rugby', ['yellowCard', 'redCard']],
+    ]);
+  });
+
   it('every labelKey, nameKey and side label resolves to a non-empty en string', () => {
     const missing: string[] = [];
     for (const s of SPORTS.list()) {
@@ -31,6 +53,7 @@ describe('SPORTS', () => {
         s.nameKey,
         ...s.positions.map((p) => p.labelKey),
         ...s.actions.map((a) => a.labelKey),
+        ...s.leaders.map((l) => l.labelKey),
         ...s.table.columns.map((c) => c.labelKey),
         `sports.${s.key}.side.score`,
         ...s.sideFields.map((f) => `sports.${s.key}.side.${f}`),

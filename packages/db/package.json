@@ -32,7 +32,8 @@
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
-    "@prisma/client": "5.22.0"
+    "@prisma/client": "5.22.0",
+    "@ss/core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

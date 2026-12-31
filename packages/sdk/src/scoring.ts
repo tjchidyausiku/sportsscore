@@ -1,0 +1,132 @@
+import type { EventView, FixtureStatus, FixtureView, LineupEntryInput } from './types';
+
+export const SIGN_OFF_ROLES = ['HOME_CAPTAIN', 'AWAY_CAPTAIN', 'REFEREE'] as const;
+export type SignOffRole = (typeof SIGN_OFF_ROLES)[number];
+
+/** Days (YYYY-MM-DD) in the org's timezone, both included: today to 7 days on, at most 31 apart. */
+export interface ScoringFixturesQuery {
+  from?: string;
+  to?: string;
+}
+
+/** `logoUrl` is `/media/<key>`; null for a team without a crest. */
+export type ScoringTeam = FixtureView['home'] & { logoUrl: string | null };
+
+export interface ScoringFixture extends FixtureView {
+  home: ScoringTeam;
+  away: ScoringTeam;
+  competitionName: string;
+  divisionName: string;
+  seasonId: string;
+}
+
+export interface PackPlayer {
+  playerId: string;
+  name: string;
+  shirtNumber: number | null;
+  position: string | null;
+}
+
+/** All that is needed to score a match without a connection. */
+export interface ScoringPack {
+  fixture: ScoringFixture;
+  timezone: string;
+  /** The squads, and anyone else the match already names for the team. */
+  squads: { home: PackPlayer[]; away: PackPlayer[] };
+  state: ScoringState;
+}
+
+/** Exactly one: `eventOpId` for an event of a phone, `eventId` for one logged on the web. */
+export interface EventRef {
+  eventOpId?: string;
+  eventId?: string;
+}
+
+/** `opId` is a UUID made on the phone; `at` is the phone's time in epoch milliseconds. */
+export type ScoringOp = { opId: string; at: number } & (
+  | { kind: 'lineup'; teamId: string; entries: LineupEntryInput[] }
+  /** A clock that runs and a period that has ended exclude each other. */
+  | { kind: 'clock'; period: number; running: boolean; periodEnded: boolean; elapsedMs: number }
+  | {
+      kind: 'event';
+      type: string;
+      teamId: string;
+      playerId?: string;
+      secondaryPlayerId?: string;
+      position?: string;
+      period: number;
+      clockMs: number;
+      /**
+       * For a correction: the event that this one is logged in place of, which the same phone
+       * must have voided just before. Refused with `scoring.eventRemoved` when someone else
+       * had voided it already.
+       */
+      replaces?: EventRef;
+    }
+  | ({ kind: 'void' } & EventRef)
+  | { kind: 'finish' }
+  /**
+   * `name`: 1 to 80 characters. The score is the one that was signed: refused with
+   * `scoring.otherScore` when it is not that of the official result.
+   */
+  | { kind: 'signOff'; role: SignOffRole; name: string; homeScore: number; awayScore: number }
+);
+
+export interface SyncInput {
+  deviceId: string;
+  /** Take the match from the phone that holds it. */
+  takeOver?: boolean;
+  /** The phone's time when it sent this, in epoch milliseconds. */
+  sentAt: number;
+  /** At most 100. */
+  ops: ScoringOp[];
+}
+
+export interface SyncOpResult {
+  opId: string;
+  /**
+   * `held`: an admin has postponed, cancelled or abandoned the match (`state.status`). Nothing
+   * was stored: keep the operation, and send it again later. It is applied once the match is
+   * reinstated. Once a clock change, a finish or a sign-off is held, send no later one of
+   * these before it; once an event or a void is held, nothing but lineups. Keep an operation
+   * with any other outcome too.
+   */
+  outcome: 'applied' | 'duplicate' | 'rejected' | 'held';
+  /** Why it was rejected: an i18n key. */
+  error?: string;
+}
+
+export interface SyncResult {
+  /** One for each operation, in the order they were sent. */
+  results: SyncOpResult[];
+  state: ScoringState;
+}
+
+export interface ScoringState {
+  /** Rises with every change of the match, but not when only its holder changes. */
+  revision: number;
+  status: FixtureStatus;
+  /** 0 until the match starts. */
+  period: number;
+  running: boolean;
+  /** Tells a break between periods from a pause within one. */
+  periodEnded: boolean;
+  /** Time played in the period up to `anchorAt`; a running clock adds the time since then. */
+  elapsedMs: number;
+  serverNow: string;
+  anchorAt: string;
+  homeScore: number;
+  awayScore: number;
+  resultSource: 'MANUAL' | 'EVENTS' | null;
+  /**
+   * The score of the result; null while there is none. Actions that arrive after a finish
+   * change the score above, but the result only when the match is finished again.
+   */
+  officialScore: { home: number; away: number } | null;
+  /** The phone that scores the match. */
+  holder: { deviceId: string; name: string } | null;
+  lineups: { home: LineupEntryInput[]; away: LineupEntryInput[] };
+  /** Voided ones included, in seq order. */
+  events: EventView[];
+  signOffs: { role: SignOffRole; name: string; signedAt: string }[];
+}

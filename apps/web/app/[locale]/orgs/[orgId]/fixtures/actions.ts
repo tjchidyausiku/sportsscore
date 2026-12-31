@@ -1,11 +1,12 @@
 'use server';
 
-import { FIXTURE_STATUSES, type SideResult } from '@ss/sdk';
+import { FIXTURE_STATUSES, type ApiClient, type ExpectedMatch, type SideResult } from '@ss/sdk';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { serverApi } from '@/lib/api';
 import {
   attempt,
+  attemptWith,
   changedOrNull,
   changedValue,
   invalid,
@@ -14,6 +15,7 @@ import {
   readForm,
   type FormState,
 } from '@/lib/forms';
+import { changeMatch, type MatchChange } from '@/lib/match-guard';
 
 /**
  * One side of the result form: its `<side>:<field>` inputs as whole numbers. Null
@@ -30,6 +32,23 @@ function sideOf(values: Record<string, string>, side: 'home' | 'away'): SideResu
   return typeof result.score === 'number' ? (result as SideResult) : null;
 }
 
+/** Changes a match, or asks first (`changeMatch`), then shows its page again. */
+async function changeAndShow(
+  [locale, orgId, fixtureId]: readonly [string, string, string],
+  change: MatchChange,
+  values: Record<string, string>,
+  make: (api: ApiClient, expected: ExpectedMatch) => Promise<unknown>,
+): Promise<FormState> {
+  const lang = langOf(locale);
+  const outcome = await attemptWith(lang, values, async () => {
+    const api = await serverApi({ canSetCookies: true });
+    return changeMatch(api, [orgId, fixtureId], change, values, (expected) => make(api, expected));
+  });
+  if ('failed' in outcome) return outcome.failed;
+  if (outcome.result) return { question: outcome.result, values };
+  redirect(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}${change === 'save' ? '?saved=1' : ''}`);
+}
+
 export async function saveResult(
   locale: string,
   orgId: string,
@@ -37,31 +56,40 @@ export async function saveResult(
   _prev: FormState,
   form: FormData,
 ): Promise<FormState> {
-  const lang = langOf(locale);
   const values = readForm(form);
   const home = sideOf(values, 'home');
   const away = sideOf(values, 'away');
   if (!home || !away) return invalid(values);
-  const failed = await attempt(lang, values, async () =>
-    (await serverApi({ canSetCookies: true })).fixtures.setResult(orgId, fixtureId, { home, away }),
+  return changeAndShow([locale, orgId, fixtureId], 'save', values, (api, expected) =>
+    api.fixtures.setResult(orgId, fixtureId, { home, away }, expected),
   );
-  if (failed) return failed;
-  redirect(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}?saved=1`);
 }
 
 export async function clearResult(
   locale: string,
   orgId: string,
   fixtureId: string,
+  _prev: FormState,
+  form: FormData,
 ): Promise<FormState> {
-  const lang = langOf(locale);
-  const failed = await attempt(lang, {}, async () =>
-    (await serverApi({ canSetCookies: true })).fixtures.clearResult(orgId, fixtureId),
+  return changeAndShow([locale, orgId, fixtureId], 'clear', readForm(form), (api, expected) =>
+    api.fixtures.clearResult(orgId, fixtureId, expected),
   );
-  if (failed) return failed;
-  redirect(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}`);
 }
 
+export async function abandonMatch(
+  locale: string,
+  orgId: string,
+  fixtureId: string,
+  _prev: FormState,
+  form: FormData,
+): Promise<FormState> {
+  return changeAndShow([locale, orgId, fixtureId], 'abandon', readForm(form), (api, expected) =>
+    api.fixtures.update(orgId, fixtureId, { status: 'ABANDONED' }, expected),
+  );
+}
+
+/** Every other status move. Abandoning ends a match that a phone may be scoring: `abandonMatch`. */
 export async function changeStatus(
   locale: string,
   orgId: string,
@@ -70,7 +98,7 @@ export async function changeStatus(
 ): Promise<FormState> {
   const lang = langOf(locale);
   const status = oneOf(to, FIXTURE_STATUSES);
-  if (!status) return invalid({});
+  if (!status || status === 'ABANDONED') return invalid({});
   const failed = await attempt(lang, {}, async () =>
     (await serverApi({ canSetCookies: true })).fixtures.update(orgId, fixtureId, { status }),
   );

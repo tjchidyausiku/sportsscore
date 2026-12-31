@@ -17,6 +17,8 @@ import {
 import { NO_CONTROL_CHARS, Trim } from '../club/common';
 
 export const MAX_LINEUP = 60;
+/** The most that a side can have of anything. */
+export const MAX_SIDE_VALUE = 99_999;
 export const MAX_CLOCK_MS = 86_400_000;
 
 export class LineupEntryDto {
@@ -73,6 +75,17 @@ export class LogEventDto {
   @Min(0)
   @Max(MAX_CLOCK_MS)
   clockMs!: number;
+
+  /** From 1; past the sport's periods is extra time. Checked by the service (results.invalidPeriod). */
+  @IsOptional()
+  @IsInt()
+  period?: number | null;
+
+  /** One of the sport's positions: checked by the service (players.invalidPosition). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  position?: string | null;
 }
 
 export class AdjustmentDto {

@@ -6,7 +6,7 @@ import {
   type NotFoundException,
 } from '@nestjs/common';
 import { validateSlug } from '@ss/core';
-import type { TenantPrismaClient } from '@ss/db';
+import { hasPublicSite, type Prisma, type TenantPrismaClient } from '@ss/db';
 import type { Request } from 'express';
 import { notFound } from '../club/common';
 import { PrismaService } from '../prisma.service';
@@ -25,6 +25,43 @@ export interface PublicSiteCtx {
   showPlayers: boolean;
 }
 
+/** What `publicSiteOf` needs of an organisation. */
+export const SITE_ORG_SELECT = {
+  id: true,
+  slug: true,
+  country: { select: { timezone: true } },
+  siteSettings: { select: { publishedAt: true, showPlayers: true } },
+} as const satisfies Prisma.OrganisationSelect;
+
+/**
+ * The public site of an organisation, or null when it has none: not published,
+ * or its slug is reserved (the organisation can be older than the reservation).
+ */
+export function publicSiteOf(
+  prisma: PrismaService,
+  org: Prisma.OrganisationGetPayload<{ select: typeof SITE_ORG_SELECT }>,
+): PublicSiteCtx | null {
+  if (!org.siteSettings || !hasPublicSite(org)) return null;
+  return {
+    db: prisma.forOrg(org.id),
+    orgId: org.id,
+    slug: org.slug,
+    timezone: org.country.timezone,
+    showPlayers: org.siteSettings.showPlayers,
+  };
+}
+
+/** The public site at a slug as somebody sent it, or null. */
+export async function publicSiteBySlug(
+  prisma: PrismaService,
+  slug: unknown,
+): Promise<PublicSiteCtx | null> {
+  if (typeof slug !== 'string' || validateSlug(slug) !== 'ok') return null;
+  // Organisation is not a tenant model; its one settings row comes with it.
+  const org = await prisma.organisation.findUnique({ where: { slug }, select: SITE_ORG_SELECT });
+  return org && publicSiteOf(prisma, org);
+}
+
 type PublicSiteRequest = Request & { site?: PublicSiteCtx };
 
 /**
@@ -40,27 +77,10 @@ export class PublicSiteGuard implements CanActivate {
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<PublicSiteRequest>();
-    const slug = req.params.slug;
-    if (typeof slug !== 'string' || validateSlug(slug) !== 'ok') throw siteNotFound();
+    const site = await publicSiteBySlug(this.prisma, req.params.slug);
+    if (!site) throw siteNotFound();
 
-    // Organisation is not a tenant model; its one settings row comes with it.
-    const org = await this.prisma.organisation.findUnique({
-      where: { slug },
-      select: {
-        id: true,
-        country: { select: { timezone: true } },
-        siteSettings: { select: { publishedAt: true, showPlayers: true } },
-      },
-    });
-    if (!org?.siteSettings?.publishedAt) throw siteNotFound();
-
-    req.site = {
-      db: this.prisma.forOrg(org.id),
-      orgId: org.id,
-      slug,
-      timezone: org.country.timezone,
-      showPlayers: org.siteSettings.showPlayers,
-    };
+    req.site = site;
     return true;
   }
 }

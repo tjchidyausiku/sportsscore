@@ -3,15 +3,20 @@ import Link from 'next/link';
 import { ActionButton } from '@/components/ActionButton';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { FieldsForm } from '@/components/FieldsForm';
+import { MatchActionButton } from '@/components/MatchActionButton';
 import { ResultForm } from '@/components/ResultForm';
+import { Timeline } from '@/components/site/Timeline';
 import { serverApi } from '@/lib/api';
 import { loadDivision } from '@/lib/competitions';
 import { acceptsResult, statusActions } from '@/lib/fixture-controls';
 import { orLogin, orMissing } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
+import { matchEvents } from '@/lib/match-events';
+import { scorerText } from '@/lib/scorer-text';
+import { seenResult } from '@/lib/seen-result';
 import { teamLabels } from '@/lib/team-names';
-import { canEnterResults, canManage, loadOrg } from '@/lib/workspace';
-import { changeStatus, clearResult, rescheduleFixture, saveResult } from '../actions';
+import { canEnterResults, canManage, canSeeScoring, loadOrg } from '@/lib/workspace';
+import { abandonMatch, changeStatus, clearResult, rescheduleFixture, saveResult } from '../actions';
 
 export default async function FixturePage({
   params,
@@ -42,6 +47,10 @@ export default async function FixturePage({
       api.competitions.entries(org.id, division.id),
     ]),
   );
+  // Who scores and who signed off are people's names, which not every member may see.
+  const scoring = canSeeScoring(org.roles)
+    ? await orMissing(locale, () => api.scoring.pack(org.id, fixture.id))
+    : null;
   const labels = teamLabels(entries, t);
   const home = labels.get(fixture.home.id) ?? fixture.home.name;
   const away = labels.get(fixture.away.id) ?? fixture.away.name;
@@ -57,7 +66,19 @@ export default async function FixturePage({
     { side: 'home', team: home, result: fixture.homeResult, key: 'fixtures.sideHome' },
     { side: 'away', team: away, result: fixture.awayResult, key: 'fixtures.sideAway' },
   ] as const;
+  const here = `${base}/fixtures/${fixture.id}`;
+  const seen = seenResult(fixture);
   const label = (field: string) => t(`sports.${fixture.sport}.side.${field}`);
+
+  const resultSides = sides.map(({ side, team, result, key }) => ({
+    side,
+    legend: t(key, { team }),
+    fields: sideFields.map((field) => ({
+      name: field,
+      label: label(field),
+      value: result?.[field] === undefined ? '' : String(result[field]),
+    })),
+  }));
 
   return (
     <section className="flex flex-col gap-6">
@@ -90,6 +111,9 @@ export default async function FixturePage({
         >
           {t('fixtures.viewStandings')}
         </Link>
+        {scoring?.state.status === 'LIVE' && scoring.state.holder && (
+          <p className="text-sm font-medium">{scorerText(scoring.state.holder.name, t)}</p>
+        )}
       </div>
 
       <div className="flex max-w-2xl flex-col gap-3">
@@ -97,29 +121,25 @@ export default async function FixturePage({
         {entering ? (
           <>
             <ResultForm
-              // A saved or cleared result starts the form again from what is stored.
-              key={JSON.stringify([fixture.homeResult, fixture.awayResult])}
               locale={locale}
               action={saveResult.bind(null, locale, org.id, fixture.id)}
               label={t('fixtures.result')}
               submitLabel={t('fixtures.saveResult')}
+              seen={seen}
+              cancelHref={here}
               saved={saved === '1'}
-              sides={sides.map(({ side, team, result, key }) => ({
-                side,
-                legend: t(key, { team }),
-                fields: sideFields.map((field) => ({
-                  name: field,
-                  label: label(field),
-                  value: result?.[field] === undefined ? '' : String(result[field]),
-                })),
-              }))}
+              sides={resultSides}
             />
             {hasResult && (
               <div>
-                <ActionButton
+                <MatchActionButton
                   locale={locale}
                   action={clearResult.bind(null, locale, org.id, fixture.id)}
+                  change="clear"
                   label={t('fixtures.clearResult')}
+                  seen={seen}
+                  sides={resultSides}
+                  cancelHref={here}
                 />
               </div>
             )}
@@ -148,6 +168,46 @@ export default async function FixturePage({
           <p className="text-slate-600">{t('fixtures.noResult')}</p>
         )}
       </div>
+
+      {scoring && (
+        <section aria-labelledby="match-events" className="flex max-w-2xl flex-col gap-3">
+          <h3 id="match-events" className="font-medium">
+            {t('fixtures.events')}
+          </h3>
+          {scoring.state.events.length > 0 ? (
+            <Timeline events={matchEvents(scoring)} home={home} away={away} t={t} />
+          ) : (
+            <p className="text-slate-600">{t('fixtures.noEvents')}</p>
+          )}
+        </section>
+      )}
+      {scoring && (
+        <section aria-labelledby="sign-offs" className="flex max-w-2xl flex-col gap-3">
+          <h3 id="sign-offs" className="font-medium">
+            {t('mobile.signOff.list')}
+          </h3>
+          {scoring.state.signOffs.length > 0 ? (
+            <ul className="flex flex-col gap-1 text-sm">
+              {scoring.state.signOffs.map(({ role, name, signedAt }) => (
+                <li key={role} className="[overflow-wrap:anywhere]">
+                  {t('fixtures.signed', {
+                    role:
+                      role === 'REFEREE'
+                        ? t('mobile.signOff.referee')
+                        : t('mobile.signOff.captain', {
+                            team: role === 'HOME_CAPTAIN' ? home : away,
+                          }),
+                    name,
+                    time: formatInZone(new Date(signedAt), org.timezone),
+                  })}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-slate-600">{t('mobile.signOff.none')}</p>
+          )}
+        </section>
+      )}
 
       {manage && (
         <div className="flex max-w-md flex-col gap-3">
@@ -196,14 +256,27 @@ export default async function FixturePage({
         <div className="flex flex-col gap-3">
           <h3 className="font-medium">{t('fixtures.statusTitle')}</h3>
           <div className="flex flex-wrap items-start gap-3">
-            {actions.map((action) => (
-              <ActionButton
-                key={action.to}
-                locale={locale}
-                action={changeStatus.bind(null, locale, org.id, fixture.id, action.to)}
-                label={t(action.labelKey)}
-              />
-            ))}
+            {actions.map((action) =>
+              action.to === 'ABANDONED' ? (
+                <MatchActionButton
+                  key={action.to}
+                  locale={locale}
+                  action={abandonMatch.bind(null, locale, org.id, fixture.id)}
+                  change="abandon"
+                  label={t(action.labelKey)}
+                  seen={seen}
+                  sides={resultSides}
+                  cancelHref={here}
+                />
+              ) : (
+                <ActionButton
+                  key={action.to}
+                  locale={locale}
+                  action={changeStatus.bind(null, locale, org.id, fixture.id, action.to)}
+                  label={t(action.labelKey)}
+                />
+              ),
+            )}
           </div>
         </div>
       )}

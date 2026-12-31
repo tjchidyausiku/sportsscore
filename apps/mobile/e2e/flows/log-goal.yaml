@@ -1,0 +1,15 @@
+# Tariro Example scores for Msasa Rovers, without an assist. On the page "Scoring".
+appId: app.sportsscore.mobile
+---
+- tapOn: 'Msasa Rovers: Goal'
+- extendedWaitUntil:
+    visible: 9 Tariro Example, Forward
+    timeout: 20000
+- tapOn: 9 Tariro Example, Forward
+- extendedWaitUntil:
+    visible: Assist by.*
+    timeout: 20000
+- tapOn: No assist
+- extendedWaitUntil:
+    notVisible: Assist by.*
+    timeout: 20000

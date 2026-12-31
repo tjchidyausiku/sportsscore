@@ -509,6 +509,25 @@ describe('Tenancy (OrgAccessGuard)', () => {
         get(() => `/divisions/${divisionA}/adjustments`),
       ],
       [
+        'GET /v1/orgs/:orgId/scoring/fixtures',
+        200,
+        get(() => '/scoring/fixtures?from=2027-03-01&to=2027-03-31'),
+      ],
+      [
+        'GET /v1/orgs/:orgId/scoring/fixtures/:fixtureId',
+        200,
+        get(() => `/scoring/fixtures/${fixtureA}`),
+      ],
+      [
+        'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/sync',
+        200,
+        send(
+          'post',
+          () => `/scoring/fixtures/${fixtureA}/sync`,
+          () => ({ deviceId: 'phone', sentAt: Date.now(), ops: [] }),
+        ),
+      ],
+      [
         'PATCH /v1/orgs/:orgId/fixtures/:fixtureId',
         200,
         send(

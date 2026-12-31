@@ -1,0 +1,329 @@
+// `pnpm e2e:ios` and `pnpm e2e:android`: builds the app for a server of its own, starts that
+// server (the API on :4300 and a worker, on the dev database) and plays the Maestro flows.
+// See docs/local-setup.md. The flows ask for what only the script can do, such as stopping the
+// API, through the small server in `listen`.
+import { spawn } from 'node:child_process';
+import { mkdirSync, openSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { connect } from 'node:net';
+import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
+import * as platforms from './platforms.mjs';
+
+const HELP = `node e2e/run-e2e.mjs ios|android [options] [flow...]
+  --device <id>   the simulator or emulator to use (or E2E_DEVICE)
+  --build-only    only build the app
+  --skip-build    use what the last run built`;
+
+const APP = resolve(import.meta.dirname, '..');
+const ROOT = resolve(APP, '../..');
+/** Git-ignored: logs, Maestro's screenshots, and what Xcode builds. */
+const OUT = join(ROOT, '.data/e2e-mobile');
+const LOGS = join(OUT, 'logs');
+
+const API_PORT = 4300;
+const WORKER_PORT = 4310;
+const API_URL = `http://localhost:${API_PORT}`;
+const SERVER_ENV = {
+  PORT: String(API_PORT),
+  API_URL,
+  WORKER_HEALTH_PORT: String(WORKER_PORT),
+  // Apart from the dev queues and those of the website's tests.
+  QUEUE_PREFIX: 'ss-e2e-mobile',
+  MEDIA_DIR: '.data/e2e-media',
+  PUBLIC_CACHE_SECONDS: '1',
+  // Never `expo`: nothing here may send a notification.
+  PUSH_PROVIDER: 'log',
+};
+
+let interrupted = false;
+/** How to put things back, the last first. Each runs once. */
+const undos = [];
+function undo(task) {
+  if (interrupted) throw new Error('interrupted');
+  let done = null;
+  const once = () => (done ??= Promise.resolve().then(task));
+  undos.push(once);
+  return once;
+}
+async function putBack() {
+  for (let task = undos.pop(); task; task = undos.pop()) {
+    await task().catch((err) => console.error(`could not tidy up: ${err.message}`));
+  }
+}
+
+/** What runs, by its own process group: Ctrl-C reaches only this script, which then stops all. */
+const running = new Set();
+function start(command, args, { cwd = ROOT, env = {}, stdio = 'inherit', tidying = false } = {}) {
+  if (interrupted && !tidying) throw new Error('interrupted');
+  const [out, err] = Array.isArray(stdio) ? stdio : [stdio, stdio];
+  const child = spawn(command, args, {
+    cwd,
+    env: { ...process.env, ...env },
+    stdio: ['ignore', out, err],
+    detached: true,
+  });
+  // What tidies up is left to finish.
+  if (!tidying) running.add(child);
+  child.ended = new Promise((settle) => {
+    const end = (how) => {
+      running.delete(child);
+      settle(how);
+    };
+    child.once('error', (err) => end(err.message));
+    child.once('close', (code, signal) => end(code === 0 ? null : `ended with ${signal ?? code}`));
+  });
+  return child;
+}
+async function stop(child) {
+  if (!running.has(child)) return;
+  const kill = (signal) => {
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      // Already gone.
+    }
+  };
+  kill('SIGTERM');
+  const force = setTimeout(() => kill('SIGKILL'), 10_000);
+  await child.ended;
+  clearTimeout(force);
+}
+
+async function run(command, args, options) {
+  const problem = await start(command, args, options).ended;
+  if (problem) throw new Error(`${command} ${args[0]}: ${problem}`);
+}
+async function read(command, args, { tidying } = {}) {
+  const child = start(command, args, { stdio: ['pipe', 'pipe'], tidying });
+  let [text, complaint] = ['', ''];
+  child.stdout?.setEncoding('utf8').on('data', (more) => (text += more));
+  child.stderr?.setEncoding('utf8').on('data', (more) => (complaint += more));
+  const problem = await child.ended;
+  if (problem) throw new Error(`${command} ${args[0]}: ${problem}\n${complaint}`.trimEnd());
+  return text;
+}
+/** For `undo`: also runs after Ctrl-C. */
+const tidy = (command, args) => read(command, args, { tidying: true });
+
+const isOpen = (port, host) =>
+  new Promise((settle) => {
+    const socket = connect({ port, host });
+    const end = (open) => {
+      socket.destroy();
+      settle(open);
+    };
+    socket.once('connect', () => end(true));
+    socket.once('error', () => end(false));
+  });
+async function checkPorts() {
+  for (const port of [API_PORT, WORKER_PORT]) {
+    if ((await isOpen(port, '127.0.0.1')) || (await isOpen(port, '::1'))) {
+      throw new Error(`another program uses port ${port}; it is left alone, so stop it first`);
+    }
+  }
+}
+
+/** One of our servers. It writes to a log file, and is ready when `/health` says so. */
+function server(name, port) {
+  const log = openSync(join(LOGS, `${name}.log`), 'a');
+  let child = null;
+  const halt = async () => {
+    if (child) await stop(child);
+    child = null;
+  };
+  undo(halt);
+  return {
+    stop: halt,
+    async start() {
+      if (child) return;
+      child = start(process.execPath, ['dist/main.js'], {
+        cwd: join(ROOT, 'apps', name),
+        env: SERVER_ENV,
+        stdio: [log, log],
+      });
+      const until = Date.now() + 60_000;
+      const healthy = () =>
+        fetch(`http://localhost:${port}/health`).then(
+          (res) => res.ok,
+          () => false,
+        );
+      // An answer does not count when ours has ended: then another program gave it.
+      while (!((await healthy()) && running.has(child))) {
+        if (!running.has(child) || Date.now() > until) {
+          throw new Error(`the ${name} did not start: see ${LOGS}/${name}.log`);
+        }
+        await sleep(200);
+      }
+    },
+  };
+}
+
+/** Lets the flows ask for these things, and nothing else. Only this computer reaches it. */
+async function listen(actions) {
+  const http = createServer((req, res) => {
+    const action = req.method === 'POST' && actions.get(req.url.slice(1));
+    const answer = (status, text) => res.writeHead(status).end(text);
+    if (!action) return answer(404, 'no such action');
+    action().then(
+      (said) => answer(200, said),
+      (err) => {
+        console.error(err);
+        answer(500, err.message);
+      },
+    );
+  });
+  await new Promise((ready, fail) => http.once('error', fail).listen(0, '127.0.0.1', ready));
+  undo(() => {
+    http.close();
+    http.closeAllConnections();
+  });
+  return `http://127.0.0.1:${http.address().port}`;
+}
+
+/** What each flow needs, what it may ask for, and what it must have asked for to count. */
+const FLOWS = {
+  async 'score-offline'({ matchToScore }, api) {
+    const match = await matchToScore(API_URL);
+    return {
+      env: { EMAIL: match.email, PASSWORD: match.password },
+      must: 'check-result',
+      actions: {
+        'stop-api': api.stop,
+        'start-api': api.start,
+        'check-result': match.check,
+      },
+    };
+  },
+  async 'fan-live'({ matchToWatch }) {
+    const match = await matchToWatch(API_URL);
+    let accepted = 0;
+    return {
+      env: { LEAGUE: match.league },
+      must: 'goal-seen',
+      actions: {
+        async 'log-goal'() {
+          await match.goal();
+          accepted = Date.now();
+        },
+        // The flow itself waits 5 seconds at most. This is only to know, and Maestro's own time
+        // is in it.
+        'goal-seen': async () => `${Date.now() - accepted} ms after the API took the goal`,
+      },
+    };
+  },
+};
+
+async function main() {
+  const { values: options, positionals } = parseArgs({
+    args: process.argv.slice(2).filter((arg) => arg !== '--'),
+    allowPositionals: true,
+    options: {
+      device: { type: 'string', default: process.env.E2E_DEVICE },
+      'build-only': { type: 'boolean' },
+      'skip-build': { type: 'boolean' },
+      help: { type: 'boolean' },
+    },
+  });
+  const [name, ...chosen] = positionals;
+  const platform = platforms[name];
+  const flows = chosen.length > 0 ? chosen : Object.keys(FLOWS);
+  if (options.help || !platform || flows.some((flow) => !FLOWS[flow])) {
+    console.log(`${HELP}\nflows: ${Object.keys(FLOWS).join(', ')}`);
+    process.exitCode = options.help ? 0 : 1;
+    return;
+  }
+  const sh = { run, read, undo, tidy };
+  const place = { app: APP, out: OUT, apiUrl: API_URL, port: API_PORT };
+  Object.assign(process.env, {
+    MAESTRO_CLI_NO_ANALYTICS: '1',
+    MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true',
+    MAESTRO_DISABLE_UPDATE_CHECK: 'true',
+    MAESTRO_DRIVER_STARTUP_TIMEOUT: process.env.MAESTRO_DRIVER_STARTUP_TIMEOUT ?? '300000',
+  });
+
+  platforms.android.removeLeftovers(APP);
+
+  // All that can be missing, before the parts that take long.
+  let device;
+  if (!options['build-only']) {
+    try {
+      process.loadEnvFile(join(ROOT, '.env'));
+    } catch {
+      throw new Error('there is no .env: see docs/local-setup.md');
+    }
+    await checkPorts();
+    await read('maestro', ['--version']).catch(() => {
+      throw new Error('Maestro is missing: brew install mobile-dev-inc/tap/maestro');
+    });
+    device = await platform.device(sh, options.device);
+  }
+
+  await run('pnpm', [
+    ...['-w', 'exec', 'turbo', 'run', 'build'],
+    ...['--filter=@ss/api', '--filter=@ss/worker', '--filter=@ss/mobile^...'],
+  ]);
+  if (!options['skip-build']) await platform.build(sh, place);
+  if (options['build-only']) return;
+
+  rmSync(LOGS, { recursive: true, force: true });
+  mkdirSync(LOGS, { recursive: true });
+  await run('pnpm', ['--filter', '@ss/db', 'db:deploy']);
+  await run('pnpm', ['--filter', '@ss/db', 'db:seed']);
+  const [api, worker] = [server('api', API_PORT), server('worker', WORKER_PORT)];
+  // Again: the build took long.
+  await checkPorts();
+  await Promise.all([api.start(), worker.start()]);
+
+  // Not before the build: it needs the libraries' dist folders.
+  const seed = await import('./seed.mjs');
+  const env = {};
+  const actions = new Map();
+  const missing = new Set();
+  for (const flow of flows) {
+    const made = await FLOWS[flow](seed, api);
+    Object.assign(env, made.env);
+    missing.add(made.must);
+    for (const [action, task] of Object.entries(made.actions)) {
+      actions.set(action, async () => {
+        const said = (await task()) ?? 'done';
+        missing.delete(action);
+        console.log(`${action}: ${said}`);
+        return said;
+      });
+    }
+  }
+  env.CONTROL_URL = await listen(actions);
+
+  await platform.install(sh, device, place);
+  console.log(`Playing ${flows.join(' and ')} on ${device.name}`);
+  await run('maestro', [
+    ...['--udid', device.id, 'test', '--no-ansi', '--flatten-debug-output'],
+    ...['--debug-output', join(LOGS, 'maestro')],
+    ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
+    ...flows.map((flow) => join(import.meta.dirname, 'flows', `${flow}.yaml`)),
+  ]);
+  if (missing.size > 0) throw new Error(`the flows never asked for ${[...missing].join(', ')}`);
+  console.log('All flows passed');
+}
+
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, () => {
+    if (interrupted) return;
+    interrupted = true;
+    console.error(`${signal}: stopping what this run started`);
+    void Promise.all([...running].map(stop))
+      .then(putBack)
+      .then(() => process.exit(130));
+  });
+}
+
+try {
+  await main();
+} catch (err) {
+  if (!interrupted) console.error(`\n${err.message}`);
+  process.exitCode = 1;
+} finally {
+  if (!interrupted) await putBack();
+}

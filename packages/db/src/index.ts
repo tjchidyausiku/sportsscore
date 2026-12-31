@@ -32,11 +32,15 @@ export const TENANT_MODELS = [
   'Fixture',
   'LineupEntry',
   'MatchEvent',
+  'MatchState',
+  'ScoringOp',
+  'MatchSignOff',
   'PlayerMatchStat',
   'StandingsSnapshot',
   'StandingAdjustment',
   'SiteSettings',
   'NewsPost',
+  'Follow',
 ] as const;
 export type TenantModel = (typeof TENANT_MODELS)[number];
 
@@ -372,7 +376,7 @@ export function scopeTenantArgs(
  *   scalar FK form instead (e.g. `actorUserId: null`);
  * - any operation not listed in scopeTenantArgs.
  *
- * NOT scoped: non-tenant models (Organisation, User, Country, RefreshToken)
+ * NOT scoped: non-tenant models (Organisation, User, Country, RefreshToken, Device)
  * pass through unchanged, including their includes of tenant relations, e.g.
  * `organisation.findUnique({ include: { memberships: true } })`. Raw SQL
  * (`$queryRaw`, `$executeRaw`) is never scoped. Reach tenant data only through
@@ -414,3 +418,4 @@ export function tenantPrisma(organisationId: string) {
 export type TenantPrismaClient = ReturnType<typeof tenantScoped>;
 
 export { assertSafeTestDatabaseUrl } from './test-guard';
+export * from './public';

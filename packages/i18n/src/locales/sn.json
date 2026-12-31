@@ -1,4 +1,12 @@
 {
   "auth.login": "Pinda",
-  "auth.register": "Nyoresa"
+  "auth.register": "Nyoresa",
+  "notifications.lineups": "Vatambi vasarudzwa",
+  "notifications.kickoff": "Mutambo watanga",
+  "notifications.halfTime": "Hafu yekutanga yapera",
+  "notifications.normalTime": "Hafu yechipiri yapera",
+  "notifications.quarterEnd": "Kota {number} yapera",
+  "notifications.periodEnd": "Chikamu {number} chapera",
+  "notifications.extraTimeEnd": "Nguva yekuwedzera {number} yapera",
+  "notifications.fullTime": "Mutambo wapera"
 }

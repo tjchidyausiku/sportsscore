@@ -3,9 +3,11 @@ import { STANDINGS_QUEUE, type StandingsJob } from '@ss/jobs';
 import { SPORTS } from '@ss/sports';
 import { Queue } from 'bullmq';
 import Redis from 'ioredis';
-import { loadWorkerConfig } from './config';
+import { configWarning, loadWorkerConfig } from './config';
 import { within } from './deadline';
 import { createHealthServer, redisReachable } from './health';
+import { startNotifications } from './notify/notify';
+import { ExpoPushSender, LogPushSender } from './notify/push-sender';
 import { startSweep, sweepStaleStandings } from './sweep';
 import { createSweepEnqueue } from './sweep-queue';
 import { createStandingsWorker } from './worker';
@@ -14,6 +16,8 @@ const CLOSE_DEADLINE_MS = 5000;
 
 async function bootstrap(): Promise<void> {
   const config = loadWorkerConfig();
+  const warning = configWarning(config);
+  if (warning !== null) console.warn(`warning: ${warning}`);
 
   const prisma = new PrismaClient({ datasources: { db: { url: config.DATABASE_URL } } });
   // maxRetriesPerRequest: null is BullMQ's requirement for a worker connection.
@@ -28,16 +32,28 @@ async function bootstrap(): Promise<void> {
     registry: SPORTS,
     concurrency: 4,
   });
+  const log = (line: string): void => console.log(line);
+  const notifications = startNotifications({
+    connection,
+    prefix: config.QUEUE_PREFIX,
+    prisma,
+    registry: SPORTS,
+    sender:
+      config.PUSH_PROVIDER === 'expo'
+        ? new ExpoPushSender(fetch, config.EXPO_ACCESS_TOKEN)
+        : new LogPushSender(log),
+    project: config.EXPO_PROJECT,
+    log,
+  });
   const server = createHealthServer(() => redisReachable(connection));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(config.WORKER_HEALTH_PORT, resolve);
   });
   console.log(
-    `standings worker running (prefix ${config.QUEUE_PREFIX}); health on :${config.WORKER_HEALTH_PORT}`,
+    `worker running (prefix ${config.QUEUE_PREFIX}, push provider ${config.PUSH_PROVIDER}); health on :${config.WORKER_HEALTH_PORT}`,
   );
 
-  const log = (line: string): void => console.log(line);
   const queue = new Queue<StandingsJob>(STANDINGS_QUEUE, {
     connection,
     prefix: config.QUEUE_PREFIX,
@@ -72,7 +88,7 @@ async function bootstrap(): Promise<void> {
       // A sweep waiting on an unreachable Redis must not hold up the shutdown.
       await within(sweeper.stop(), CLOSE_DEADLINE_MS).catch(() => undefined);
       // close() stops taking jobs and waits for the running ones to finish.
-      await worker.close();
+      await Promise.all([worker.close(), notifications.close()]);
       await within(queue.close(), CLOSE_DEADLINE_MS).catch(() => undefined);
       if (connection.status === 'ready') await connection.quit().catch(() => undefined);
       connection.disconnect();

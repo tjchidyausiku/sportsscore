@@ -1,4 +1,12 @@
 {
   "auth.login": "Ngena",
-  "auth.register": "Bhalisa"
+  "auth.register": "Bhalisa",
+  "notifications.lineups": "Abadlali sebekhethiwe",
+  "notifications.kickoff": "Umdlalo usuqalile",
+  "notifications.halfTime": "Isiqabu sokuqala sesiphelile",
+  "notifications.normalTime": "Isiqabu sesibili sesiphelile",
+  "notifications.quarterEnd": "Ikota {number} isiphelile",
+  "notifications.periodEnd": "Isigaba {number} sesiphelile",
+  "notifications.extraTimeEnd": "Isikhathi esengeziweyo {number} sesiphelile",
+  "notifications.fullTime": "Umdlalo usuphelile"
 }

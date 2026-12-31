@@ -15,6 +15,7 @@ import { OrgAccessGuard } from '../orgs/org-access.guard';
 import { ADMIN_ROLES } from '../orgs/role-grants';
 import { Roles } from '../orgs/roles.decorator';
 import { CreateFixtureDto, GenerateFixturesDto, ListFixturesQuery, UpdateFixtureDto } from './dto';
+import { Expected, type ExpectedMatch } from '../matches/expected';
 import { FixturesService, type FixturePage, type FixtureView } from './fixtures.service';
 
 @Controller('orgs/:orgId')
@@ -51,7 +52,7 @@ export class FixturesController {
     return this.fixtures.list(ctx, divisionId, query);
   }
 
-  /** Deletes the division's whole fixture list; 409 once a result or match event exists. */
+  /** Deletes the division's whole fixture list; 409 once a match is on, or a result or event exists. */
   @Delete('divisions/:divisionId/fixtures')
   @Roles(...ADMIN_ROLES)
   removeAll(
@@ -72,7 +73,8 @@ export class FixturesController {
     @Ctx() ctx: ClubCtx,
     @Param('fixtureId') fixtureId: string,
     @Body() dto: UpdateFixtureDto,
+    @Expected() expected: ExpectedMatch,
   ): Promise<FixtureView> {
-    return this.fixtures.update(ctx, fixtureId, dto);
+    return this.fixtures.update(ctx, fixtureId, dto, expected);
   }
 }

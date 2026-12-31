@@ -7,6 +7,7 @@ const pos = (key: string) => ({
   labelKey: `sports.${k}.position.${key}`,
   group: FWD.has(key) ? 'FWD' : 'BACK',
 });
+const leader = (stat: string) => ({ stat, labelKey: `sports.${k}.leader.${stat}` });
 const act = (key: string, rest: Omit<ActionType, 'key' | 'labelKey'>): ActionType => ({
   key,
   labelKey: `sports.${k}.action.${key}`,
@@ -29,9 +30,12 @@ const kick = (key: string, score: number, stat: string): ActionType =>
 
 export const rugby: SportDefinition = {
   key: k,
-  version: 1,
+  version: 2,
   nameKey: `sports.${k}`,
   periods: { count: 2, minutes: 40, overtimeMinutes: 10 },
+  clock: 'up',
+  notify: 'everyScore',
+  leaders: [leader('tries')],
   positions: [
     'PROP',
     'HOOKER',
@@ -61,11 +65,13 @@ export const rugby: SportDefinition = {
     act('yellowCard', {
       requiresPlayer: true,
       secondary: null,
+      fromBench: true,
       effects: { player: { yellowCards: 1 } },
     }),
     act('redCard', {
       requiresPlayer: true,
       secondary: null,
+      fromBench: true,
       sendOff: true,
       effects: { player: { redCards: 1 } },
     }),

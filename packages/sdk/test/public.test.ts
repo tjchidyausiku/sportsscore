@@ -57,6 +57,18 @@ describe('createPublicClient', () => {
     ]);
   });
 
+  it('reads the directory and leaders', async () => {
+    const { client, fetch } = setup(async () => reply(200, {}));
+    await client.directory();
+    await client.directory({ q: 'dyn & co', cursor: undefined, limit: 5 });
+    await client.site('a').leaders('d/1');
+    expect(fetch.mock.calls.map(([url]) => url.replace('http://api.test/v1/public', ''))).toEqual([
+      '/directory',
+      '/directory?q=dyn%20%26%20co&limit=5',
+      '/sites/a/divisions/d%2F1/leaders',
+    ]);
+  });
+
   it('only ever sends a GET without credentials', async () => {
     const { client, fetch } = setup(async () => reply(200, []));
     await client.site('a').get();
