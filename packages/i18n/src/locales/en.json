@@ -1314,6 +1314,7 @@
   "mobile.share.failed": "The picture could not be shared from this phone. Try again.",
   "mobile.share.askTitle": "Share this score?",
   "mobile.share.askText": "This is not the official result. The picture says so, but it can be forwarded.",
+  "mobile.share.askProvisional": "This result is provisional. The picture says so, but it can be forwarded.",
   "mobile.share.notOfficial": "Not official yet",
   "mobile.share.moreTimes": "+{count} more",
   "mobile.share.askYes": "Share anyway",

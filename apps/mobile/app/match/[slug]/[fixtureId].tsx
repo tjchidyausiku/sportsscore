@@ -19,7 +19,7 @@ import { useNow } from '@/fan/useNow';
 import { usePull } from '@/fan/usePull';
 import { useScoreNews } from '@/fan/useScoreNews';
 import { useWhen } from '@/fan/when';
-import { scoreWords, versus } from '@/fan/words';
+import { versus } from '@/fan/words';
 import { useI18n } from '@/i18n';
 import { GAP } from '@/theme';
 import { Screen, Text } from '@/ui';
@@ -39,7 +39,7 @@ export default function MatchPage() {
   const newest = useNewest();
   const known: Known | null = match.data && newest(match.data);
   useLive(slug ?? '', known && isDue(known.fixture, now) ? [id] : []);
-  useScoreNews(known && scoreWords(t, known.fixture));
+  useScoreNews(known && known.fixture);
   const pull = usePull(match.loading, () => {
     site.refresh();
     match.refresh();

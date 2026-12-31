@@ -1,4 +1,4 @@
-import type { PublicFixture } from '@ss/sdk';
+import { verificationOf, type PublicFixture } from '@ss/sdk';
 import { useIsFocused } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useFan } from '@/AppProvider';
@@ -12,8 +12,13 @@ const LATE_MS = 3 * 60 * 60_000;
 /** The API counts a match that is still in play after this as forgotten. */
 export const FORGOTTEN_MS = 24 * 60 * 60_000;
 
-/** Whether a match is in play, or could be at any moment. */
-export function isDue({ status, kickoffAt }: PublicFixture, now: number): boolean {
+/**
+ * Whether a match is in play, or could be at any moment, or is over with a result that is
+ * still to be confirmed.
+ */
+export function isDue(fixture: PublicFixture, now: number): boolean {
+  const { status, kickoffAt } = fixture;
+  if (verificationOf(fixture) === 'provisional') return true;
   const since = now - Date.parse(kickoffAt);
   if (status === 'LIVE') return since < FORGOTTEN_MS;
   return status === 'SCHEDULED' && since >= -EARLY_MS && since < LATE_MS;
@@ -35,20 +40,23 @@ export function useWatched(matches: readonly Watched[]): void {
   }, [live]);
 }
 
-/** The same for matches of one site: those that are in play, or about to be. */
+/** The same for matches of one site: those that `isDue`. */
 export function useLive(slug: string, ids: readonly string[]): void {
   useWatched(ids.map((id) => ({ slug, id, rank: 0 })));
+}
+
+/** Lower goes first: what is in play, then what is about to be, then results, the latest first. */
+function rankOf({ status, kickoffAt }: PublicFixture, now: number): number {
+  if (status === 'LIVE') return 0;
+  const away = Math.abs(now - Date.parse(kickoffAt));
+  return status === 'SCHEDULED' ? 1 + away : 1 + LATE_MS + away;
 }
 
 /** Those of the matches that are worth watching, the most urgent first. */
 export const dueOf = (slug: string, matches: readonly PublicFixture[], now: number): Watched[] =>
   matches
     .filter((match) => isDue(match, now))
-    .map((match) => ({
-      slug,
-      id: match.id,
-      rank: match.status === 'LIVE' ? 0 : 1 + Math.abs(now - Date.parse(match.kickoffAt)),
-    }));
+    .map((match) => ({ slug, id: match.id, rank: rankOf(match, now) }));
 
 /** Gives each match as it was last heard of, from whichever side. */
 export function useNewest(): (fixture: PublicFixture) => Known {

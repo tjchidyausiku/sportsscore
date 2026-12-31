@@ -99,6 +99,18 @@ export const ended = (of: PublicFixture, score: [number, number], revision = 9):
   live: null,
 });
 
+/** The result of a match that two teams recorded. */
+export const provisional = (
+  of: PublicFixture,
+  score: [number, number],
+  revision?: number,
+): PublicFixture => ({ ...ended(of, score, revision), verification: 'provisional' });
+export const confirmed = (
+  of: PublicFixture,
+  score: [number, number],
+  revision?: number,
+): PublicFixture => ({ ...ended(of, score, revision), verification: 'confirmed' });
+
 export const goal = (
   minute: number,
   side: 'home' | 'away',

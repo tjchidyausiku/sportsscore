@@ -187,6 +187,12 @@ export function Table(props: {
           </Text>
         </>
       )}
+      {/* Not in an answer from before the field was added. */}
+      {rows.length > 0 && standings.includesProvisional === true && (
+        <Text kind="small" muted>
+          {t('public.includesProvisional')}
+        </Text>
+      )}
     </View>
   );
 }

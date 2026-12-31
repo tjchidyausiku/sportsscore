@@ -133,6 +133,16 @@ export const isOfficial = (standing: Standing, { match, own }: MatchView): boole
     isScore(standing.score, match) &&
     !['provisional', 'referee'].includes(agreementOf(own)));
 
+/** What a picture of the result says about it; null for the official one. */
+export type ShareNote = 'provisional' | 'notOfficial' | null;
+
+export function shareNoteOf(standing: Standing, view: MatchView): ShareNote {
+  if (isOfficial(standing, view)) return null;
+  const { kind } = standing;
+  const isResult = kind === 'others' && isScore(standing.score, view.match);
+  return kind === 'provisional' || kind === 'referee' || isResult ? 'provisional' : 'notOfficial';
+}
+
 /** Whether the user may type the names of who signs, unless the server said otherwise. */
 export const maySign = ({ pack, seat }: MatchView): boolean =>
   actsForAll(pack) && seat.strandedOf('signOffs') === 0;

@@ -4,6 +4,7 @@ import { Dimensions, StyleSheet } from 'react-native';
 import { boot } from '@/boot';
 import { appState, live, network } from './fakes';
 import {
+  confirmed,
   ended,
   goal,
   match,
@@ -11,6 +12,7 @@ import {
   NOT_PUBLIC,
   playing,
   PREMIER,
+  provisional,
   serveDevices,
   serveSites,
   site,
@@ -147,6 +149,42 @@ describe('Home', () => {
     byo.fixtures = [playing(byo.fixtures![0]!, [2, 2], 5)];
     await later(35 * 60_000);
     expect(cards()[0]).toMatch(/2 – 2.*Live/);
+  });
+
+  it('says which results are provisional, and follows them after what is in play', async () => {
+    const at = (day: number) => `2026-12-${day}T13:00:00.000Z`;
+    const old = provisional(match('old', 'Ngezi', 'Triangle', at(20)), [2, 2]);
+    harare.fixtures = [
+      old,
+      confirmed(match('sure', 'CAPS', 'Herentals', at(19)), [1, 0]),
+      match('soon', 'Dynamos', 'CAPS', '2026-12-23T12:05:00.000Z'),
+      playing(match('now', 'Last', 'One', '2026-12-23T11:58:00.000Z'), [0, 0], 1),
+    ];
+    await following(league('harare'));
+    await open('/');
+    const card = (name: string) => cards().find((text) => text.startsWith(name));
+    expect(card('Ngezi v Triangle')).toMatch(/2 – 2, Full time, Provisional, /);
+    expect(screen.getAllByText('Provisional')).toHaveLength(1);
+    expect(card('CAPS v Herentals')).not.toMatch(/Full time|Confirmed/);
+    expect([...live.socket().watched.keys()]).toEqual(['now', 'soon', 'old']);
+    await act(async () => live.socket().send(message('harare', confirmed(old, [2, 2], 10))));
+    expect(card('Ngezi v Triangle')).not.toMatch(/Provisional/);
+    expect([...live.socket().watched.keys()]).toEqual(['now', 'soon']);
+  });
+
+  it('asks again for a followed match whose result is provisional', async () => {
+    const one = match('one', 'Ngezi', 'Triangle', '2026-12-20T13:00:00.000Z');
+    harare.fixtures = [provisional(one, [2, 2])];
+    await following({ slug: 'harare', kind: 'FIXTURE', targetId: 'one' });
+    await open('/');
+    expect(cards()[0]).toMatch(/Provisional/);
+    harare.fixtures = [confirmed(one, [2, 2], 10)];
+    await leaveAndReturn(5 * 60_000);
+    expect(cards()[0]).toMatch(/2 – 2/);
+    expect(cards()[0]).not.toMatch(/Provisional/);
+    const asked = network.requests.length;
+    await leaveAndReturn(5 * 60_000);
+    expect(network.requests).toHaveLength(asked);
   });
 
   it('watches 50 matches at most, those in play first', async () => {
@@ -597,6 +635,19 @@ describe('an organisation', () => {
     expect(screen.queryByTestId('numbers', HIDDEN)).toBeNull();
     expect(screen.getByText('Played 2 · Points 9')).toBeOnTheScreen();
     size.mockRestore();
+  });
+
+  it.each([
+    ['one counts', { includesProvisional: true }, 1],
+    ['there is no table yet', { includesProvisional: true, tables: null }, 0],
+    ['none counts', {}, 0],
+    ['the answer is an old one', { includesProvisional: undefined }, 0],
+  ])('says below the table whether provisional results count: %s', async (_, over, shown) => {
+    const body = { ...standings(['Dynamos', 'Ngezi']), ...over };
+    network.on(TABLE, { status: 200, body });
+    await open('/org/harare');
+    await choose('Tables');
+    expect(screen.queryAllByText('Includes provisional results')).toHaveLength(shown);
   });
 
   it('says what the organisers changed in the table', async () => {

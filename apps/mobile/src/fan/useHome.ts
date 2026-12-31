@@ -1,4 +1,4 @@
-import type { PublicMatch, PublicSite } from '@ss/sdk';
+import { verificationOf, type PublicMatch, type PublicSite } from '@ss/sdk';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useFan } from '@/AppProvider';
@@ -121,9 +121,10 @@ export function useHome(): HomeView {
           ...more.matches
             .filter((id) => {
               const { data: match, failure } = data.entry<PublicMatch>(keys.match(slug, id));
-              // One that is over, or gone, stays that.
+              // One that is over, or gone, stays that, unless its result is to be confirmed.
               if (how === 'pull') return true;
-              return failure !== 'missing' && match?.status !== 'COMPLETED';
+              if (failure === 'missing') return false;
+              return match?.status !== 'COMPLETED' || verificationOf(match) === 'provisional';
             })
             .slice(0, MOST_SINGLE)
             .map((id) => data.load(keys.match(slug, id), () => api.fixture(id), how)),

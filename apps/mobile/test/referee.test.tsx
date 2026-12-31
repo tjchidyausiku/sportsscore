@@ -376,6 +376,9 @@ describe('a match on one phone', () => {
     const server = finished();
     await start('/report');
     expect(text('This result is provisional until the referee has signed it.')).toBeOnTheScreen();
+    await press('Share result picture');
+    expect(text(/^This result is provisional\. The picture says so/)).toBeOnTheScreen();
+    await press('Cancel');
     await press('Sign off');
     expect(text('Has to sign this match')).toBeOnTheScreen();
     await choose(REFEREE_ROW);

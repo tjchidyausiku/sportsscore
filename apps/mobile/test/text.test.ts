@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FixtureStatus, OrgType, TeamGender } from '@ss/sdk';
+import type { FixtureStatus, OrgType, PublicVerification, TeamGender } from '@ss/sdk';
 import type { MissingWhat } from '@/fan/Missing';
 import type { MatchDay } from '@/scoring/matches';
 import { SPORTS } from '@ss/sports';
@@ -29,12 +29,14 @@ const DAYS: Record<Exclude<MatchDay['when'], 'date'>, true> = {
   tomorrow: true,
   yesterday: true,
 };
+const VERIFICATIONS: Record<PublicVerification, true> = { provisional: true, confirmed: true };
 /** What can follow the start of a key. The types keep these complete. */
 const BUILT: Record<string, string[]> = {
   'fixtures.status.': Object.keys(STATUSES),
   'mobile.matches.': Object.keys(DAYS),
   'mobile.missing.': Object.keys(MISSING),
   'orgs.type.': Object.keys(ORGS),
+  'public.': Object.keys(VERIFICATIONS),
   'teams.gender.': Object.keys(GENDERS),
   'mobile.stat.': SPORTS.list().flatMap(statsOf),
 };

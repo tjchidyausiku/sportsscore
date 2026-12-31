@@ -1,4 +1,4 @@
-import type { PublicTeamRef } from '@ss/sdk';
+import { verificationOf, type PublicTeamRef } from '@ss/sdk';
 import { useRouter } from 'expo-router';
 import { Pressable, useWindowDimensions, View } from 'react-native';
 import { useI18n } from '@/i18n';
@@ -25,8 +25,10 @@ export function Scoreboard({ slug, match, now }: { slug: string; match: Known; n
   const room = useRoom() - 2 * PADDING;
   const scoreText = score && t('fixtures.score', score);
   const number = scoreText ? fitNumber(scoreText, 44, fontScale, room) : undefined;
-  const statusText =
-    statusWords(t, fixture, now) ?? (score ? t('fixtures.status.COMPLETED') : null);
+  const verification = verificationOf(fixture);
+  const statusText = verification
+    ? `${t('public.fullTime')} · ${t(`public.${verification}`)}`
+    : (statusWords(t, fixture, now) ?? (score ? t('fixtures.status.COMPLETED') : null));
   const period = periodWords(t, match);
   const def = sportOf(fixture.sport);
   // Large names need the whole width.
@@ -105,6 +107,9 @@ export function Scoreboard({ slug, match, now }: { slug: string; match: Known; n
           {period && <Text>{period}</Text>}
           {def && clock && <ClockFace def={def} clock={clock} now={steadyNow} room={room} />}
         </View>
+      )}
+      {verification === 'provisional' && (
+        <Text style={{ textAlign: 'center' }}>{t('public.provisionalHint')}</Text>
       )}
     </View>
   );

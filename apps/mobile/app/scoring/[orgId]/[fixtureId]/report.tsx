@@ -6,7 +6,14 @@ import { FinishMatch } from '@/scoring/FinishMatch';
 import { matchScreen } from '@/scoring/MatchGate';
 import { MatchNotices } from '@/scoring/MatchNotices';
 import { MatchReport } from '@/scoring/MatchReport';
-import { canSign, isOfficial, needsFinish, scoringTimes, standingOf } from '@/scoring/report';
+import {
+  canSign,
+  needsFinish,
+  scoringTimes,
+  shareNoteOf,
+  standingOf,
+  type ShareNote,
+} from '@/scoring/report';
 import type { ResultCardData } from '@/scoring/ResultCard';
 import { isTyped, takesActions } from '@/scoring/rules';
 import { shareResult } from '@/scoring/share';
@@ -46,7 +53,7 @@ function Report({ fixtureId }: { fixtureId: string }) {
       )}
       {!isNext && sign}
       {match.status === 'COMPLETED' && (
-        <ShareButton view={view} words={words} official={isOfficial(standing, view)} />
+        <ShareButton view={view} words={words} note={shareNoteOf(standing, view)} />
       )}
       {takesActions(closure) && (
         <Button
@@ -59,8 +66,8 @@ function Report({ fixtureId }: { fixtureId: string }) {
   );
 }
 
-function ShareButton(props: { view: MatchView; words: Words; official: boolean }) {
-  const { view, words, official } = props;
+function ShareButton(props: { view: MatchView; words: Words; note: ShareNote }) {
+  const { view, words, note } = props;
   const { t, locale } = useI18n();
   const once = useOnce();
   const [asking, setAsking] = useState(false);
@@ -84,7 +91,7 @@ function ShareButton(props: { view: MatchView; words: Words; official: boolean }
           opened();
           if (isCurrent()) setBusy(false);
         };
-        shareResult(card, official, free)
+        shareResult(card, note, free)
           .then(
             // The share sheet of iOS closes together with the panel it stands on, so that stays
             // until now.
@@ -95,7 +102,7 @@ function ShareButton(props: { view: MatchView; words: Words; official: boolean }
       });
     });
   }
-  const press = () => (official ? void share() : setAsking(true));
+  const press = () => (note === null ? void share() : setAsking(true));
   const error = failed ? t('mobile.share.failed') : null;
   return (
     <>
@@ -110,7 +117,7 @@ function ShareButton(props: { view: MatchView; words: Words; official: boolean }
       <ConfirmSheet
         visible={asking}
         title={t('mobile.share.askTitle')}
-        text={t('mobile.share.askText')}
+        text={t(note === 'provisional' ? 'mobile.share.askProvisional' : 'mobile.share.askText')}
         error={error}
         busy={busy}
         locked={busy}

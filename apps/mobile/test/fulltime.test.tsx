@@ -1088,7 +1088,7 @@ const CARD: ResultCardData = {
 const card = (data: ResultCardData) =>
   render(
     <I18nProvider initial="en" onChoice={async () => {}}>
-      <ResultCard card={data} official />
+      <ResultCard card={data} note={null} />
     </I18nProvider>,
   );
 

@@ -1,8 +1,8 @@
 import type { SignInput, SideKey } from '@ss/sdk';
 import type { NewOp } from '@ss/scoring';
-import { act, screen } from 'expo-router/testing-library';
+import { act, screen, within } from 'expo-router/testing-library';
 import { boot } from '@/boot';
-import { appState, network, shareSheet } from './fakes';
+import { appState, camera, network, shareSheet } from './fakes';
 import {
   advance,
   BASKETBALL,
@@ -608,6 +608,9 @@ describe('after full time, with two teams', () => {
     await start('/report', FOOTBALL, ['home']);
     await press('Share result picture');
     expect(text('Share this score?')).toBeOnTheScreen();
+    expect(
+      text('This result is provisional. The picture says so, but it can be forwarded.'),
+    ).toBeOnTheScreen();
     await press('Cancel');
     expect(shareSheet.shared).toEqual([]);
     server.signFor('home');
@@ -615,6 +618,48 @@ describe('after full time, with two teams', () => {
     await news();
     await press('Share result picture');
     expect(text('Share this score?')).toBeNull();
+  });
+
+  /** Shares the result, and gives the text of the picture as it was taken. */
+  async function pictureText(asked: boolean): Promise<string> {
+    let taken = () => {};
+    camera.busy = new Promise((resolve) => (taken = resolve));
+    await press('Share result picture');
+    if (asked) await press('Share anyway');
+    await advance(200);
+    const card = screen.getByTestId('result-picture', { includeHiddenElements: true });
+    const shown = within(card)
+      .getAllByText(/./, { includeHiddenElements: true })
+      .map((e) => [e.props.children].flat().join(''))
+      .join(' | ');
+    await act(async () => taken());
+    await advance(100);
+    return shown;
+  }
+
+  it('the picture says that a result is provisional, and nothing about it once confirmed', async () => {
+    const { server } = await match();
+    // The teams sign what the referee has signed.
+    server.refereeSigns('T. Moyo', 'home');
+    server.signFor('home', 'Rudo');
+    await start('/report', FOOTBALL, ['home']);
+    const before = await pictureText(true);
+    expect(before).toMatch(/Dynamos/);
+    expect(before).toMatch(/\| Provisional \|/);
+    server.signFor('away', 'Farai', 'u3');
+    await news();
+    const after = await pictureText(false);
+    expect(after).toMatch(/Dynamos/);
+    expect(after).not.toMatch(/Provisional|Confirmed|official/i);
+    // Nor who signed it, or for whom it waited.
+    expect(before + after).not.toMatch(/Rudo|Farai|Moyo|Tendai|sign|refer/i);
+  });
+
+  it('nor does it say why the league confirmed it', async () => {
+    const { server } = await match();
+    server.confirm('Chipo', 'Checked with the referee');
+    await start('/report', FOOTBALL, ['home']);
+    expect(await pictureText(false)).not.toMatch(/Chipo|Checked|league has|Provisional/i);
   });
 
   it('nobody of a team changes anything once the league has confirmed', async () => {
