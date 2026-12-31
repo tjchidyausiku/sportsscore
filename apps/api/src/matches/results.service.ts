@@ -73,6 +73,15 @@ const FROM_ENTRIES = {
 } as const satisfies Prisma.FixtureSelect;
 type FixtureOf = Prisma.FixtureGetPayload<{ select: typeof FROM_ENTRIES }>;
 
+/** Whether the result that is stored has the score of the one that the entries make. */
+function hasScoreOf(
+  { homeResult, awayResult }: Pick<FixtureOf, 'homeResult' | 'awayResult'>,
+  { sides }: EntriesResult,
+): boolean {
+  const scoreOf = (side: unknown) => (side as { score?: number } | null)?.score;
+  return scoreOf(homeResult) === sides.home.score && scoreOf(awayResult) === sides.away.score;
+}
+
 @Injectable()
 export class ResultsService {
   constructor(
@@ -204,15 +213,14 @@ export class ResultsService {
       return { bumped: [], news: [] };
     }
     const bumped = await bumpDivisions(tx, [fixture.divisionId]);
-    // `store` clears it.
+    // `store` may clear it.
     const tell = await tellsCorrection(tx, fixtureId);
     await this.store(tx, ctx, fixture, made, (bumped[0] as BumpedDivision).version, {});
-    const scoreOf = (side: unknown) => (side as { score?: number } | null)?.score;
-    const same =
-      scoreOf(fixture.homeResult) === made.sides.home.score &&
-      scoreOf(fixture.awayResult) === made.sides.away.score;
     const match = { organisationId: ctx.orgId, fixtureId };
-    return { bumped, news: tell && !same ? await correctedNews(tx, match) : [] };
+    return {
+      bumped,
+      news: tell && !hasScoreOf(fixture, made) ? await correctedNews(tx, match) : [],
+    };
   }
 
   private async fixtureOf(tx: TenantTx, fixtureId: string): Promise<FixtureOf> {
@@ -233,11 +241,13 @@ export class ResultsService {
   private async store(
     tx: TenantTx,
     ctx: ClubCtx,
-    { id: fixtureId, homeResult, awayResult }: FixtureOf,
-    { sides, stats, events }: EntriesResult,
+    fixture: FixtureOf,
+    made: EntriesResult,
     version: number,
     entered: { resultEnteredAt?: Date },
   ): Promise<void> {
+    const { id: fixtureId, homeResult, awayResult } = fixture;
+    const { sides, stats, events } = made;
     await tx.playerMatchStat.deleteMany({ where: { fixtureId } });
     if (stats.length > 0) {
       await tx.playerMatchStat.createMany({
@@ -257,7 +267,7 @@ export class ResultsService {
     await clearSignOffs(tx, fixtureId);
     await keepSetting(tx, fixtureId);
     await this.states.touchState(tx, ctx, fixtureId);
-    await this.states.settleResult(tx, fixtureId);
+    await this.states.settleResult(tx, fixtureId, { same: hasScoreOf(fixture, made) });
     await refreshVerification(tx, fixtureId);
     await audit(tx, ctx, 'result.fromEvents', 'Fixture', fixtureId, {
       source: 'EVENTS',

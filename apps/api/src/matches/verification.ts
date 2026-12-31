@@ -152,7 +152,7 @@ async function markStale(tx: TenantTx, fixtureId: string): Promise<void> {
   });
   if (fixture?.status !== 'COMPLETED' || fixture.resultSource !== 'EVENTS') return;
   if (fixture.verification !== 'provisional') {
-    // It stays so until the result is made again, whatever else arrives before that.
+    // It stays so until the score changes, whatever else arrives before that.
     await tx.matchState.updateMany({ where: { fixtureId }, data: { tellCorrection: true } });
   }
   await tx.matchState.updateMany({
@@ -162,8 +162,10 @@ async function markStale(tx: TenantTx, fixtureId: string): Promise<void> {
 }
 
 /**
- * Whether followers hear of it when the entries make another score now. They were told that a
- * provisional result may still change, so of that they hear nothing.
+ * Whether followers hear of it when the entries make another score now. What counts is what they
+ * were told: who read "provisional" knows that it may change, and hears nothing. Who read the
+ * score as final hears once that it changed, also when the result has become provisional since,
+ * with the same score. A result that is typed or cleared starts anew.
  */
 export async function tellsCorrection(tx: TenantTx, fixtureId: string): Promise<boolean> {
   const state = await tx.matchState.findUnique({

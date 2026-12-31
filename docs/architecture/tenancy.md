@@ -128,7 +128,8 @@ the clock (`MatchState.deviceId`). `apps/api/src/scoring/seats.ts` decides both.
   alone turns what is stored into that, for the API and the worker. It does not say that the
   league confirmed a result, nor what a provisional one waits for.
 - A provisional result may change without a word to the followers. Whatever changes one that was
-  not provisional sets `MatchState.tellCorrection`, and they hear of the new score once.
+  not provisional sets `MatchState.tellCorrection`, and they hear once when the score changes.
+  A change that leaves the score alone leaves the mark.
 - Whatever changes a match locks its division first, if it changes the result, and then the
   fixture. Never the other way round.
 - Phones' ids, scorers', signers' and officials' names, the notes of flags, the reason of a confirmation and

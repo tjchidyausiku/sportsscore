@@ -107,11 +107,17 @@ export class MatchStateService {
     if (count > 0) await this.touchState(tx, ctx, fixtureId);
   }
 
-  /** The result is what it should be, or is gone: nothing is left to be made again. */
-  async settleResult(tx: TenantTx, fixtureId: string): Promise<void> {
+  /**
+   * The result is what it should be, or is gone: nothing is left to be made again. `same`: it has
+   * the score that it had, so a change of it is still to be told. See `tellsCorrection`.
+   */
+  async settleResult(tx: TenantTx, fixtureId: string, { same = false } = {}): Promise<void> {
     await tx.matchState.update({
       where: { fixtureId },
-      data: { resultStale: false, resultProblem: null, tellCorrection: false },
+      data: {
+        ...{ resultStale: false, resultProblem: null },
+        ...(same ? {} : { tellCorrection: false }),
+      },
     });
   }
 

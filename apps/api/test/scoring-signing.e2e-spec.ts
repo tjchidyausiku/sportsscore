@@ -1587,6 +1587,43 @@ describe('Scoring: the shared record and its signatures', () => {
       expect(await verificationOf(m)).toBe('provisional');
     });
 
+    it('a side that is taken before the late goal does not hide it', async () => {
+      const m = await alone(false);
+      const take = { take: ['away'] };
+      expect(await newsAfter(m, () => theirs(m, [], take))).toEqual([]);
+      expect(await verificationOf(m)).toBe('provisional');
+      expect(await newsAfter(m, () => theirs(m, [goal(m, 'away')]))).toEqual(['fullTime']);
+      expect(await newsAfter(m, () => theirs(m, [goal(m, 'away')]))).toEqual([]);
+    });
+
+    it('nor does a change that leaves the score alone', async () => {
+      const card = (m: Match) => goal(m, 'away', { type: 'yellowCard' });
+      const changes = [(m: Match) => [card(m)], (m: Match) => [lineup(m, 'away')]];
+      for (const change of changes) {
+        const { m } = await confirmed();
+        expect(await newsAfter(m, () => theirs(m, change(m)))).toEqual([]);
+        expect(await verificationOf(m)).toBe('provisional');
+        expect(await newsAfter(m, () => theirs(m, [goal(m, 'away')]))).toEqual(['fullTime']);
+        expect(await newsAfter(m, () => theirs(m, [goal(m, 'away')]))).toEqual([]);
+      }
+      // Whoever read "provisional" is not told, whatever came before.
+      const { m } = await ready();
+      for (const op of [card(m), goal(m, 'away')]) {
+        expect(await newsAfter(m, () => theirs(m, [op]))).toEqual([]);
+      }
+    });
+
+    it('a result that is typed or cleared is another one: nothing is left to tell', async () => {
+      const typeIt = { home: { score: 1 }, away: { score: 0 } };
+      for (const [method, body] of [['put', typeIt], ['delete']] as const) {
+        const { m } = await confirmed();
+        await theirs(m, [goal(m, 'away', { type: 'yellowCard' })]);
+        expect((await stateRow(m)).tellCorrection).toBe(true);
+        await web(method, `/fixtures/${m.fixtureId}/result`, body).expect(200);
+        expect((await stateRow(m)).tellCorrection).toBe(false);
+      }
+    });
+
     it('the first end of a match on a phone is told, whatever the web did before', async () => {
       const m = await mkMatch();
       await theirs(m, [lineup(m, 'away')]);
