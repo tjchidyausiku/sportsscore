@@ -43,6 +43,12 @@ export class ScoringStateQuery {
   revision?: number;
 }
 
+/** A team of the match: checked by the service. */
+export class MatchCodeDto {
+  @IsString()
+  teamId!: string;
+}
+
 const HASH = /^[0-9a-f]{64}$/;
 
 /** `recordHash`: of the state that the person saw. */

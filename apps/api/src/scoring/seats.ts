@@ -6,6 +6,7 @@ import { MatchStateService } from '../matches/match-state.service';
 import { recordChanged } from '../matches/verification';
 import { FORBIDDEN } from '../orgs/org-access.guard';
 import { linkedTeamsOf, teamAccessOf } from '../orgs/team-access';
+import { grantedTeam } from './grants';
 
 export type SideKey = 'home' | 'away';
 /** What one phone at a time has of a match. */
@@ -27,8 +28,13 @@ export interface SeatMatch {
 export interface Rights {
   /** Admins and neutral scorers. */
   all: boolean;
-  /** The sides whose team the person is linked to, with a team role. */
+  /**
+   * The sides whose team the person is linked to, with a team role; or the one that they joined
+   * this match for with a code.
+   */
   linked: ReadonlySet<SideKey>;
+  /** All of it comes from a code, and ends with that. */
+  byCode: boolean;
 }
 
 /** Who sends: a user, on a phone. */
@@ -110,18 +116,22 @@ function kindFor({ all, linked }: Rights, side: SideKey): SeatKind {
 /**
  * What the user may record. It reads the roles too, and does not trust those that the request
  * came with: a batch takes a while, and a right that was removed counts at once.
+ *
+ * A code never counts beside a link: nobody acts for one team as a member and for the other as a
+ * stand-in.
  */
-export async function rightsOf(
-  db: TenantTx,
-  userId: string,
-  { teams }: SeatMatch,
-): Promise<Rights> {
+export async function rightsOf(db: TenantTx, userId: string, match: SeatMatch): Promise<Rights> {
+  const { fixtureId, teams } = match;
   const memberships = await db.membership.findMany({ where: { userId }, select: { role: true } });
   const roles = memberships.map((m) => m.role);
   const access = await teamAccessOf(db, userId, roles);
   // An admin may be linked to a team as well, and then records as that team.
   const teamIds = access.all ? await linkedTeamsOf(db, userId, roles) : access.teamIds;
-  return { all: access.all, linked: new Set(SIDES.filter((side) => teamIds.has(teams[side]))) };
+  const linked = SIDES.filter((side) => teamIds.has(teams[side]));
+  if (linked.length > 0) return { all: access.all, linked: new Set(linked), byCode: false };
+  const joined = await grantedTeam(db, userId, fixtureId);
+  const side = joined === null ? null : sideOf(match, joined);
+  return { all: access.all, linked: new Set(side ? [side] : []), byCode: !access.all && !!side };
 }
 
 /** The match and what the caller may record of it: 404 without a match, 403 without a side. */

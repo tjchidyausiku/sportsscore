@@ -12,7 +12,7 @@ Follow these rules for every new model and route.
   `Membership`, `TeamAssignment`, `Invitation`, `AuditLog`, and the competition models `Venue`,
   `Team`, `Player`, `Competition`, `Season`, `Division`, `DivisionEntry`,
   `SquadMember`, `Fixture`, `LineupEntry`, `MatchEvent`, `MatchState`,
-  `MatchSeat`, `MatchFlag`, `ScoringOp`, `MatchSignOff`, `Official`, `MatchOfficial`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
+  `MatchSeat`, `MatchFlag`, `ScoringOp`, `MatchSignOff`, `MatchJoinCode`, `MatchGrant`, `Official`, `MatchOfficial`, `PlayerMatchStat`, `StandingsSnapshot`, `StandingAdjustment`, and the public-site models
   `SiteSettings`, `NewsPost`, and `Follow`. `Organisation` itself is not one, nor is
   `Device` (a fan's phone, which belongs to no organisation).
 - Every model with an `organisationId` field **must** be listed in
@@ -45,7 +45,7 @@ check is missed.
 
 ## Org-scoped API routes
 
-- Every `/orgs/:orgId/...` route uses `@UseGuards(JwtGuard, OrgAccessGuard)`
+- Every `/orgs/:orgId/...` route, but for five (see "Match codes"), uses `@UseGuards(JwtGuard, OrgAccessGuard)`
   (JwtGuard may come from the controller), plus `@Roles(...)` when only some
   roles may call it.
 - Handlers reach tenant data only through the scoped client: `@OrgDb()` (or
@@ -124,6 +124,38 @@ the clock (`MatchState.deviceId`). `apps/api/src/scoring/seats.ts` decides both.
 - Phones' ids, scorers', signers' and officials' names, the notes of flags, the reason of a confirmation and
   `recordHash` are for those who may open the match in the scoring routes: never in a public
   answer, a socket message, a log or the audit data.
+
+### Match codes
+
+A code (`MatchJoinCode`) lets somebody without a role in the organisation record for one team in
+one match. Using it stores a `MatchGrant`. `apps/api/src/scoring/join.service.ts` does both.
+
+- **The five routes.** `MatchAccessGuard` takes the place of `OrgAccessGuard` on the pack, `state`,
+  `sync`, `sign` and `referee-sign` of a match, and on nothing else. It lets in `SCORING_ROLES`, and
+  whoever has a grant for exactly this fixture in this organisation. Everybody else gets the
+  answers of `OrgAccessGuard`. Never put it on another route: `tenancy.e2e-spec.ts` tries every
+  route of `/orgs/:orgId` with a grant.
+- **What a grant is.** In `rightsOf` it counts as a link to that team for this one match, read under
+  the same lock, so a cancelled one ends in the middle of a batch. It makes nobody neutral, and
+  counts for nothing beside a link to the other team. Nothing else may read `MatchGrant` as a
+  right: not `teamAccessOf`, not `requireTeamAccess`, not a list of members.
+- **How long.** Both work until 24 hours after the kickoff as it is now. That is worked out when they
+  are used (`grants.ts`) and never stored, so a match that is moved takes them along.
+- **Who.** `ADMIN_ROLES` for both teams, a `TEAM_MANAGER` for linked teams (`codeAccessOf`). A neutral
+  scorer makes none.
+- A team has one code in a match. A new one takes its place and leaves in whoever has joined.
+  Cancelling ends the code and every grant for the team.
+- **Nobody acts for both teams.** One grant per person and match (unique in the database), and none
+  for somebody who may record for the other team (409 `scoring.otherTeam`, only once the code
+  proved right). Whoever may record for the team anyway gets no grant.
+- **The code is a secret.** Only its SHA-256 is stored, and only the answer that made it has it. It
+  goes in a request's body, never in a path or a query, and never into a log, an error, the audit
+  data or Redis. Everything wrong with one gets the same 404 `scoring.badCode`, and each attempt
+  counts (`JoinLimitGuard`: 10 a minute per account, 60 an hour per address).
+- **Two reads on the unscoped client**, as a code and a person know no organisation: `join` finds
+  the organisation and the fixture of a code by its hash; `joined` finds the user's own grants,
+  always `where: { userId }`. Whatever follows is on the client of that organisation, and
+  `join` reads the code again there, under the fixture's lock.
 
 ### Officials
 

@@ -67,3 +67,6 @@ export const TEAM_ROLES = ['TEAM_MANAGER', 'TEAM_SCORER'] as const satisfies rea
  * LINEUP_ROLES: it edits no squads and sees no dates of birth.
  */
 export const SCORING_ROLES = [...LINEUP_ROLES, 'TEAM_SCORER'] as const satisfies readonly Role[];
+
+/** Roles that may make match codes, a team manager for linked teams only: see `codeAccessOf`. */
+export const CODE_ROLES = [...ADMIN_ROLES, 'TEAM_MANAGER'] as const satisfies readonly Role[];

@@ -127,9 +127,44 @@ export interface ScoringPack {
   teamSides: SideKey[];
   /** An admin or a neutral scorer, who may act for every team, and type the sign-offs. */
   everyTeam: boolean;
+  /** The user got in with a match code, and has nothing else here: it ends when that does. */
+  byCode: boolean;
+  /** The organisation's name, for somebody who does not belong to it. */
+  orgName: string;
   /** Who was appointed, the referee first. Names only. */
   officials: { role: OfficialRole; name: string }[];
   state: ScoringState;
+}
+
+/** The code that lets somebody record for one team in one match. Only this answer has it. */
+export interface MatchCode {
+  /** Eight characters: `formatMatchCode` of `@ss/core` puts a hyphen in the middle. */
+  code: string;
+  expiresAt: string;
+}
+
+/** The code of one team of a match, for those who may make it. */
+export interface MatchCodeStatus {
+  teamId: string;
+  hasCode: boolean;
+  /** How many people have joined for the team, with this code or an earlier one. */
+  joined: number;
+  /** When a code of this match stops working, and what it gave. It moves with the kickoff. */
+  expiresAt: string;
+}
+
+/** What a code is for. */
+export interface JoinResult {
+  orgId: string;
+  fixtureId: string;
+  teamId: string;
+}
+
+/** A match that the user has joined with a code. */
+export interface JoinedMatch {
+  org: { id: string; name: string; timezone: string };
+  teamId: string;
+  fixture: ScoringFixture;
 }
 
 /** Exactly one: `eventOpId` for an event of a phone, `eventId` for one logged on the web. */

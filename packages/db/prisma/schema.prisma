@@ -89,6 +89,8 @@ model Organisation {
   teamAssignments     TeamAssignment[]
   officials           Official[]
   matchOfficials      MatchOfficial[]
+  matchJoinCodes      MatchJoinCode[]
+  matchGrants         MatchGrant[]
 
   @@index([countryCode])
   @@index([parentId])
@@ -113,6 +115,7 @@ model User {
   teamAssignments TeamAssignment[]
   matchSeats      MatchSeat[]
   matchSignOffs   MatchSignOff[]
+  matchGrants     MatchGrant[]
   raisedFlags     MatchFlag[]      @relation("MatchFlagRaisedBy")
   decidedFlags    MatchFlag[]      @relation("MatchFlagDecidedBy")
 }
@@ -298,6 +301,8 @@ model Team {
   playerMatchStats    PlayerMatchStat[]
   standingAdjustments StandingAdjustment[]
   assignments         TeamAssignment[]
+  matchJoinCodes      MatchJoinCode[]
+  matchGrants         MatchGrant[]
 
   @@unique([organisationId, id])
   @@unique([organisationId, name, sport, gender, ageGroup])
@@ -468,6 +473,8 @@ model Fixture {
   scoringOps       ScoringOp[]
   matchSignOffs    MatchSignOff[]
   officials        MatchOfficial[]
+  joinCodes        MatchJoinCode[]
+  grants           MatchGrant[]
 
   // DB check homeTeamId <> awayTeamId is added by raw SQL in the migration.
   @@unique([organisationId, id])
@@ -772,6 +779,47 @@ model MatchOfficial {
   @@unique([fixtureId, role])
   @@unique([fixtureId, officialId])
   @@index([organisationId, officialId])
+}
+
+/// Lets somebody without a role in the organisation record for one team in one match. A new code
+/// takes the place of the old one, and cancelling deletes it. How long it is good for follows
+/// from the kickoff: see `grants.ts` in the API.
+model MatchJoinCode {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  fixtureId      String
+  fixture        Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
+  teamId         String
+  team           Team         @relation(fields: [organisationId, teamId], references: [organisationId, id], onDelete: Cascade)
+  /// SHA-256. The code itself is shown once and kept nowhere.
+  codeHash       String       @unique
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([fixtureId, teamId])
+  @@index([organisationId, teamId])
+}
+
+/// Somebody who joined with a code. Nobody has two in a match, so nobody signs for both teams.
+model MatchGrant {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  fixtureId      String
+  fixture        Fixture      @relation(fields: [organisationId, fixtureId], references: [organisationId, id], onDelete: Cascade)
+  teamId         String
+  team           Team         @relation(fields: [organisationId, teamId], references: [organisationId, id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(3)
+
+  @@unique([organisationId, id])
+  @@unique([fixtureId, userId])
+  @@index([organisationId, teamId])
+  @@index([userId])
 }
 
 model PlayerMatchStat {

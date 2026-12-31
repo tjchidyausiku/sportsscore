@@ -76,11 +76,15 @@ import type {
 import type {
   ConfirmInput,
   FlagDecisionInput,
+  JoinedMatch,
+  JoinResult,
+  MatchCode,
+  MatchCodeStatus,
   MatchFlag,
+  RefereeSignInput,
   ScoringFixture,
   ScoringFixturesQuery,
   ScoringPack,
-  RefereeSignInput,
   ScoringState,
   SignInput,
   SyncInput,
@@ -501,6 +505,31 @@ export function createApiClient(options: ApiClientOptions) {
           method: 'POST',
           body: input,
         }),
+      /** For admins, and for team managers with a team in the match: those teams only. */
+      codes: (orgId: string, fixtureId: string) =>
+        request<MatchCodeStatus[]>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/codes`),
+      /**
+       * Takes the place of the team's earlier code; whoever has joined stays in. 409
+       * `scoring.codeTooLate` from 24 hours after the kickoff.
+       */
+      createCode: (orgId: string, fixtureId: string, teamId: string) =>
+        request<MatchCode>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/codes`, {
+          method: 'POST',
+          body: { teamId },
+        }),
+      /** Ends the code, and the access of everybody who joined for the team. */
+      cancelCode: (orgId: string, fixtureId: string, teamId: string) =>
+        request<void>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/codes/${seg(teamId)}`, {
+          method: 'DELETE',
+        }),
+      /**
+       * Joins the match of a code, as typed. 404 `scoring.badCode` whatever is wrong with it, 409
+       * `scoring.otherTeam` for somebody of the other team, 429 after ten attempts in a minute.
+       */
+      join: (code: string) =>
+        request<JoinResult>('/scoring/join', { method: 'POST', body: { code } }),
+      /** The matches that the user has joined with a code, of every organisation. */
+      joined: () => request<JoinedMatch[]>('/scoring/joined'),
       /** For admins: the matches whose result nobody has confirmed. */
       waiting: (orgId: string) => request<WaitingMatches>(`${org(orgId)}/scoring/waiting`),
     },

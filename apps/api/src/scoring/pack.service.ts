@@ -150,6 +150,10 @@ export interface ScoringPack {
   teamSides: SideKey[];
   /** An admin or a neutral scorer, who may act for every team, and type the sign-offs. */
   everyTeam: boolean;
+  /** The user got in with a match code, and has nothing else here. */
+  byCode: boolean;
+  /** For somebody who does not belong to it. */
+  orgName: string;
   /** Who was appointed, by name only, the referee first. */
   officials: { role: OfficialRole; name: string }[];
   state: ScoringState;
@@ -204,6 +208,10 @@ export class PackService {
   /** All that a phone needs to score the match without a connection. */
   async pack(ctx: ClubCtx, fixtureId: string): Promise<ScoringPack> {
     const timezone = await orgTimezone(ctx);
+    const { name } = await ctx.db.organisation.findUniqueOrThrow({
+      where: { id: ctx.orgId },
+      select: { name: true },
+    });
     return this.upToDate(ctx, fixtureId, async (tx) => {
       const { rights } = await openMatch(tx, ctx.userId, fixtureId);
       const covered = await tx.matchSeat.findMany({
@@ -229,6 +237,8 @@ export class PackService {
         mySides,
         teamSides: teamSidesOf(rights),
         everyTeam: rights.all,
+        byCode: rights.byCode,
+        orgName: name,
         officials: appointments.map(({ role, name }) => ({ role, name })),
         state,
       };

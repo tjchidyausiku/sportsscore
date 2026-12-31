@@ -795,6 +795,34 @@ describe('resource groups', () => {
         { outcome: 'dismissed' },
       ],
       [
+        'scoring.codes',
+        () => api.scoring.codes('o1', 'f1'),
+        'GET',
+        `${base}/scoring/fixtures/f1/codes`,
+      ],
+      [
+        'scoring.createCode',
+        () => api.scoring.createCode('o1', 'f1', 't1'),
+        'POST',
+        `${base}/scoring/fixtures/f1/codes`,
+        { teamId: 't1' },
+      ],
+      [
+        'scoring.cancelCode',
+        () => api.scoring.cancelCode('o1', 'f1', 't/1'),
+        'DELETE',
+        `${base}/scoring/fixtures/f1/codes/t%2F1`,
+      ],
+      // Never in the address: that is logged on the way.
+      [
+        'scoring.join',
+        () => api.scoring.join('ABCD-2345'),
+        'POST',
+        'http://api.test/v1/scoring/join',
+        { code: 'ABCD-2345' },
+      ],
+      ['scoring.joined', () => api.scoring.joined(), 'GET', 'http://api.test/v1/scoring/joined'],
+      [
         'scoring.sign',
         () => api.scoring.sign('o1', 'f/1', { side: 'home', recordHash: 'abc' }),
         'POST',

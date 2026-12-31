@@ -33,6 +33,8 @@
     "mySides": ["home", "away"],
     "teamSides": [],
     "everyTeam": true,
+    "byCode": false,
+    "orgName": "League",
     "officials": [],
     "state": {
       "revision": 0,

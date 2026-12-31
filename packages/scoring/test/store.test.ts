@@ -526,10 +526,10 @@ describe('packs', () => {
     });
   });
 
-  it('whether a user may act for every team is theirs, the officials are the match’s', async () => {
+  it('what a user may do is theirs, the officials and the organisation are the match’s', async () => {
     const { store, time } = await newStore();
     const officials = [{ role: 'REFEREE', name: 'T Moyo' } as const];
-    const one = { ...packOf(), everyTeam: false };
+    const one = { ...packOf(), everyTeam: false, byCode: true };
     await store.savePack('u1', 'org', one, time.quick());
     await store.savePack(
       'u2',
@@ -537,15 +537,20 @@ describe('packs', () => {
       { ...packOf('match', { revision: 2 }), officials },
       time.quick(),
     );
-    expect(await store.pack('match', 'u1')).toMatchObject({ everyTeam: false });
-    expect(await store.pack('match', 'u2')).toMatchObject({ everyTeam: true, officials });
+    expect(await store.pack('match', 'u1')).toMatchObject({
+      ...{ everyTeam: false, byCode: true, orgName: 'Harare League' },
+    });
+    expect(await store.pack('match', 'u2')).toMatchObject({
+      ...{ everyTeam: true, byCode: false, officials },
+    });
   });
 
   it('a match that an earlier version of the app saved can still be shown and scored', async () => {
     const db = openDb();
     await db.execAsync(VERSION_1);
     // As an API gave it that knew one phone for a match.
-    const { state, mySides, teamSides, everyTeam, officials, ...info } = packOf();
+    const { state, mySides, teamSides, everyTeam, byCode, orgName, officials, ...info } = packOf();
+    expect(orgName).not.toBe('');
     const { seats, clockPhone, twoTeam, refereeMustSign, ...old } = state;
     await db.execAsync(`
       INSERT INTO matches VALUES ('match', 'org', '${JSON.stringify(info)}', ${SERVER_NOW},
@@ -559,6 +564,8 @@ describe('packs', () => {
       mySides,
       teamSides,
       everyTeam,
+      byCode,
+      orgName: '',
       officials,
       state: { ...old, seats, clockPhone, twoTeam, refereeMustSign },
       orgId: 'org',

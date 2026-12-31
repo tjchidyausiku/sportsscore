@@ -2,6 +2,7 @@ export * from './colour';
 export * from './currency';
 export * from './deployment';
 export * from './ical';
+export * from './match-code';
 export * from './media';
 export * from './money';
 export * from './names';

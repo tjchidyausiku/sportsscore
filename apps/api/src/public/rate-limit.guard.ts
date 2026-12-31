@@ -12,12 +12,16 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { isIPv4, isIPv6 } from 'node:net';
 import { CONFIG, type AppConfig } from '../config';
+import type { AuthedRequest } from '../auth/current-user.decorator';
 import { DeviceAuth } from '../devices/device-auth';
 import { RedisService } from '../redis.service';
 
 export const RATE_LIMITED = 'rate.limited';
 const WINDOW_SECONDS = 60;
-const REGISTRATION_WINDOW_SECONDS = 60 * 60;
+const HOUR_SECONDS = 60 * 60;
+/** Attempts to join a match with a code: guessing one must not pay. */
+const JOINS_PER_ACCOUNT = 10;
+const JOINS_PER_ADDRESS = 60;
 /**
  * All the phones of one address together may make this many times
  * PUBLIC_RATE_LIMIT: a mobile network puts thousands behind one, but registering
@@ -221,7 +225,26 @@ export class RegistrationLimitGuard extends RedisLimit implements CanActivate {
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<Request>();
     const key = `register:${address(req)}`;
-    await this.count(ctx, key, this.limit, REGISTRATION_WINDOW_SECONDS);
+    await this.count(ctx, key, this.limit, HOUR_SECONDS);
+    return true;
+  }
+}
+
+/**
+ * Attempts to join a match, successful ones too: 10 a minute per account and 60 an hour per
+ * address. Use it after JwtGuard.
+ */
+@Injectable()
+export class JoinLimitGuard extends RedisLimit implements CanActivate {
+  constructor(@Inject(CONFIG) config: AppConfig, redis: RedisService) {
+    super(config, redis);
+  }
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const req = ctx.switchToHttp().getRequest<AuthedRequest>();
+    if (!req.user) throw new Error('JoinLimitGuard must run after JwtGuard');
+    await this.count(ctx, `join:user:${req.user.id}`, JOINS_PER_ACCOUNT, WINDOW_SECONDS);
+    await this.count(ctx, `join:${address(req)}`, JOINS_PER_ADDRESS, HOUR_SECONDS);
     return true;
   }
 }

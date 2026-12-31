@@ -103,6 +103,8 @@ export function pack(of: ScoringFixture): ScoringPack {
     mySides: ['home', 'away'],
     teamSides: [],
     everyTeam: true,
+    byCode: false,
+    orgName: 'Harare League',
     officials: [],
     state: {
       revision: 0,

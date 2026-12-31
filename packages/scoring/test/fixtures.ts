@@ -86,6 +86,8 @@ export function packOf(
     mySides: ['home', 'away'],
     teamSides: [],
     everyTeam: true,
+    byCode: false,
+    orgName: 'Harare League',
     officials: [],
     state: stateOf(state),
   };

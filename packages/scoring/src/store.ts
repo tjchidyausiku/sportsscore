@@ -97,13 +97,14 @@ const SELECT_MATCH = `SELECT m.*, u.own, c.min_ahead, c.max_ahead
   LEFT JOIN match_users u ON u.fixture_id = m.fixture_id AND u.user_id = ?`;
 
 /** What a pack says about its user, and not about the match. */
-type Own = Pick<ScoringPack, 'squads' | 'mySides' | 'teamSides' | 'everyTeam'>;
+type Own = Pick<ScoringPack, 'squads' | 'mySides' | 'teamSides' | 'everyTeam' | 'byCode'>;
 /** Of somebody whose rights the phone never heard, the server decides. */
 const UNKNOWN: Own = {
   ...{ squads: { home: [], away: [] }, mySides: [...SIDES], teamSides: [], everyTeam: true },
+  byCode: false,
 };
 /** What a match that an earlier version kept may not have. */
-const OLDER_MATCH: Pick<ScoringPack, 'officials'> = { officials: [] };
+const OLDER_MATCH: Pick<ScoringPack, 'officials' | 'orgName'> = { officials: [], orgName: '' };
 /** What a state that an earlier version kept may not have. */
 const OLDER = {
   ...{ seats: [], clockPhone: null, twoTeam: false, flags: [] },
@@ -317,8 +318,8 @@ export async function openStore(db: SqlDb, options: StoreOptions = {}): Promise<
   return {
     savePack(userId, orgId, pack, times) {
       const at = now();
-      const { state, squads, mySides, teamSides, everyTeam, ...info } = pack;
-      const own: Own = { squads, mySides, teamSides, everyTeam };
+      const { state, squads, mySides, teamSides, everyTeam, byCode, ...info } = pack;
+      const own: Own = { squads, mySides, teamSides, everyTeam, byCode };
       const ownJson = JSON.stringify(own);
       const fixtureId = pack.fixture.id;
       const infoJson = JSON.stringify(info);

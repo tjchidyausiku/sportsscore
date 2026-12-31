@@ -4268,6 +4268,8 @@
       "mySides": ["home"],
       "teamSides": ["home"],
       "everyTeam": false,
+      "byCode": false,
+      "orgName": "League",
       "officials": [],
       "state": {
         "revision": 0,
@@ -4325,6 +4327,8 @@
       "mySides": ["away"],
       "teamSides": ["away"],
       "everyTeam": false,
+      "byCode": false,
+      "orgName": "League",
       "officials": [],
       "state": {
         "revision": 0,

@@ -13,6 +13,7 @@ import {
   SignDto,
 } from './dto';
 import { FlagsService, type MatchFlag } from './flags.service';
+import { MatchAccessGuard } from './match-access.guard';
 import {
   PackService,
   type ScoringFixture,
@@ -29,7 +30,6 @@ import { WaitingService, type WaitingMatches } from './waiting.service';
 export class ScoringController {
   constructor(
     private readonly packs: PackService,
-    private readonly syncs: SyncService,
     private readonly flags: FlagsService,
     private readonly signing: SigningService,
   ) {}
@@ -38,6 +38,44 @@ export class ScoringController {
   fixtures(@Ctx() ctx: ClubCtx, @Query() query: ScoringFixturesQuery): Promise<ScoringFixture[]> {
     return this.packs.fixtures(ctx, query);
   }
+
+  @Post(':fixtureId/flags/:flagId/decision')
+  @HttpCode(200)
+  @Roles(...ADMIN_ROLES)
+  decideFlag(
+    @Ctx() ctx: ClubCtx,
+    @Param('fixtureId') fixtureId: string,
+    @Param('flagId') flagId: string,
+    @Body() dto: FlagDecisionDto,
+  ): Promise<MatchFlag> {
+    return this.flags.decide(ctx, fixtureId, flagId, dto);
+  }
+
+  /** An admin confirms the result in place of the teams. */
+  @Post(':fixtureId/confirm')
+  @HttpCode(200)
+  @Roles(...ADMIN_ROLES)
+  confirm(
+    @Ctx() ctx: ClubCtx,
+    @Param('fixtureId') fixtureId: string,
+    @Body() dto: ConfirmDto,
+  ): Promise<ScoringState> {
+    return this.signing.confirm(ctx, fixtureId, dto);
+  }
+}
+
+/**
+ * What a phone needs to record one match and sign it. The only routes for those who joined it
+ * with a code. Taking a side or the clock over is part of `sync`.
+ */
+@Controller('orgs/:orgId/scoring/fixtures')
+@UseGuards(JwtGuard, MatchAccessGuard)
+export class MatchController {
+  constructor(
+    private readonly packs: PackService,
+    private readonly syncs: SyncService,
+    private readonly signing: SigningService,
+  ) {}
 
   @Get(':fixtureId')
   pack(@Ctx() ctx: ClubCtx, @Param('fixtureId') fixtureId: string): Promise<ScoringPack> {
@@ -68,18 +106,6 @@ export class ScoringController {
     return this.syncs.sync(ctx, fixtureId, body);
   }
 
-  @Post(':fixtureId/flags/:flagId/decision')
-  @HttpCode(200)
-  @Roles(...ADMIN_ROLES)
-  decideFlag(
-    @Ctx() ctx: ClubCtx,
-    @Param('fixtureId') fixtureId: string,
-    @Param('flagId') flagId: string,
-    @Body() dto: FlagDecisionDto,
-  ): Promise<MatchFlag> {
-    return this.flags.decide(ctx, fixtureId, flagId, dto);
-  }
-
   /** A team signs what it saw. Only somebody linked to it may: the service checks that. */
   @Post(':fixtureId/sign')
   @HttpCode(200)
@@ -100,18 +126,6 @@ export class ScoringController {
     @Body() dto: RefereeSignDto,
   ): Promise<ScoringState> {
     return this.signing.refereeSign(ctx, fixtureId, dto);
-  }
-
-  /** An admin confirms the result in place of the teams. */
-  @Post(':fixtureId/confirm')
-  @HttpCode(200)
-  @Roles(...ADMIN_ROLES)
-  confirm(
-    @Ctx() ctx: ClubCtx,
-    @Param('fixtureId') fixtureId: string,
-    @Body() dto: ConfirmDto,
-  ): Promise<ScoringState> {
-    return this.signing.confirm(ctx, fixtureId, dto);
   }
 }
 

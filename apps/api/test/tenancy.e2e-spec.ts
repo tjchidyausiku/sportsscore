@@ -7,7 +7,14 @@ import request from 'supertest';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
 import { solid } from '../src/media/test-images';
-import { bearer, registerUser, uniqueEmail, uniqueSlug, type RegisteredUser } from './helpers';
+import {
+  bearer,
+  listRoutes,
+  registerUser,
+  uniqueEmail,
+  uniqueSlug,
+  type RegisteredUser,
+} from './helpers';
 
 /**
  * Review Focus #2: a member of org A asking for /orgs/{B}/... gets 404, the
@@ -643,6 +650,30 @@ describe('Tenancy (OrgAccessGuard)', () => {
           () => ({ refereeMustSign: false }),
         ),
       ],
+      [
+        'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/codes',
+        201,
+        send(
+          'post',
+          () => `/scoring/fixtures/${fixtureA}/codes`,
+          () => ({ teamId: footballTeamsA[0] }),
+        ),
+      ],
+      [
+        'GET /v1/orgs/:orgId/scoring/fixtures/:fixtureId/codes',
+        200,
+        get(() => `/scoring/fixtures/${fixtureA}/codes`),
+      ],
+      [
+        'DELETE /v1/orgs/:orgId/scoring/fixtures/:fixtureId/codes/:teamId',
+        204,
+        (orgId, token) =>
+          http()
+            .delete(
+              `/v1/orgs/${orgId}/scoring/fixtures/${fixtureA}/codes/${footballTeamsA[0] ?? ''}`,
+            )
+            .set(...bearer(token)),
+      ],
       ['GET /v1/orgs/:orgId/scoring/waiting', 200, get(() => '/scoring/waiting')],
       [
         'PATCH /v1/orgs/:orgId/fixtures/:fixtureId',
@@ -810,6 +841,64 @@ describe('Tenancy (OrgAccessGuard)', () => {
     it('lets the owner through', async () => {
       const res = await call(orgA, ownerA.accessToken);
       expect(res.status).toBe(successStatus);
+    });
+  });
+
+  describe('somebody who joined a match with a code', () => {
+    /** All that `MatchAccessGuard` opens. */
+    const OPEN = [
+      'GET /v1/orgs/:orgId/scoring/fixtures/:fixtureId',
+      'GET /v1/orgs/:orgId/scoring/fixtures/:fixtureId/state',
+      'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/sync',
+      'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/sign',
+      'POST /v1/orgs/:orgId/scoring/fixtures/:fixtureId/referee-sign',
+    ];
+    let standIn: RegisteredUser;
+
+    beforeAll(async () => {
+      standIn = await registerUser(app);
+      const userId = standIn.user.id;
+      await db.matchGrant.createMany({
+        data: [fixtureA, signA.id, refereeA.id, confirmA.id].map((fixtureId) => ({
+          ...{ organisationId: orgA, fixtureId, teamId: footballTeamsA[0] ?? '', userId },
+        })),
+      });
+      await db.fixture.update({ where: { id: fixtureA }, data: { kickoffAt: new Date() } });
+    });
+
+    it.each(routes)('%s: only what recording that match needs', async (name, _status, call) => {
+      const res = await call(orgA, standIn.accessToken);
+      if (OPEN.includes(name)) {
+        expect(res.status).not.toBe(404);
+      } else {
+        expect(res.status).toBe(404);
+        expect(res.body).toEqual({ message: 'orgs.notFound' });
+      }
+      // The match is not in this one.
+      const elsewhere = await call(orgB, standIn.accessToken).expect(404);
+      expect(elsewhere.body).toEqual({ message: 'orgs.notFound' });
+    });
+
+    // Those that somebody forgot to add to `routes` as well.
+    it('no other route of the API takes a code for a membership', async () => {
+      const ids: Record<string, string> = {
+        ...{ orgId: orgA, fixtureId: fixtureA, teamId: footballTeamsA[0] ?? '' },
+        ...{ divisionId: divisionA, seasonId: seasonA, competitionId: competitionA },
+      };
+      const ofOrgs = listRoutes(app).filter(({ path }) => path.startsWith('/v1/orgs/:orgId'));
+      expect(ofOrgs.length).toBeGreaterThanOrEqual(routes.length);
+      for (const { method, path } of ofOrgs) {
+        if (OPEN.includes(`${method} ${path}`)) continue;
+        const url = path.replace(/:(\w+)/g, (_all, param: string) => ids[param] ?? 'x');
+        const verb = method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
+        const agent = http();
+        const res = await agent[verb](url).set(...bearer(standIn.accessToken));
+        expect([`${method} ${path}`, res.status, res.body]).toEqual([
+          `${method} ${path}`,
+          404,
+          { message: 'orgs.notFound' },
+        ]);
+      }
     });
   });
 
