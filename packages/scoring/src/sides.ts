@@ -201,7 +201,12 @@ function takesFromOther(
  * the match one of two teams. As in apps/api/src/scoring/sync.service.ts.
  */
 const CHANGING: readonly ScoringOp['kind'][] = [
-  ...(['lineup', 'event', 'void', 'flag', 'finish', 'done'] as const),
+  'lineup',
+  'event',
+  'void',
+  'flag',
+  'finish',
+  'done',
 ];
 
 /** The operations that the server would not take from this phone as things are, by id. */
