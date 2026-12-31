@@ -43,7 +43,8 @@ export function TimelineList({ view, words }: { view: MatchView; words: Words })
   const open = (event: LocalEvent) => {
     if (!isMoving()) setEditing(event);
   };
-  const shown = all ? events : events.slice(0, FEW);
+  // One that is still to be settled is never hidden.
+  const shown = events.filter((e, i) => all || i < FEW || flagsOn(match, e).open);
   return (
     <View>
       <Text kind="heading" accessibilityRole="header">

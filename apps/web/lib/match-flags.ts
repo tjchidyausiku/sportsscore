@@ -1,7 +1,7 @@
 import 'server-only';
 import { formatInZone } from '@ss/core';
-import type { Translator } from '@ss/i18n';
-import type { MatchFlag, ScoringPack, SideKey } from '@ss/sdk';
+import { periodName, type Translator } from '@ss/i18n';
+import type { MatchFlag, MissingEntry, ScoringPack, SideKey } from '@ss/sdk';
 import { matchMinute } from '@ss/sport-engine';
 import { sportOf } from './sports';
 
@@ -11,13 +11,21 @@ export interface Choice {
   label: string;
 }
 
-/** What the form asks to add a missing action. A list that does not apply is null. */
-export interface MissingFields {
-  players: Choice[];
+/** An action, and what else has to be known about it. */
+export interface ActionChoice extends Choice {
   needsPlayer: boolean;
   /** Who gave the assist, or came on. */
   second: { label: string; needed: boolean } | null;
-  positions: Choice[] | null;
+  setsPosition: boolean;
+}
+
+/** What the form asks to add a missing action, and how the flag fills it in. */
+export interface MissingFields {
+  actions: ActionChoice[];
+  periods: Choice[];
+  players: Choice[];
+  positions: Choice[];
+  filled: { type: string; period: string; minute: string; added: string };
 }
 
 /** What one team says about the entries of the other, in words. */
@@ -72,9 +80,11 @@ export function matchFlags(
       .join(', ');
   }
 
-  function fieldsOf(type: string, side: SideKey): MissingFields | null {
-    const action = actionOf(type);
-    if (!sport || !action) return null;
+  function fieldsOf(missing: MissingEntry, side: SideKey): MissingFields | null {
+    if (!sport || !actionOf(missing.type)) return null;
+    const { minute, added } = matchMinute(sport, missing);
+    // Extra time only when there was some.
+    const periods = Math.max(sport.periods.count, state.period ?? 0, missing.period);
     // Without a lineup the server takes nobody anyway, but says why.
     const inLineup = new Set(state.lineups[side].map((entry) => entry.playerId));
     const second = {
@@ -85,11 +95,24 @@ export function matchFlags(
       players: squads[side]
         .filter((p) => inLineup.size === 0 || inLineup.has(p.playerId))
         .map((p) => ({ value: p.playerId, label: p.name })),
-      needsPlayer: action.requiresPlayer || action.substitution === true,
-      second: action.secondary && second[action.secondary],
-      positions: action.setsPosition
-        ? sport.positions.map((p) => ({ value: p.key, label: t(p.labelKey) }))
-        : null,
+      actions: sport.actions.map((action) => ({
+        value: action.key,
+        label: t(action.labelKey),
+        needsPlayer: action.requiresPlayer || action.substitution === true,
+        second: action.secondary && second[action.secondary],
+        setsPosition: action.setsPosition === true,
+      })),
+      periods: Array.from({ length: periods }, (_, i) => ({
+        value: String(i + 1),
+        label: periodName(t, sport, i + 1),
+      })),
+      positions: sport.positions.map((p) => ({ value: p.key, label: t(p.labelKey) })),
+      filled: {
+        type: missing.type,
+        period: String(missing.period),
+        minute: String(minute),
+        added: added > 0 ? String(added) : '',
+      },
     };
   }
 
@@ -117,7 +140,7 @@ export function matchFlags(
               .filter(Boolean)
               .join(' · '),
       team: teams[other],
-      missing: missing && fieldsOf(missing.type, other),
+      missing: missing && fieldsOf(missing, other),
     };
   });
   return [...items.filter((f) => f.ended === null), ...items.filter((f) => f.ended !== null)];

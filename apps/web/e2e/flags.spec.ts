@@ -165,6 +165,62 @@ test('an admin adds what was missing, or says that nothing is', async ({ page })
   ]);
 });
 
+test('an admin corrects the action and the time before adding it', async ({ page }) => {
+  const match = await twoTeams('corrected');
+  const missing = { type: 'goal', period: 1, clockMs: 7 * 60_000 + 30_000 };
+  await match.send('home', [{ kind: 'flag', side: 'home', missing }]);
+  await login(page, match.owner.email);
+  await page.goto(match.page);
+  const flag = flags(page);
+  await button(page, 'Add it').click();
+  // As the flag says, until the admin knows better.
+  await expect(flag.getByLabel('Action')).toHaveValue('goal');
+  await expect(flag.getByLabel('Period')).toHaveValue('1');
+  await expect(flag.getByLabel('Minute')).toHaveValue('8');
+  await expect(flag.getByLabel('Added time')).toHaveValue('');
+
+  await flag.getByLabel('Action').selectOption({ label: 'Red Card' });
+  await flag.getByLabel('Player').selectOption({ label: 'Farai Moyo' });
+  await flag.getByLabel('Minute').fill('48');
+  await button(page, 'Add it').click();
+  await expect(flag.getByRole('alert')).toContainText('That minute is not in this period');
+  // Nothing that was entered is lost.
+  await expect(flag.getByLabel('Action')).toHaveValue('redCard');
+  await expect(flag.getByLabel('Minute')).toHaveValue('48');
+  expect((await match.state()).events).toEqual([]);
+
+  await flag.getByLabel('Minute').fill('45');
+  await flag.getByLabel('Added time').fill('3');
+  await button(page, 'Add it').click();
+  await expect(flag).toContainText('An admin agreed');
+  const { events } = await match.state();
+  expect(events).toMatchObject([
+    {
+      type: 'redCard',
+      period: 1,
+      clockMs: 47 * 60_000,
+      teamId: match.fixture.away.id,
+      playerId: match.players.away,
+    },
+  ]);
+});
+
+test('a flag that was taken back meanwhile is not blamed on an admin', async ({ page }) => {
+  const match = await twoTeams('meanwhile');
+  const opId = randomUUID();
+  const about = { eventOpId: await match.awayGoal() };
+  await match.send('home', [{ kind: 'flag', opId, side: 'home', about }]);
+  await login(page, match.owner.email);
+  await page.goto(match.page);
+  await button(page, 'The entry is wrong').click();
+  await match.send('home', [{ kind: 'withdrawFlag', flagOpId: opId }]);
+  await button(page, 'Yes, remove the entry').click();
+  await expect(flags(page).getByRole('alert')).toHaveText(
+    'This has already been settled, so it can no longer change',
+  );
+  expect((await match.state()).events).toMatchObject([{ voided: false }]);
+});
+
 test('a team scorer sees the flags of their match, but decides nothing', async ({ page }) => {
   const match = await twoTeams('scorer');
   const entry = await match.awayGoal();

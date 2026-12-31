@@ -2,10 +2,9 @@ import type { ClockState, LocalEvent, LocalMatch, NewOp, StoredPack } from '@ss/
 import type { EventRef } from '@ss/sdk';
 import { clockAt, MAX_EXTRA_PERIODS } from '@ss/scoring';
 import {
+  clockOfMinuteIn,
   MatchError,
-  matchMinute,
   onField,
-  periodWindow,
   reduceMatch,
   type ActionType,
   type LineupInput,
@@ -51,11 +50,8 @@ export function clockOfMinute(
   lastPeriod: number,
 ): { period: number; clockMs: number } | null {
   for (let period = 1; period <= lastPeriod; period++) {
-    const { startMs, lengthMs } = periodWindow(def, period);
-    const clockMs = added > 0 ? startMs + lengthMs + (added - 1) * 60_000 : (minute - 1) * 60_000;
-    if (clockMs < startMs) continue;
-    const shown = matchMinute(def, { period, clockMs });
-    if (shown.minute === minute && shown.added === added) return { period, clockMs };
+    const clockMs = clockOfMinuteIn(def, period, minute, added);
+    if (clockMs !== null) return { period, clockMs };
   }
   return null;
 }

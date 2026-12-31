@@ -116,15 +116,35 @@ function Question(props: {
   );
 }
 
-/** Who did what is missing. The action and its time are those of the flag. */
+/** What is missing, as the flag says until the admin corrects it, and who did it. */
 function Missing(props: { t: Translator; fields: MissingFields; values: Record<string, string> }) {
   const { t, fields, values } = props;
-  const { players, needsPlayer, second, positions } = fields;
-  const select = (name: string, label: string, choices: Choice[], needed: boolean) => (
+  const { actions, periods, players, positions, filled } = fields;
+  const [type, setType] = useState(filled.type);
+  const action = actions.find((choice) => choice.value === type);
+  /** `none`: the first answer, for one that nobody has given yet. */
+  const select = (
+    name: string,
+    label: string,
+    choices: Choice[],
+    {
+      none,
+      fallback = '',
+      onChange,
+    }: {
+      none?: string;
+      fallback?: string;
+      onChange?: (value: string) => void;
+    },
+  ) => (
     <label className="field">
       {label}
-      <FormSelect name={name} defaultValue={values[name] ?? ''}>
-        <option value="">{t(needed ? 'mobile.edit.choose' : 'fixtures.flagNobody')}</option>
+      <FormSelect
+        name={name}
+        defaultValue={values[name] ?? fallback}
+        onChange={(e) => onChange?.(e.target.value)}
+      >
+        {none !== undefined && <option value="">{none}</option>}
         {choices.map((choice) => (
           <option key={choice.value} value={choice.value}>
             {choice.label}
@@ -133,11 +153,34 @@ function Missing(props: { t: Translator; fields: MissingFields; values: Record<s
       </FormSelect>
     </label>
   );
+  const none = (needed: boolean) => t(needed ? 'mobile.edit.choose' : 'fixtures.flagNobody');
+  const number = (name: 'minute' | 'added', label: string) => (
+    <label className="field">
+      {label}
+      <input
+        className="input"
+        name={name}
+        inputMode="numeric"
+        maxLength={3}
+        defaultValue={values[name] ?? filled[name]}
+      />
+    </label>
+  );
   return (
     <>
-      {select('playerId', t('mobile.edit.player'), players, needsPlayer)}
-      {second && select('secondaryPlayerId', second.label, players, second.needed)}
-      {positions && select('position', t('mobile.edit.position'), positions, true)}
+      {select('type', t('mobile.edit.type'), actions, { fallback: filled.type, onChange: setType })}
+      {select('playerId', t('mobile.edit.player'), players, {
+        none: none(action?.needsPlayer ?? false),
+      })}
+      {action?.second &&
+        select('secondaryPlayerId', action.second.label, players, {
+          none: none(action.second.needed),
+        })}
+      {action?.setsPosition &&
+        select('position', t('mobile.edit.position'), positions, { none: none(true) })}
+      {select('period', t('fixtures.flagPeriod'), periods, { fallback: filled.period })}
+      {number('minute', t('mobile.edit.minute'))}
+      {number('added', t('mobile.edit.added'))}
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { act, fireEvent, screen } from 'expo-router/testing-library';
 import { AccessibilityInfo } from 'react-native';
+import { boot } from '@/boot';
 import { network } from './fakes';
 import {
   advance,
@@ -221,6 +222,37 @@ describe('the team that is told', () => {
     expect(flags(server)).toMatchObject([{ outcome: 'corrected' }]);
     expect(score('Dynamos 1, CAPS 0')).toBeOnTheScreen();
     expect(text(/says this is wrong/)).toBeNull();
+  });
+
+  it('finds a flagged entry however long ago it was, in its place', async () => {
+    const goals = Array.from({ length: 20 }, (_, i) => ({
+      ...HOME_GOAL,
+      clockMs: i * MINUTE,
+    }));
+    const { server, theirs } = await twoTeams(running(30), []);
+    const { deviceId } = (await boot()).scoring;
+    server.phoneOf('Rudo', ['home'], deviceId)(goals);
+    await news();
+    const shown = () =>
+      screen
+        .getAllByRole('button')
+        .map((b) => /^Edit: Goal, 9 Banda, (\d+)'/.exec(String(b.props.accessibilityLabel))?.[1])
+        .filter((minute) => minute !== undefined);
+    const latest = Array.from({ length: 12 }, (_, i) => String(20 - i));
+    expect(shown()).toEqual(latest);
+
+    const about = (n: number) => ({ eventId: server.state.events[n]?.id });
+    theirs([
+      { kind: 'flag', side: 'away', about: about(1) },
+      { kind: 'flag', side: 'away', about: about(4) },
+      { kind: 'flag', side: 'away', about: about(18) },
+    ]);
+    await news();
+    expect(text('3 entries to settle')).toBeOnTheScreen();
+    expect(shown()).toEqual([...latest, '5', '2']);
+    expect(find('Show all 20')).not.toBeNull();
+    await press('Show all 20');
+    expect(shown()).toHaveLength(20);
   });
 
   it('adds what is missing with the time of the flag, once it knows the player', async () => {

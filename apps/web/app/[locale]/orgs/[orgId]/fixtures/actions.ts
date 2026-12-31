@@ -1,6 +1,12 @@
 'use server';
 
-import { FIXTURE_STATUSES, type ApiClient, type ExpectedMatch, type SideResult } from '@ss/sdk';
+import {
+  FIXTURE_STATUSES,
+  type ApiClient,
+  type ExpectedMatch,
+  type LogEventInput,
+  type SideResult,
+} from '@ss/sdk';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { serverApi } from '@/lib/api';
@@ -17,6 +23,8 @@ import {
   type FormState,
 } from '@/lib/forms';
 import { changeMatch, type MatchChange } from '@/lib/match-guard';
+import { missingEntry } from '@/lib/missing-entry';
+import { sportOf } from '@/lib/sports';
 
 /**
  * One side of the result form: its `<side>:<field>` inputs as whole numbers. Null
@@ -91,8 +99,8 @@ export async function abandonMatch(
 }
 
 /**
- * Settles what two teams disagree about. What was missing is the action and the time of the flag
- * as it is stored; the form only says who did it.
+ * Settles what two teams disagree about. What was missing is added for the team that was flagged,
+ * whatever the form says.
  */
 export async function decideFlag(
   locale: string,
@@ -106,24 +114,28 @@ export async function decideFlag(
   const values = readForm(form);
   const outcome = oneOf(values.outcome, ['upheld', 'dismissed'] as const);
   if (!outcome) return invalid(values);
-  const failed = await attempt(lang, values, async () => {
+  const decided = await attemptWith(lang, values, async () => {
     const api = await serverApi({ canSetCookies: true });
     const { fixture, state } = await api.scoring.pack(orgId, fixtureId);
     const flag = state.flags.find(({ id }) => id === flagId);
-    const event = outcome === 'upheld' &&
-      flag?.missing && {
-        ...flag.missing,
+    const sport = sportOf(fixture.sport);
+    let event: LogEventInput | undefined;
+    if (outcome === 'upheld' && flag?.missing && sport) {
+      const entry = missingEntry(sport, flag.missing, values);
+      if (!entry) return { error: 'fixtures.flagMinute', values };
+      event = {
+        ...entry,
         teamId: fixture[flag.bySide === 'home' ? 'away' : 'home'].id,
         playerId: blankToNull(values.playerId),
         secondaryPlayerId: blankToNull(values.secondaryPlayerId),
         position: blankToNull(values.position),
       };
-    return api.scoring.decideFlag(orgId, fixtureId, flagId, {
-      outcome,
-      ...(event ? { event } : {}),
-    });
+    }
+    await api.scoring.decideFlag(orgId, fixtureId, flagId, { outcome, ...(event && { event }) });
+    return null;
   });
-  if (failed) return failed;
+  if ('failed' in decided) return decided.failed;
+  if (decided.result) return decided.result;
   redirect(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}`);
 }
 

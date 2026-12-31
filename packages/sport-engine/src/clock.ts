@@ -55,3 +55,21 @@ export function matchMinute(
   }
   return { minute: Math.floor(Math.max(at.clockMs, startMs) / MS_PER_MINUTE) + 1, added: 0 };
 }
+
+/**
+ * Where a minute, as `matchMinute` shows it, starts on the clock. Null when it is not one of the
+ * period.
+ */
+export function clockOfMinuteIn(
+  def: SportDefinition,
+  period: number,
+  minute: number,
+  added: number,
+): number | null {
+  const { startMs, lengthMs } = periodWindow(def, period);
+  const clockMs =
+    added > 0 ? startMs + lengthMs + (added - 1) * MS_PER_MINUTE : (minute - 1) * MS_PER_MINUTE;
+  if (!(clockMs >= startMs)) return null;
+  const shown = matchMinute(def, { period, clockMs });
+  return shown.minute === minute && shown.added === added ? clockMs : null;
+}

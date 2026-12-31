@@ -1894,6 +1894,18 @@ describe('Scoring: fixtures, offline pack and sync', () => {
         expect(said(state)).toEqual(['upheld', 'open']);
       });
 
+      it('an admin may add another action at another time than the flag says', async () => {
+        const { m } = await flagged();
+        const id = idOf(await ours(m, [missing()]));
+        const event = { type: 'yellowCard', playerId: m.q1, period: 2, clockMs: 50 * 60_000 };
+        const wrongSide = { ...event, teamId: m.homeId };
+        await decide(m, id, { ...UPHELD, event: wrongSide }).expect(400);
+        await decide(m, id, { ...UPHELD, event: { ...event, teamId: m.awayId } }).expect(200);
+        const { state } = await getPack(m);
+        expect(state.events.at(-1)).toMatchObject({ ...event, teamId: m.awayId });
+        expect(said(state)).toEqual(['upheld']);
+      });
+
       it('a flag of another match or organisation is not found', async () => {
         const { m, entry } = await flagged();
         const other = await mkMatch();
