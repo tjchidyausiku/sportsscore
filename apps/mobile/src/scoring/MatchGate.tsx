@@ -1,5 +1,5 @@
 import { actsForAll, recordsHere } from '@ss/scoring';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   useEffect,
   useMemo,
@@ -12,7 +12,7 @@ import { useOpenMatches, useSession } from '@/AppProvider';
 import { useI18n } from '@/i18n';
 import { SignInPrompt } from '@/session/SignInPrompt';
 import { usePalette } from '@/theme';
-import { Banner, Empty, Screen } from '@/ui';
+import { Banner, Button, Empty, Screen } from '@/ui';
 import { useOnline } from '@/useOnline';
 import {
   countsOf,
@@ -148,6 +148,7 @@ function viewOf(
 function NoMatch({ state, onRetry }: { state: OpenMatchState; onRetry: () => void }) {
   const { t } = useI18n();
   const c = usePalette();
+  const router = useRouter();
   const { failure, pack } = state;
   const retry = { label: t('mobile.tryAgain'), onPress: onRetry };
   return (
@@ -162,7 +163,14 @@ function NoMatch({ state, onRetry }: { state: OpenMatchState; onRetry: () => voi
           style={{ padding: 48 }}
         />
       ) : failure === 'forbidden' ? (
-        <Banner tone="error" text={t('mobile.match.forbidden')} />
+        <>
+          <Banner tone="error" text={t('mobile.match.forbidden')} />
+          <Button
+            kind="secondary"
+            label={t('mobile.join.title')}
+            onPress={() => router.navigate('/join')}
+          />
+        </>
       ) : failure === 'storage' ? (
         <Banner tone="error" text={t('mobile.storageFailed')} action={retry} />
       ) : (

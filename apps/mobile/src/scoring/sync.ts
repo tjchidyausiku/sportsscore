@@ -2,6 +2,7 @@ import { syncMatch, type ScoringStore, type SyncOutcome } from '@ss/scoring';
 import {
   ApiError,
   createApiClient,
+  type JoinResult,
   type MatchPart,
   type RefereeSignInput,
   type ScoringState,
@@ -25,6 +26,8 @@ export const spread = (): number => Math.floor(Math.random() * SPREAD_MS);
 export type Followed = 'heard' | 'unanswered' | 'forbidden';
 /** What became of a signature. `refused`: the i18n key of the reason; nothing is signed then. */
 export type Signed = 'signed' | 'unanswered' | { refused: string };
+/** What became of a match code. `refused`: the i18n key of the reason. */
+export type Joined = JoinResult | 'unanswered' | { refused: string };
 
 export interface ScoringSync {
   readonly deviceId: string;
@@ -45,6 +48,11 @@ export interface ScoringSync {
   sign(orgId: string, fixtureId: string, input: SignInput): Promise<Signed>;
   /** The same for the referee, whose name was typed here. */
   refereeSign(orgId: string, fixtureId: string, input: RefereeSignInput): Promise<Signed>;
+  /**
+   * Joins the match of a code. The match list and a phone without a signal soon have it too.
+   * Rejects never. Without an answer it may have worked: joining twice changes nothing.
+   */
+  join(code: string): Promise<Joined>;
   /**
    * Sends what the signed-in user logged for the match. `take`: only what they asked for.
    * `join`: sides to get if nobody has them; see `syncMatch`.
@@ -73,7 +81,7 @@ export interface ScoringSync {
   }): Promise<'unanswered' | 'held' | null>;
   /** How long to leave the server alone, in milliseconds, because it has too many requests. */
   pause(): number;
-  /** Tells whenever the server has answered for something that waited. */
+  /** Tells whenever the server has answered for something that waited, or a match was joined. */
   onAnswer(listener: () => void): () => void;
   /**
    * Fetches the match and keeps it for use without a connection. Rejects with an ApiError, or
@@ -317,6 +325,20 @@ export function createScoringSync(deps: {
       signing(fixtureId, () => session.api.scoring.sign(orgId, fixtureId, input)),
     refereeSign: (orgId, fixtureId, input) =>
       signing(fixtureId, () => session.api.scoring.refereeSign(orgId, fixtureId, input)),
+
+    async join(code) {
+      const user = userId();
+      try {
+        const joined = await session.api.scoring.join(code);
+        if (typeof joined?.fixtureId !== 'string' || userId() !== user) return 'unanswered';
+        for (const tell of answered) tell();
+        return joined;
+      } catch (err) {
+        // Too many of these is about codes alone, and does not hold up what is recorded.
+        const isRefused = err instanceof ApiError && [400, 404, 409, 429].includes(err.status);
+        return isRefused ? { refused: err.message } : 'unanswered';
+      }
+    },
 
     async syncAll(signal) {
       const user = userId();

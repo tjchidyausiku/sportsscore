@@ -47,6 +47,8 @@ function Screens() {
       <Stack.Screen name="news/[slug]/[postSlug]" options={{ title: t('mobile.news.title') }} />
       <Stack.Screen name="+not-found" options={{ title: t('mobile.missing.title') }} />
       <Stack.Screen name="sign-in" options={{ title: t('auth.login') }} />
+      <Stack.Screen name="join/index" options={{ title: t('mobile.join.title') }} />
+      <Stack.Screen name="join/[code]" options={{ title: t('mobile.join.title') }} />
       <Stack.Screen
         name="scoring/[orgId]/[fixtureId]/index"
         options={{ title: t('mobile.match.title') }}

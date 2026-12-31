@@ -56,6 +56,11 @@ export function SignInPrompt() {
         text={t('mobile.signIn.promptText')}
         action={logIn}
       />
+      <Button
+        kind="secondary"
+        label={t('mobile.join.title')}
+        onPress={() => router.navigate('/join')}
+      />
     </Screen>
   );
 }

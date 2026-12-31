@@ -345,7 +345,7 @@ describe('the score tab, when things go wrong', () => {
     await act(async () => answer());
     await act(() => jest.advanceTimersByTimeAsync(100));
     expect(screen.queryByText('Ngezi')).toBeNull();
-    expect(saved().lists).toEqual({});
+    expect(saved().lists).not.toHaveProperty(ORG.id);
     expect(await (await boot()).store.packs(ME.id)).toEqual([]);
   });
 

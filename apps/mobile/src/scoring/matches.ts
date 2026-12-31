@@ -11,6 +11,8 @@ export type MatchOrg = Pick<OrgWithRoles, 'id' | 'name' | 'timezone'>;
 export interface ListedMatch {
   org: MatchOrg;
   fixture: ScoringFixture;
+  /** With a code: the organisation may be none of the user's. */
+  joined?: boolean;
 }
 
 export interface MatchDay {

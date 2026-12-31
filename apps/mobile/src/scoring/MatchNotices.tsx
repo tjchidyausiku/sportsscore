@@ -7,7 +7,7 @@ import { holderOf, mayTake } from './seating';
 import { TakeSheet } from './TakeSheet';
 import type { MatchView, SyncView } from './useMatch';
 
-export const CLOSED: Record<Exclude<Closure, null>, string> = {
+const CLOSED: Record<Exclude<Closure, null>, string> = {
   role: 'mobile.closed.role',
   settled: 'mobile.closed.settled',
   notPlayable: 'mobile.closed.notPlayable',
@@ -66,7 +66,9 @@ export function useNotices(view: MatchView): Notice[] {
     return {
       key: `side ${side}`,
       tone: 'warning',
-      text: [t('mobile.part.removed', { team }), entries, t('mobile.part.askAdmin')].join(' '),
+      text: pack.byCode
+        ? [t('mobile.code.ended'), entries, t('mobile.code.kept')].join(' ')
+        : [t('mobile.part.removed', { team }), entries, t('mobile.part.askAdmin')].join(' '),
       asks: remove,
     };
   }
@@ -85,14 +87,18 @@ export function useNotices(view: MatchView): Notice[] {
   }
   const denied: Notice =
     mine.length === 0
-      ? { key: 'old', tone: 'error', text: t('mobile.match.forbidden') }
+      ? {
+          key: 'old',
+          tone: 'error',
+          text: t(pack.byCode ? 'mobile.code.ended' : 'mobile.match.forbidden'),
+        }
       : {
           key: 'old',
           tone: 'error',
           text: [
-            t('mobile.part.denied'),
+            t(pack.byCode ? 'mobile.code.ended' : 'mobile.part.denied'),
             t(entriesKey(mine.length), { count: mine.length }),
-            t('mobile.part.askAdmin'),
+            t(pack.byCode ? 'mobile.code.kept' : 'mobile.part.askAdmin'),
           ].join(' '),
           asks: [{ kind: 'delete', what: null }],
         };
@@ -222,12 +228,18 @@ export function NoticeQuestion(props: {
   );
 }
 
+/** Why the match takes less than everything, as a key; null when another notice says it better. */
+export function closedText({ closure, seat, pack }: MatchView): string | null {
+  // No admin can link a stand-in: their code has ended.
+  if (closure === null || seat.denied || (closure === 'role' && pack.byCode)) return null;
+  return CLOSED[closure];
+}
+
 /** Why the match takes less than everything. */
-export function ClosedNotice({ view: { closure, seat } }: { view: MatchView }) {
+export function ClosedNotice({ view }: { view: MatchView }) {
   const { t } = useI18n();
-  // Another notice says it better.
-  if (seat.denied) return null;
-  return closure && <Banner tone="warning" text={t(CLOSED[closure])} />;
+  const text = closedText(view);
+  return text && <Banner tone="warning" text={t(text)} />;
 }
 
 /** That another user of this phone has something unsent: an action, or a sign-off. */

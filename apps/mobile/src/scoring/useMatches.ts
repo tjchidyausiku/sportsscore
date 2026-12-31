@@ -13,6 +13,7 @@ import {
   type ListedMatch,
   type MatchDay,
   withState,
+  type MatchOrg,
 } from './matches';
 
 /** Coming back to the list asks the server again only after this long. */
@@ -27,11 +28,27 @@ type Revisions = Record<string, number>;
  * matches then. A match that it knows a later revision of has changed since; the phone's clock,
  * which may be wrong, has no part in that.
  */
-type Lists = Record<string, { at: number; fixtures: ScoringFixture[]; seen?: Revisions }>;
+interface List {
+  at: number;
+  fixtures: ScoringFixture[];
+  seen?: Revisions;
+  /** Of the matches joined with a code, by match: they are of any organisation. */
+  orgs?: Record<string, MatchOrg>;
+}
+type Lists = Record<string, List>;
+/** Where `Lists` has the matches joined with a code. No organisation has this id. */
+const JOINED = 'joined';
 interface Saved {
   userId: string;
   lists: Lists;
 }
+
+/** `org`: whose list it is; without one, each match has its own. */
+const matchesOf = ({ fixtures, orgs = {} }: List, org?: MatchOrg): ListedMatch[] =>
+  fixtures.flatMap((fixture) => {
+    const of = org ?? orgs[fixture.id];
+    return of ? [{ org: of, fixture, joined: !org }] : [];
+  });
 
 export interface MatchList {
   days: MatchDay[];
@@ -54,8 +71,8 @@ export interface MatchList {
 }
 
 /**
- * The matches that the signed-in user may open: from the phone at once, then from the server.
- * With those that have something unsent or refused, whatever the user may do now. For one user:
+ * The matches that the signed-in user may open, by role or with a code: from the phone at once,
+ * then from the server. With those that have something unsent or refused, whatever the user may do now. For one user:
  * use a `key` where it can change.
  */
 export function useMatches(): MatchList {
@@ -112,7 +129,9 @@ export function useMatches(): MatchList {
     const matches: ListedMatch[] = [];
     let broken = false;
     try {
-      for (const { orgId, fixture, timezone, state } of await store.packs(userId)) {
+      for (const { orgId, orgName, byCode, fixture, timezone, state } of await store.packs(
+        userId,
+      )) {
         heard.set(fixture.id, state);
         const mine = await store.pending(fixture.id, userId);
         const ops = mine.length;
@@ -121,8 +140,8 @@ export function useMatches(): MatchList {
         if (mine.some((op) => op.kind === 'finish')) ends.add(fixture.id);
         if (mistakes.length > 0) refused.set(fixture.id, mistakes.length);
         if (ops === 0 && mistakes.length === 0) continue;
-        const org = orgs.find((o) => o.id === orgId) ?? { id: orgId, name: '', timezone };
-        matches.push({ org, fixture: withState(fixture, state) });
+        const org = orgs.find((o) => o.id === orgId) ?? { id: orgId, name: orgName, timezone };
+        matches.push({ org, fixture: withState(fixture, state), joined: byCode });
       }
     } catch {
       broken = true;
@@ -159,7 +178,7 @@ export function useMatches(): MatchList {
     }
     const own: Lists = {};
     const turns = new Map<string, number>();
-    for (const { id } of mine) {
+    for (const id of [...mine.map((org) => org.id), JOINED]) {
       const list = known.current[id];
       if (list) own[id] = list;
       turns.set(id, accepted.current.get(id) ?? 0);
@@ -179,22 +198,40 @@ export function useMatches(): MatchList {
 
     let complete = true;
     const near: ListedMatch[] = [];
-    await Promise.all(
-      mine.map(async (org) => {
-        try {
+    async function ask(id: string, question: () => Promise<Pick<List, 'fixtures' | 'orgs'>>) {
+      try {
+        const list: List = { at: now, seen, ...(await question()) };
+        const newest = accepted.current.get(id);
+        if (current.current !== userId || newest === undefined || newest > turn) return;
+        accepted.current.set(id, turn);
+        known.current = { ...known.current, [id]: list };
+        setLists(known.current);
+        const matches = matchesOf(
+          list,
+          mine.find((org) => org.id === id),
+        );
+        near.push(...matches.filter(({ fixture }) => isNear(fixture, now)));
+      } catch {
+        complete = false;
+      }
+    }
+    await Promise.all([
+      ...mine.map((org) =>
+        ask(org.id, async () => {
           const fixtures = await api.scoring.fixtures(org.id, listRange(org, now));
           if (!Array.isArray(fixtures)) throw noAnswer();
-          const newest = accepted.current.get(org.id);
-          if (current.current !== userId || newest === undefined || newest > turn) return;
-          accepted.current.set(org.id, turn);
-          known.current = { ...known.current, [org.id]: { at: now, fixtures, seen } };
-          setLists(known.current);
-          for (const fixture of fixtures) if (isNear(fixture, now)) near.push({ org, fixture });
-        } catch {
-          complete = false;
-        }
+          return { fixtures };
+        }),
+      ),
+      ask(JOINED, async () => {
+        const joined = await api.scoring.joined();
+        if (!Array.isArray(joined)) throw noAnswer();
+        return {
+          fixtures: joined.map(({ fixture }) => fixture),
+          orgs: Object.fromEntries(joined.map(({ org, fixture }) => [fixture.id, org])),
+        };
       }),
-    );
+    ]);
     if (current.current !== userId) return;
     if (latest()) {
       setFailed(!complete);
@@ -207,9 +244,10 @@ export function useMatches(): MatchList {
     } catch {
       broken = true;
     }
-    await eachLimited(near, 3, async ({ org, fixture }) => {
+    await eachLimited(near, 3, async ({ org, fixture, joined }) => {
       // A newer answer brings its own.
-      if (current.current !== userId || accepted.current.get(org.id) !== turn) return;
+      const from = joined ? JOINED : org.id;
+      if (current.current !== userId || accepted.current.get(from) !== turn) return;
       try {
         await scoring.savePack(org.id, fixture.id);
       } catch (err) {
@@ -260,21 +298,29 @@ export function useMatches(): MatchList {
   );
 
   const days = useMemo(() => {
-    const listed = mine.flatMap((org) =>
-      (lists[org.id]?.fixtures ?? []).map((fixture) => {
-        const seen = lists[org.id]?.seen;
+    const latest = (list: List | undefined, org?: MatchOrg): ListedMatch[] =>
+      (list ? matchesOf(list, org) : []).map((match) => {
+        const { fixture } = match;
         const state = states.get(fixture.id);
-        const newer = state && seen && state.revision > (seen[fixture.id] ?? -1);
-        return { org, fixture: newer ? withState(fixture, state) : fixture };
-      }),
-    );
-    const ids = new Set(listed.map(({ fixture }) => fixture.id));
-    return groupMatches(
-      [...listed, ...kept.filter(({ fixture }) => !ids.has(fixture.id))],
-      Date.now(),
-    );
+        const newer = state && list?.seen && state.revision > (list.seen[fixture.id] ?? -1);
+        return newer ? { ...match, fixture: withState(fixture, state) } : match;
+      });
+    const listed = new Map<string, ListedMatch>();
+    // The first that has a match counts.
+    const all = [
+      ...mine.flatMap((org) => latest(lists[org.id], org)),
+      ...latest(lists[JOINED]),
+      ...kept,
+    ];
+    for (const match of all) {
+      if (!listed.has(match.fixture.id)) listed.set(match.fixture.id, match);
+    }
+    return groupMatches([...listed.values()], Date.now());
   }, [mine, lists, states, kept]);
-  const times = Object.values(lists).map(({ at }) => at);
+  // That nothing was joined says nothing about the lists of the organisations.
+  const times = Object.entries(lists)
+    .filter(([id, { fixtures }]) => id !== JOINED || fixtures.length > 0 || mine.length === 0)
+    .map(([, { at }]) => at);
 
   return {
     days,

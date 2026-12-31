@@ -144,6 +144,9 @@ export const SIGN = 'POST /orgs/*/scoring/fixtures/*/sign';
 /** Where the name of the referee goes. */
 export const REFEREE_SIGN = 'POST /orgs/*/scoring/fixtures/*/referee-sign';
 
+/** Where a phone asks for the matches that its user joined with a code. */
+export const JOINED = 'GET /scoring/joined';
+
 /** Answers everything the app asks for a scorer of `ORG`. */
 export function serve({ orgs = [ORG], fixtures = [] as ScoringFixture[], me = ME } = {}): void {
   network.on('POST /auth/login', () => ({ status: 200, body: { user: me, ...pair('refresh-1') } }));
@@ -151,6 +154,7 @@ export function serve({ orgs = [ORG], fixtures = [] as ScoringFixture[], me = ME
   network.on('POST /auth/refresh', () => ({ status: 200, body: pair('refresh-2') }));
   network.on('GET /me', { status: 200, body: me });
   network.on('GET /orgs', { status: 200, body: orgs });
+  network.on(JOINED, { status: 200, body: [] });
   network.on('GET /orgs/*/scoring/fixtures', { status: 200, body: fixtures });
   network.on('GET /orgs/*/scoring/fixtures/*', (request) => {
     const found = fixtures.find((f) => request.path.endsWith(f.id));

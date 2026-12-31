@@ -10,7 +10,7 @@ import { ClockControls, ClockFace } from '@/scoring/ClockBar';
 import { newsOf } from '@/scoring/flags';
 import { LastAction } from '@/scoring/LastAction';
 import { matchScreen } from '@/scoring/MatchGate';
-import { CLOSED, ClosedNotice, MatchNotices, useNotices } from '@/scoring/MatchNotices';
+import { closedText, ClosedNotice, MatchNotices, useNotices } from '@/scoring/MatchNotices';
 import { NoticeArea } from '@/scoring/NoticeArea';
 import { noticeLimit, pageEnd, planOf, spaceOf, type Plan } from '@/scoring/room';
 import { SIDES, takesActions, type Side } from '@/scoring/rules';
@@ -73,9 +73,8 @@ function Recording({ view, words }: { view: MatchView; words: Words }) {
   const { closure } = opened;
   const notices = useNotices(view);
   const quiet = useQuiet(view);
-  if (view.closure !== null && closure === null && !seat.denied) {
-    notices.unshift({ key: 'closed', tone: 'warning', text: t(CLOSED[view.closure]) });
-  }
+  const closed = closure === null && closedText(view);
+  if (closed) notices.unshift({ key: 'closed', tone: 'warning', text: t(closed) });
   const isOver = match.status !== 'SCHEDULED' && match.status !== 'LIVE';
   if (quiet && !isOver && !seat.clock && !seat.alone && !seat.denied) {
     notices.push({ key: 'quiet', tone: 'info', text: t('mobile.clock.quiet') });

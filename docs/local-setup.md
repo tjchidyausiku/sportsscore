@@ -209,6 +209,7 @@ The app uses the libraries' `dist/` folders, so run `pnpm build` after changing 
 | Variable               | Default                 | Meaning                                                                                                                                                    |
 | ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `EXPO_PUBLIC_API_URL`  | `http://localhost:4000` | The API's address, fixed when the app is built. Everyone who has the app can read it                                                                       |
+| `EXPO_PUBLIC_WEB_URL`  | `http://localhost:3000` | The website's address, for "No account yet?". A production build may go without it; if set, it must start with `https`                                     |
 | `APP_ENV`              | unset                   | `production` makes the build fail unless `EXPO_PUBLIC_API_URL` is set and starts `https`                                                                   |
 | `EXPO_PROJECT_ID`      | unset                   | The id of our project at Expo. Without it the app cannot receive notifications                                                                             |
 | `GOOGLE_SERVICES_FILE` | unset                   | The Firebase file for notifications on Android, seen from `apps/mobile`                                                                                    |
