@@ -74,6 +74,8 @@ team. `apps/api/src/orgs/team-access.ts` decides it.
 - Whatever changes roles or links calls `lockMembers` first (`members.service.ts`).
 - `Invitation.teamIds` has no foreign keys: the teams are looked up in the organisation
   when it is created and again when it is accepted.
+- Removing a role deletes all of that person's unused invitations to the organisation, and
+  unlinking a team takes it out of them, so that an old invitation cannot undo either.
 - Members and their email addresses are shown to `INVITER_ROLES` only.
 
 ## Phones and their follows

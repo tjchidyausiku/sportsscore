@@ -53,9 +53,6 @@ export function hashInvitationToken(raw: string): string {
   return createHash('sha256').update(raw, 'utf8').digest('hex');
 }
 
-/** Thrown inside the accept transaction to roll it back as a 410. */
-class AlreadyUsed extends Error {}
-
 @Injectable()
 export class InvitationsService {
   private readonly logger = new Logger(InvitationsService.name);
@@ -104,7 +101,8 @@ export class InvitationsService {
     try {
       await this.sendInviteEmail(org, invitation.email, invitation.role, token);
     } catch (err) {
-      await db.invitation.delete({ where: { id: invitation.id } });
+      // `deleteMany`: it may be gone already, with the invitee's role.
+      await db.invitation.deleteMany({ where: { id: invitation.id } });
       this.logger.warn(
         `invitation email failed for invitation ${invitation.id}: ${(err as Error).message}`,
       );
@@ -127,6 +125,8 @@ export class InvitationsService {
    * Accept for the logged-in user. Only the invited email may accept (403
    * otherwise); unknown -> 404; used or expired -> 410. The conditional update
    * on `acceptedAt IS NULL` makes concurrent accepts yield exactly one success.
+   * What it gives is read under the members' lock: removing a role or a link
+   * also cancels it on the invitations that are still open.
    */
   async accept(rawToken: string, userId: string): Promise<AcceptResult> {
     if (!TOKEN_PATTERN.test(rawToken))
@@ -139,8 +139,6 @@ export class InvitationsService {
         id: true,
         organisationId: true,
         email: true,
-        role: true,
-        teamIds: true,
         expiresAt: true,
         acceptedAt: true,
       },
@@ -160,49 +158,50 @@ export class InvitationsService {
     }
 
     const db = this.prisma.forOrg(invitation.organisationId);
-    try {
-      await db.$transaction(async (tx) => {
-        const now = new Date();
-        const claimed = await tx.invitation.updateMany({
-          where: { id: invitation.id, acceptedAt: null, expiresAt: { gt: now } },
-          data: { acceptedAt: now },
-        });
-        if (claimed.count !== 1) throw new AlreadyUsed();
-        await lockMembers(tx, invitation.organisationId);
-        // ON CONFLICT DO NOTHING: holding the role already is fine, and a
-        // P2002 here would abort the Postgres transaction.
-        await tx.membership.createMany({
-          data: [{ userId, organisationId: invitation.organisationId, role: invitation.role }],
-          skipDuplicates: true,
-        });
-        // A team that was archived or deleted since the invitation is left out.
-        const teams = await tx.team.findMany({
-          where: { id: { in: invitation.teamIds }, archivedAt: null },
-          select: { id: true },
-        });
-        await tx.teamAssignment.createMany({
-          data: teams.map(({ id: teamId }) => ({
-            organisationId: invitation.organisationId,
-            teamId,
-            userId,
-          })),
-          skipDuplicates: true,
-        });
-        await tx.auditLog.create({
-          data: {
-            actorUserId: userId,
-            action: 'invitation.accept',
-            entity: 'Invitation',
-            entityId: invitation.id,
-            data: { role: invitation.role },
-          },
-        });
+    return db.$transaction(async (tx) => {
+      await lockMembers(tx, invitation.organisationId);
+      const now = new Date();
+      const claimed = await tx.invitation.updateMany({
+        where: { id: invitation.id, acceptedAt: null, expiresAt: { gt: now } },
+        data: { acceptedAt: now },
       });
-    } catch (err) {
-      if (err instanceof AlreadyUsed) throw new GoneException({ message: 'invitations.used' });
-      throw err;
-    }
-    return { organisationId: invitation.organisationId, role: invitation.role };
+      const current = await tx.invitation.findUnique({
+        where: { id: invitation.id },
+        select: { role: true, teamIds: true },
+      });
+      if (!current) throw new NotFoundException({ message: 'invitations.notFound' });
+      if (claimed.count !== 1) throw new GoneException({ message: 'invitations.used' });
+      const { role, teamIds } = current;
+      // ON CONFLICT DO NOTHING: holding the role already is fine, and a
+      // P2002 here would abort the Postgres transaction.
+      await tx.membership.createMany({
+        data: [{ userId, organisationId: invitation.organisationId, role }],
+        skipDuplicates: true,
+      });
+      // A team that was archived or deleted since the invitation is left out.
+      const teams = await tx.team.findMany({
+        where: { id: { in: teamIds }, archivedAt: null },
+        select: { id: true },
+      });
+      await tx.teamAssignment.createMany({
+        data: teams.map(({ id: teamId }) => ({
+          organisationId: invitation.organisationId,
+          teamId,
+          userId,
+        })),
+        skipDuplicates: true,
+      });
+      await tx.auditLog.create({
+        data: {
+          actorUserId: userId,
+          action: 'invitation.accept',
+          entity: 'Invitation',
+          entityId: invitation.id,
+          data: { role },
+        },
+      });
+      return { organisationId: invitation.organisationId, role };
+    });
   }
 
   private async sendInviteEmail(

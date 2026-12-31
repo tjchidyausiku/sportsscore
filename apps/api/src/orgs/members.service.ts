@@ -5,6 +5,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Role } from '@ss/db';
+import { normaliseEmail } from '../auth/email';
 import { audit, isId, notFound, prismaCode, type ClubCtx, type TenantTx } from '../club/common';
 import { canGrantRole } from './role-grants';
 import { hasTeamRole } from './team-access';
@@ -89,19 +90,30 @@ export class MembersService {
     return [...members.values()];
   }
 
-  private async rolesOf(tx: TenantTx, userId: string): Promise<Role[]> {
+  /** The member's roles, and a filter for the invitations they could still accept here. */
+  private async holder(tx: TenantTx, userId: string) {
     if (!isId(userId)) throw notFound(MEMBER_NOT_FOUND);
-    const held = await tx.membership.findMany({ where: { userId }, select: { role: true } });
-    if (held.length === 0) throw notFound(MEMBER_NOT_FOUND);
-    return held.map((m) => m.role);
+    const held = await tx.membership.findMany({
+      where: { userId },
+      select: { role: true, user: { select: { email: true } } },
+    });
+    const [first] = held;
+    if (!first) throw notFound(MEMBER_NOT_FOUND);
+    return {
+      roles: held.map((m) => m.role),
+      openInvitations: { email: normaliseEmail(first.user.email), acceptedAt: null },
+    };
   }
 
-  /** Replaces the teams a member is linked to. Only a team role can have any. */
+  /**
+   * Replaces the teams a member is linked to. Only a team role can have any. The other teams
+   * also leave the member's open invitations, which would link them again.
+   */
   async setTeams(ctx: ClubCtx, userId: string, teamIds: readonly string[]): Promise<MemberView> {
     try {
       return await ctx.db.$transaction(async (tx) => {
         await lockMembers(tx, ctx.orgId);
-        const roles = await this.rolesOf(tx, userId);
+        const { roles, openInvitations } = await this.holder(tx, userId);
         if (teamIds.length > 0 && !hasTeamRole(roles)) {
           throw new BadRequestException({ message: 'members.noTeamRole' });
         }
@@ -117,7 +129,24 @@ export class MembersService {
             .filter((teamId) => !linked.has(teamId))
             .map((teamId) => ({ organisationId: ctx.orgId, teamId, userId })),
         });
-        await audit(tx, ctx, 'member.teams', 'User', userId, { teamIds: wanted });
+        let invitationsChanged = 0;
+        const open = await tx.invitation.findMany({
+          where: openInvitations,
+          select: { id: true, teamIds: true },
+        });
+        for (const { id, teamIds: invited } of open) {
+          const left = invited.filter((teamId) => wanted.includes(teamId));
+          if (left.length === invited.length) continue;
+          const { count } = await tx.invitation.updateMany({
+            where: { id },
+            data: { teamIds: left },
+          });
+          invitationsChanged += count;
+        }
+        await audit(tx, ctx, 'member.teams', 'User', userId, {
+          teamIds: wanted,
+          invitationsChanged,
+        });
         const [member] = await this.read(tx, userId);
         if (!member) throw notFound(MEMBER_NOT_FOUND);
         return member;
@@ -129,7 +158,11 @@ export class MembersService {
     }
   }
 
-  /** Takes one role away. With the last team role go the links, with the last role the membership. */
+  /**
+   * Takes one role away. With the last team role go the links, with the last role the
+   * membership. Every open invitation of the member goes too, whatever its role: with one they
+   * kept, or sent to themselves, they could undo the removal.
+   */
   async removeRole(ctx: ClubCtx, userId: string, name: string): Promise<void> {
     const role = Object.values(Role).find((r) => r === name);
     if (role && !canGrantRole(ctx.roles, role)) {
@@ -137,7 +170,7 @@ export class MembersService {
     }
     await ctx.db.$transaction(async (tx) => {
       await lockMembers(tx, ctx.orgId);
-      const roles = await this.rolesOf(tx, userId);
+      const { roles, openInvitations } = await this.holder(tx, userId);
       if (!role || !roles.includes(role)) throw notFound('members.roleNotFound');
       if (role === 'OWNER' && (await tx.membership.count({ where: { role } })) === 1) {
         throw new ConflictException({ message: 'members.lastOwner' });
@@ -146,7 +179,11 @@ export class MembersService {
       if (!hasTeamRole(roles.filter((r) => r !== role))) {
         await tx.teamAssignment.deleteMany({ where: { userId } });
       }
-      await audit(tx, ctx, 'member.removeRole', 'User', userId, { role });
+      const cancelled = await tx.invitation.deleteMany({ where: openInvitations });
+      await audit(tx, ctx, 'member.removeRole', 'User', userId, {
+        role,
+        invitationsCancelled: cancelled.count,
+      });
     });
   }
 }
