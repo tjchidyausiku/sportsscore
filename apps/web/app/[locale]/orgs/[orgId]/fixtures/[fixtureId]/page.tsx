@@ -5,6 +5,7 @@ import { Breadcrumb } from '@/components/Breadcrumb';
 import { FieldsForm } from '@/components/FieldsForm';
 import { MatchActionButton } from '@/components/MatchActionButton';
 import { MatchFlags } from '@/components/MatchFlags';
+import { MatchSignatures } from '@/components/MatchSignatures';
 import { ResultForm } from '@/components/ResultForm';
 import { Timeline } from '@/components/site/Timeline';
 import { serverApi } from '@/lib/api';
@@ -23,6 +24,7 @@ import {
   abandonMatch,
   changeStatus,
   clearResult,
+  confirmResult,
   decideFlag,
   rescheduleFixture,
   saveResult,
@@ -208,31 +210,14 @@ export default async function FixturePage({
         />
       )}
       {scoring && (
-        <section aria-labelledby="sign-offs" className="flex max-w-2xl flex-col gap-3">
-          <h3 id="sign-offs" className="font-medium">
-            {t('mobile.signOff.list')}
-          </h3>
-          {scoring.state.signOffs.length > 0 ? (
-            <ul className="flex flex-col gap-1 text-sm">
-              {scoring.state.signOffs.map(({ role, name, signedAt }) => (
-                <li key={role} className="[overflow-wrap:anywhere]">
-                  {t('fixtures.signed', {
-                    role:
-                      role === 'REFEREE'
-                        ? t('mobile.signOff.referee')
-                        : t('mobile.signOff.captain', {
-                            team: role === 'HOME_CAPTAIN' ? home : away,
-                          }),
-                    name,
-                    time: formatInZone(new Date(signedAt), org.timezone),
-                  })}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-slate-600">{t('mobile.signOff.none')}</p>
-          )}
-        </section>
+        <MatchSignatures
+          locale={locale}
+          state={scoring.state}
+          teams={{ home, away }}
+          timezone={org.timezone}
+          confirm={manage ? confirmResult.bind(null, locale, org.id, fixture.id) : null}
+          t={t}
+        />
       )}
 
       {manage && (

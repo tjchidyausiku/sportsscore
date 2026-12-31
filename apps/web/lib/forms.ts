@@ -16,16 +16,22 @@ export interface MatchQuestion {
   seen: string;
   home: SideResult | null;
   away: SideResult | null;
-  /** What saving a typed result removes with the stored one. All false for other changes. */
+  /** What the change removes. */
   loses: MatchLosses;
+  /** How many entries two teams still disagree about. */
+  openFlags: number;
 }
 
+/** The first three only for saving a typed result over the stored one: false otherwise. */
 export interface MatchLosses {
   /** The stored result was worked out from the match events. */
   events: boolean;
   /** With it came player statistics: only players in a lineup have them. */
   stats: boolean;
+  /** Names that were typed on the phone. */
   signOffs: boolean;
+  /** The signatures of the teams by account, or the confirmation of the league. */
+  agreement: 'signed' | 'league' | null;
 }
 
 /** What a form action hands back: an error key and the typed values, so a failed save keeps them. */

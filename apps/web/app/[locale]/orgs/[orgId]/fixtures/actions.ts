@@ -41,6 +41,12 @@ function sideOf(values: Record<string, string>, side: 'home' | 'away'): SideResu
   return typeof result.score === 'number' ? (result as SideResult) : null;
 }
 
+/** What the API's reasons mean to an admin who confirms a result. */
+const CONFIRM_ERRORS: Record<string, string> = {
+  'scoring.recordChanged': 'fixtures.confirmChanged',
+  'errors.validation': 'fixtures.confirmInvalid',
+};
+
 /** Changes a match, or asks first (`changeMatch`), then shows its page again. */
 async function changeAndShow(
   [locale, orgId, fixtureId]: readonly [string, string, string],
@@ -137,6 +143,34 @@ export async function decideFlag(
   if ('failed' in decided) return decided.failed;
   if (decided.result) return decided.result;
   redirect(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}`);
+}
+
+/**
+ * Confirms the result in place of the teams, with a reason, as the page showed the match. When
+ * it has changed since, the page shows it as it is now and asks again.
+ */
+export async function confirmResult(
+  locale: string,
+  orgId: string,
+  fixtureId: string,
+  _prev: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const lang = langOf(locale);
+  const values = readForm(form);
+  const { reason = '', recordHash = '' } = values;
+  const failed = await attempt(lang, values, async () =>
+    (await serverApi({ canSetCookies: true })).scoring.confirm(orgId, fixtureId, {
+      reason,
+      recordHash,
+    }),
+  );
+  const page = `/${lang}/orgs/${orgId}/fixtures/${fixtureId}`;
+  if (!failed) redirect(page);
+  // Whatever stands in the way now, the page is to show it.
+  revalidatePath(page);
+  const error = CONFIRM_ERRORS[failed.error ?? ''] ?? failed.error;
+  return { ...failed, error };
 }
 
 /** Every other status move. Abandoning ends a match that a phone may be scoring: `abandonMatch`. */

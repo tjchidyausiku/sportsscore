@@ -13,12 +13,22 @@ interface Match {
   home?: SideResult | null;
   away?: SideResult | null;
   source?: 'EVENTS' | 'MANUAL' | null;
-  signOffs?: { role: string; name: string; signedAt: string }[];
+  signOffs?: { role: string; method: string; name: string; signedAt: string }[];
+  /** The ids of the disagreements that are open. */
+  flags?: string[];
   /** Whether somebody was in a lineup, so that there are player statistics. */
   players?: boolean;
 }
-const referee = { role: 'REFEREE', name: 'Ref Dube', signedAt: '2027-04-03T15:00:00.000Z' };
+const referee = {
+  role: 'REFEREE',
+  method: 'typed',
+  name: 'Ref Dube',
+  signedAt: '2027-04-03T15:00:00.000Z',
+};
 const captain = { ...referee, role: 'HOME_CAPTAIN', name: 'Cap Ncube' };
+const homeTeam = { ...referee, role: 'HOME_TEAM', method: 'account', name: 'Tendai Moyo' };
+const awayTeam = { ...homeTeam, role: 'AWAY_TEAM', name: 'Farai Sibanda' };
+const league = { ...referee, role: 'LEAGUE', method: 'league', name: 'Chipo Admin' };
 const rudo = { deviceId: 'phone-1', name: 'Rudo' };
 const farai = { deviceId: 'phone-2', name: 'Farai' };
 const NONE = seenResult({ homeResult: null, awayResult: null });
@@ -29,7 +39,7 @@ function run(change: MatchChange, values: Record<string, string>, ...matches: Ma
   const pack = vi.fn();
   for (const match of matches) {
     const { status = 'LIVE', revision = 1, clock = null, home = null, away = null } = match;
-    const { seats = [], source = null, signOffs = [], players = false } = match;
+    const { seats = [], source = null, signOffs = [], players = false, flags = [] } = match;
     pack.mockResolvedValueOnce({
       fixture: { homeResult: home, awayResult: away },
       state: {
@@ -39,6 +49,10 @@ function run(change: MatchChange, values: Record<string, string>, ...matches: Ma
         seats,
         resultSource: source,
         signOffs,
+        flags: [
+          { id: 'settled', outcome: 'dismissed' },
+          ...flags.map((id) => ({ id, outcome: 'open' })),
+        ],
         lineups: { home: players ? [{ playerId: 'h1' }] : [], away: [] },
       },
     });
@@ -156,6 +170,53 @@ describe('changeMatch', () => {
         loses: { events: true, stats: true },
       });
     });
+  });
+
+  describe('what two teams or the league agreed to', () => {
+    const seen = seenResult({ homeResult: won.home, awayResult: won.away });
+    const scored = { status: 'COMPLETED', source: 'EVENTS', ...won } as const;
+    const both = { ...scored, signOffs: [homeTeam, awayTeam] };
+
+    it.each([
+      ['save', 'the signatures', both, 'signed'],
+      ['clear', 'the signatures', both, 'signed'],
+      ['save', 'one signature', { ...scored, signOffs: [awayTeam] }, 'signed'],
+      ['save', 'the confirmation', { ...scored, signOffs: [homeTeam, league] }, 'league'],
+      ['clear', 'the confirmation', { ...scored, signOffs: [league] }, 'league'],
+      ['abandon', 'the signatures', both, 'signed'],
+      ['clear', 'nothing', scored, null],
+    ] as const)('%s: %s would be lost', async (change, _, match, agreement) => {
+      const asked = run(change, { seen }, match as Match);
+      const question = await asked.go();
+      expect(question).toMatchObject({ loses: { agreement, signOffs: false } });
+      expect(asked.make).not.toHaveBeenCalled();
+      expect(JSON.stringify(question)).not.toMatch(/Tendai|Farai|Chipo/);
+      const agreed = run(change, { seen, confirm: question!.confirm }, match as Match);
+      expect(await agreed.go()).toBeNull();
+    });
+
+    it.each(['save', 'clear', 'abandon'] as const)(
+      '%s: says how many disagreements are open, and asks again when there is another',
+      async (change) => {
+        const match = { status: 'LIVE', flags: ['f1', 'f2'] };
+        const question = await run(change, { seen: NONE }, match).go();
+        expect(question).toMatchObject({ openFlags: 2 });
+        const answer = { seen: NONE, confirm: question!.confirm };
+        expect(await run(change, answer, match).go()).toBeNull();
+        const other = run(change, answer, { ...match, flags: ['f1', 'f3'] });
+        expect(await other.go()).toMatchObject({ openFlags: 2 });
+        expect(other.make).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['save', 'clear'] as const)(
+      '%s: asks again after another signature',
+      async (change) => {
+        const one = { ...scored, signOffs: [homeTeam] };
+        const { confirm } = (await run(change, { seen }, one).go())!;
+        expect(await run(change, { seen, confirm }, both).go()).not.toBeNull();
+      },
+    );
   });
 
   it('clearing always asks, and names a phone that is back on a finished match', async () => {

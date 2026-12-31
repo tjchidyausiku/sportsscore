@@ -30,7 +30,7 @@ export function MatchQuestion({
   sides: readonly ResultSide[];
   t: Translator;
 }) {
-  const { scorers, changed, confirm, home, away, loses } = question;
+  const { scorers, changed, confirm, home, away, loses, openFlags } = question;
   // The button that was pressed is gone, and the focus with it.
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => ref.current?.focus(), [question]);
@@ -72,6 +72,16 @@ export function MatchQuestion({
                 ? 'fixtures.losesStats'
                 : 'fixtures.losesSignOffs',
           )}
+        </p>
+      )}
+      {loses.agreement && (
+        <p>{t(loses.agreement === 'league' ? 'fixtures.losesLeague' : 'fixtures.losesTeams')}</p>
+      )}
+      {openFlags > 0 && (
+        <p>
+          {t(openFlags === 1 ? 'fixtures.openFlags.one' : 'fixtures.openFlags.many', {
+            count: openFlags,
+          })}
         </p>
       )}
       <input type="hidden" name="confirm" value={confirm} />

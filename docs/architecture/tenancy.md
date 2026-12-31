@@ -100,8 +100,23 @@ the clock (`MatchState.deviceId`). `apps/api/src/scoring/seats.ts` decides both.
   It needs the seat of the side that flags, and changes nothing of the match. It ends when the
   other team corrects, removes or adds the entry, when the flagging side takes it back, or when
   someone in `ADMIN_ROLES` decides. `apps/api/src/scoring/flags.service.ts` has the rules.
-- Phones' ids, scorers' names and the notes of flags are for those who may open the match in
-  the scoring routes: never in a public answer, a socket message, a log or the audit data.
+- The result of a match that two teams record (`MatchState.twoTeam`) follows its entries. A
+  change after the end sets `resultStale`, and `result-renewal.service.ts` makes the result again
+  in a transaction of its own. When the entries make no valid result the old one stays, and
+  `resultProblem` says why.
+- Both teams sign the same record, each by the account of somebody linked to the team, and
+  nobody for both. `POST …/sign` takes the `recordHash` of the state that the person saw and is
+  refused under the fixture's lock when the match is another one by then. An admin signs for no
+  team without a link to it, but may confirm the result with a reason (`POST …/confirm`).
+- `Fixture.verification` says how far a result is agreed to. Only `refreshVerification`
+  (`apps/api/src/matches/verification.ts`) writes it. Call it in every transaction that changes
+  the result or its source, the sign-offs or `twoTeam`; after a change of an entry or a lineup
+  call `recordChanged`, which also removes the signatures.
+- Whatever changes a match locks its division first, if it changes the result, and then the
+  fixture. Never the other way round.
+- Phones' ids, scorers' and signers' names, the notes of flags, the reason of a confirmation and
+  `recordHash` are for those who may open the match in the scoring routes: never in a public
+  answer, a socket message, a log or the audit data.
 
 ## Phones and their follows
 

@@ -122,6 +122,8 @@ function Missing(props: { t: Translator; fields: MissingFields; values: Record<s
   const { actions, periods, players, positions, filled } = fields;
   const [type, setType] = useState(filled.type);
   const action = actions.find((choice) => choice.value === type);
+  // Whoever gave an assist did not come on: the answer belongs to the action it was given for.
+  const isSame = values.type === undefined || values.type === type;
   /** `none`: the first answer, for one that nobody has given yet. */
   const select = (
     name: string,
@@ -130,18 +132,21 @@ function Missing(props: { t: Translator; fields: MissingFields; values: Record<s
     {
       none,
       fallback = '',
+      kept = true,
       onChange,
     }: {
       none?: string;
       fallback?: string;
+      /** What was entered before is still an answer to this. */
+      kept?: boolean;
       onChange?: (value: string) => void;
     },
   ) => (
-    <label className="field">
+    <label className="field" key={`${name} ${label}`}>
       {label}
       <FormSelect
         name={name}
-        defaultValue={values[name] ?? fallback}
+        defaultValue={(kept && values[name]) || fallback}
         onChange={(e) => onChange?.(e.target.value)}
       >
         {none !== undefined && <option value="">{none}</option>}
@@ -175,6 +180,7 @@ function Missing(props: { t: Translator; fields: MissingFields; values: Record<s
       {action?.second &&
         select('secondaryPlayerId', action.second.label, players, {
           none: none(action.second.needed),
+          kept: isSame,
         })}
       {action?.setsPosition &&
         select('position', t('mobile.edit.position'), positions, { none: none(true) })}

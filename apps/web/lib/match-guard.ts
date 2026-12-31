@@ -43,15 +43,22 @@ const markOf = (recorders: readonly Recorder[], lost: readonly unknown[]): strin
     .update(JSON.stringify([recorders.map((r) => [r.deviceId, r.name]).sort(), lost]))
     .digest('hex');
 
+function agreementOf({ signOffs }: ScoringState): MatchLosses['agreement'] {
+  if (signOffs.some(({ method }) => method === 'league')) return 'league';
+  return signOffs.some(({ method }) => method === 'account') ? 'signed' : null;
+}
+
 function lossesOf(change: MatchChange, state: ScoringState): MatchLosses {
-  // Clearing says what it removes each time, and abandoning removes nothing.
-  if (change !== 'save') return { events: false, stats: false, signOffs: false };
+  const agreement = agreementOf(state);
+  // Clearing says what else it removes each time, and abandoning removes nothing else.
+  if (change !== 'save') return { events: false, stats: false, signOffs: false, agreement };
   const events = state.resultSource === 'EVENTS';
   const { home, away } = state.lineups;
   return {
     events,
     stats: events && home.length + away.length > 0,
-    signOffs: state.signOffs.length > 0,
+    signOffs: state.signOffs.some(({ method }) => method === 'typed'),
+    agreement,
   };
 }
 
@@ -67,8 +74,11 @@ function questionOf(
   const recorders = recordersOf(change, state);
   const loses = lossesOf(change, state);
   const signed = state.signOffs.map(({ role, name, signedAt }) => [role, name, signedAt]);
-  const mark = markOf(recorders, loses.events || loses.signOffs ? [loses, signed] : []);
-  const nothing = recorders.length === 0 && !loses.events && !loses.signOffs;
+  const open = state.flags.flatMap(({ id, outcome }) => (outcome === 'open' ? [id] : []));
+  const isLoss = loses.events || loses.signOffs || loses.agreement !== null;
+  const lost = [...(isLoss ? [loses, signed] : []), ...open];
+  const mark = markOf(recorders, lost);
+  const nothing = recorders.length === 0 && lost.length === 0;
   const agreed = confirm === mark || (change !== 'clear' && nothing);
   const current = seenResult(fixture);
   const changed = change !== 'abandon' && seen !== current;
@@ -81,6 +91,7 @@ function questionOf(
     home: fixture.homeResult,
     away: fixture.awayResult,
     loses,
+    openFlags: open.length,
   };
 }
 
