@@ -282,6 +282,17 @@ describe('when the answer does not come', () => {
     expect(signers(server)).toEqual(['REFEREE']);
   });
 
+  it('or that it is not, when the same name was typed on the other phone', async () => {
+    const { server } = await match();
+    server.refereeSigns('T. Moyo', 'away');
+    await review();
+    await press('Enter another referee');
+    losing(false);
+    await sign();
+    expect(text(/^The referee's signature did not arrive/)).toBeOnTheScreen();
+    expect(text("Referee: T. Moyo, typed on CAPS' phone")).toBeOnTheScreen();
+  });
+
   it('or that nobody knows, until the server answers', async () => {
     await match();
     await review();
@@ -377,7 +388,7 @@ describe('a match on one phone', () => {
     expect(text('This is the official result.')).toBeOnTheScreen();
   });
 
-  it('keeps a name that was typed when somebody else is chosen, but not the appointed one', async () => {
+  it('keeps the name that was typed for each role, and none for another one', async () => {
     finished(false);
     await start('/sign-off');
     expect(text('Has to sign this match')).toBeNull();
@@ -388,7 +399,14 @@ describe('a match on one phone', () => {
     expect(value()).toBe('');
     await type('Name', 'Farai');
     await choose(REFEREE_ROW);
+    expect(value()).toBe('T. Moyo');
+    await type('Name', 'R. Zhou');
+    await choose(/^Captain of Dynamos/);
     expect(value()).toBe('Farai');
+    await choose(/^Captain of CAPS/);
+    expect(value()).toBe('');
+    await choose(REFEREE_ROW);
+    expect(value()).toBe('R. Zhou');
   });
 
   it('says that the league confirmed it', async () => {

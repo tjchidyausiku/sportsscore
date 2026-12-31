@@ -177,11 +177,26 @@ test('a match on one phone waits for the referee, or for an admin', async ({ pag
     ...{ kickoffTime: '15:00', useHomeVenues: false },
   });
   const [alone] = (await api.fixtures.list(org.id, division.id, { limit: 10 })).items;
+  const teamId = alone!.home.id;
+  const { id: playerId } = await api.players.create(org.id, {
+    ...{ firstName: 'Tendai', lastName: 'Moyo', gender: 'MALE' },
+  });
+  await api.fixtures.setLineup(org.id, alone!.id, teamId, [
+    { playerId, starter: true, position: 'FWD' },
+  ]);
   await scoreOnPhone(match.owner, org, alone!.id, 'phone-admin', [
     clock(1, 20),
     { kind: 'finish' },
   ]);
   await login(page, email);
+  // A goal after the end changes the score, and not yet the result.
+  const goal = { kind: 'event' as const, type: 'goal', period: 1, clockMs: 60_000 };
+  await scoreOnPhone(match.owner, org, alone!.id, 'phone-admin', [{ ...goal, teamId, playerId }]);
+  await page.goto(`/en/orgs/${org.id}/fixtures/${alone!.id}`);
+  const early = page.getByRole('region', { name: 'Sign-offs' });
+  await expect(early).toContainText('finish the match on the phone again');
+  await expect(early.getByRole('button', { name: 'Confirm this result' })).toHaveCount(0);
+  await scoreOnPhone(match.owner, org, alone!.id, 'phone-admin', [{ kind: 'finish' }]);
   await page.goto(`/en/orgs/${org.id}/waiting`);
   const row = page.getByRole('main').getByRole('listitem').filter({ hasText: 'Highlanders' });
   await expect(row.first()).toContainText('The referee has not signed');

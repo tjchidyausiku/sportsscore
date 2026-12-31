@@ -84,7 +84,9 @@ interface Match {
   /** Whether the referee must sign: see `needsReferee`. */
   refereeMustSign: boolean;
   signOffs: readonly Pick<MatchSignOff, 'role' | 'name' | 'appointedName' | 'side'>[];
-  state: Pick<MatchState, 'twoTeam' | 'resultStale' | 'period'> | null;
+  state: Pick<MatchState, 'twoTeam' | 'period'> | null;
+  /** The entries no longer make the result: see `ScoringState.resultStale`. */
+  resultStale: boolean;
   lineups: readonly LineupEntry[];
   /** Voided ones included. */
   events: readonly MatchEvent[];
@@ -92,14 +94,14 @@ interface Match {
 
 /**
  * The hash of a match as it is in the database. Null when there is nothing to agree to:
- * only a finished match of two teams has a record, or one that waits for its referee, while its
- * result is the one that its entries make.
+ * only a finished match has a record, of two teams or one that the referee must sign, and only
+ * while `resultStale` does not say that its entries make another result.
  */
 export function hashOfMatch(match: Match): string | null {
-  const { fixture, refereeMustSign, signOffs, state, lineups, events } = match;
+  const { fixture, refereeMustSign, signOffs, state, resultStale, lineups, events } = match;
   const { homeTeamId, awayTeamId, status, resultSource } = fixture;
   if (status !== 'COMPLETED' || resultSource !== 'EVENTS') return null;
-  if (!(state?.twoTeam || refereeMustSign) || state?.resultStale) return null;
+  if (!(state?.twoTeam || refereeMustSign) || resultStale) return null;
   const referee = signOffs.find((s) => s.role === 'REFEREE');
   const sideOf = (teamId: string): SideKey => (teamId === homeTeamId ? 'home' : 'away');
   return recordHash({

@@ -476,7 +476,8 @@ export function createApiClient(options: ApiClientOptions) {
        * Signs for a team that the user is linked to, and gives the state from then on. 409:
        * `scoring.recordChanged` when the match is no longer the one with this hash,
        * `scoring.flagsOpen`, `scoring.notDone`, `scoring.refereeFirst`, or `scoring.sameSigner`
-       * for whoever signed for the other team. Do not repeat it unasked: `state` tells whether the signature is there.
+       * for whoever signed for the other team. Do not repeat it unasked: `state` tells whether
+       * the signature is there.
        */
       sign: (orgId: string, fixtureId: string, input: SignInput) =>
         request<ScoringState>(`${org(orgId)}/scoring/fixtures/${seg(fixtureId)}/sign`, {

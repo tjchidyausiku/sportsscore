@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '@ss/db';
 import type { NotifyJob } from '@ss/jobs';
@@ -160,6 +161,21 @@ export class ResultsService {
       select: { twoTeam: true, resultStale: true },
     });
     return state !== null && state.twoTeam && !state.resultStale;
+  }
+
+  /** Whether the entries, as they are now, still make the result that is stored. Only reads. */
+  async isStillMade(tx: TenantTx, fixtureId: string): Promise<boolean> {
+    const fixture = await this.fixtureOf(tx, fixtureId);
+    try {
+      const { sides } = await this.make(tx, fixture);
+      return isDeepStrictEqual(
+        { home: fixture.homeResult, away: fixture.awayResult },
+        { home: { ...sides.home }, away: { ...sides.away } },
+      );
+    } catch (err) {
+      if (err instanceof BadRequestException) return false;
+      throw err;
+    }
   }
 
   /**

@@ -62,9 +62,20 @@ function Form({ view, words }: { view: MatchView; words: Words }) {
   const once = useOnce();
   const { match, act, pack } = view;
   const [role, setRole] = useState<SignOffRole | null>(null);
-  /** Null until they type one: then that of the appointed referee stands there. */
-  const [typed, setName] = useState<string | null>(null);
-  const name = typed ?? (role === 'REFEREE' ? appointedReferee(view) : null) ?? '';
+  /** What was typed for each role, so that nobody signs with the name of another one. */
+  const [typed, setTyped] = useState<Partial<Record<SignOffRole | 'none', string>>>({});
+  const own = typed[role ?? 'none'];
+  const name = own ?? (role === 'REFEREE' ? appointedReferee(view) : null) ?? '';
+  const setName = (text: string | undefined) =>
+    setTyped((all) => ({ ...all, [role ?? 'none']: text }));
+
+  function choose(of: SignOffRole): void {
+    // A name that was typed before anybody was chosen is for this one.
+    if (role === null) {
+      setTyped(({ none, ...all }) => (none ? { ...all, [of]: none } : all));
+    }
+    setRole(of);
+  }
   const [error, setError] = useState<string | null>(null);
 
   async function sign(): Promise<void> {
@@ -83,8 +94,8 @@ function Form({ view, words }: { view: MatchView; words: Words }) {
       t('mobile.signOff.done', { role: words.role(role), name: name.trim() }),
     );
     // For the next one.
+    setName(undefined);
     setRole(null);
-    setName(null);
   }
 
   const needed = (of: SignOffRole) =>
@@ -101,7 +112,7 @@ function Form({ view, words }: { view: MatchView; words: Words }) {
               title={words.role(of)}
               subtitle={signed ? t('mobile.signOff.signed', { name: signed.name }) : needed(of)}
               checked={role === of}
-              onPress={() => setRole(of)}
+              onPress={() => choose(of)}
               trailing={role === of && <Icon name="checkmark" color={c.link} />}
             />
           );

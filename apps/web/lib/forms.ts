@@ -28,7 +28,7 @@ export interface MatchLosses {
   events: boolean;
   /** With it came player statistics: only players in a lineup have them. */
   stats: boolean;
-  /** Names that were typed on the phone. */
+  /** Names that were typed on the phone, other than the referee's. */
   signOffs: boolean;
   /** What the referee signed. Unlike the first three, for every change. */
   referee: boolean;

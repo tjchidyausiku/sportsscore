@@ -250,6 +250,37 @@ describe('Officials', () => {
       await appoint(past, asReferee).expect(404);
     });
 
+    it('one who is archived in the same moment is not appointed', async () => {
+      const fixtureId = await mkMatch();
+      const id = await official('Leaving');
+      let answer: Promise<request.Response> | undefined;
+      await db.$transaction(async (tx) => {
+        await tx.official.update({ where: { id }, data: { archivedAt: new Date() } });
+        answer = appoint(fixtureId, [{ role: 'REFEREE', officialId: id }]).then((res) => res);
+        // Time for the request to come to the official who is being archived.
+        await new Promise((r) => setTimeout(r, 500));
+      });
+      expect((await answer)?.status).toBe(404);
+      expect(await appointed(fixtureId)).toEqual([]);
+    });
+
+    it('the same officials for two matches at once, in another order: no deadlock', async () => {
+      const matches = [await mkMatch(), await mkMatch()];
+      const ids = [await official('R'), await official('S')];
+      for (let round = 0; round < 5; round++) {
+        const answers = await Promise.all(
+          matches.map((fixtureId, i) => {
+            const [a, b] = (i + round) % 2 === 0 ? ids : [...ids].reverse();
+            return appoint(fixtureId, [
+              { role: 'REFEREE', officialId: a },
+              { role: 'FOURTH', officialId: b },
+            ]);
+          }),
+        );
+        expect(answers.map((res) => res.status)).toEqual([200, 200]);
+      }
+    });
+
     it('works in every status of a match, and shows the name as it is now', async () => {
       const fixtureId = await mkMatch();
       const id = await official('Before');

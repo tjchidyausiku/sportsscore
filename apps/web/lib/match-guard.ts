@@ -60,7 +60,8 @@ function lossesOf(change: MatchChange, state: ScoringState): MatchLosses {
   return {
     events,
     stats: events && home.length + away.length > 0,
-    signOffs: state.signOffs.some(({ method }) => method === 'typed'),
+    // The referee's has a sentence of its own.
+    signOffs: state.signOffs.some((s) => s.method === 'typed' && s.role !== 'REFEREE'),
     referee,
     agreement,
   };

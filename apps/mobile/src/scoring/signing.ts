@@ -124,6 +124,8 @@ export interface Signing {
 }
 
 export function createSigning(deps: {
+  /** The signed-in user. */
+  userId: string;
   scoring: ScoringSync;
   orgId: string;
   fixtureId: string;
@@ -131,7 +133,7 @@ export function createSigning(deps: {
   refresh: (change?: Partial<OpenMatchState>) => Promise<boolean>;
   load: () => Promise<void>;
 }): Signing {
-  const { scoring, orgId, fixtureId, state, refresh, load } = deps;
+  const { userId, scoring, orgId, fixtureId, state, refresh, load } = deps;
   async function send(
     request: () => Promise<Signed>,
     /** Whether the signature is there. */
@@ -163,8 +165,12 @@ export function createSigning(deps: {
     refereeSign: (name, recordHash) =>
       send(
         () => scoring.refereeSign(orgId, fixtureId, { name, recordHash }),
-        // What was signed for another record is gone, so the name says enough.
-        (now) => refereeOf(now)?.name === name,
+        // The same name typed by somebody else names another phone. What was signed for another
+        // record is gone, so an earlier signature of this user is as good.
+        (now) => {
+          const signed = refereeOf(now);
+          return signed?.name === name && signed.userId === userId;
+        },
       ),
   };
 }

@@ -283,6 +283,7 @@
   "officials.saveAppointed": "Save officials",
   "officials.manage": "Manage officials",
   "scoring.eventRemoved": "Someone else had already removed this action, so its correction does not count. If it did happen, log it again.",
+  "scoring.finishAgain": "An action was added or removed after the end, and the result does not have it yet. Somebody must finish the match on the phone again. After that, the result can be confirmed.",
   "scoring.flagDecided": "This has already been settled, so it can no longer change",
   "scoring.flagNeedsEvent": "Enter the missing action to add it. No other decision takes one.",
   "scoring.flagNotFound": "This disagreement is not in the match, so there is nothing to change",

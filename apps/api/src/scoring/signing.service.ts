@@ -26,6 +26,7 @@ import {
 const RESULT_ENTERED = 'scoring.resultEntered';
 const NOT_FINISHED = 'scoring.notFinished';
 const RECORD_CHANGED = 'scoring.recordChanged';
+const FINISH_AGAIN = 'scoring.finishAgain';
 const FLAGS_OPEN = 'scoring.flagsOpen';
 const NOT_DONE = 'scoring.notDone';
 const REFEREE_FIRST = 'scoring.refereeFirst';
@@ -158,6 +159,8 @@ export class SigningService {
       // One phone recorded it, and the referee who must sign has not.
       const waits = !state.twoTeam && state.verification === 'provisional';
       this.checkResult(state, waits);
+      // An entry came after the result. Unlike that of two teams, it does not follow by itself.
+      if (waits && state.resultStale) throw conflict(FINISH_AGAIN);
       this.checkHash(state, recordHash);
       this.checkFlags(state);
       await this.write(tx, ctx, fixtureId, {

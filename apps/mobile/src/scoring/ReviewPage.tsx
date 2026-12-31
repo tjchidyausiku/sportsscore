@@ -24,8 +24,8 @@ import type { Words } from './words';
 
 /**
  * The match of two teams as both of them sign it, in the order in which it is checked: the
- * score, what is still to settle, every entry, the lineups, and then who says what about it: the referee before
- * the teams.
+ * score, what is still to settle, every entry, the lineups, and then who says what about it: the
+ * referee before the teams.
  */
 export function ReviewPage({ view, words }: { view: MatchView; words: Words }) {
   const { t } = useI18n();

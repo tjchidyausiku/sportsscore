@@ -9,7 +9,10 @@ import { refereeOf, signatureOf } from './signing';
 import type { MatchView } from './useMatch';
 import type { Words } from './words';
 
-/** Who signed the match, when, and on whose phone the referee did. For the staff of the match: a captain may be a child. */
+/**
+ * Who signed the match, when, and on whose phone the referee did. For the staff of the match: a
+ * captain may be a child.
+ */
 export function Signatures({ view, words }: { view: MatchView; words: Words }) {
   const { match, mine, pack } = view;
   const { t, locale } = useI18n();

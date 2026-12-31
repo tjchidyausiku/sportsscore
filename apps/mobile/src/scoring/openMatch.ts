@@ -645,7 +645,7 @@ function createOpenMatch(deps: {
 
   const self: OpenMatch = {
     ...parts,
-    ...createSigning({ scoring, orgId, fixtureId, state: () => state, refresh, load }),
+    ...createSigning({ userId, scoring, orgId, fixtureId, state: () => state, refresh, load }),
     subscribe(listener) {
       listeners.add(listener);
       if (listeners.size === 1) start();

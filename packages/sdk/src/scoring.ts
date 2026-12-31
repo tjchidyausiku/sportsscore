@@ -317,7 +317,11 @@ export interface ScoringState {
    * when the match is finished again.
    */
   officialScore: { home: number; away: number } | null;
-  /** The entries have changed since the result was made from them. */
+  /**
+   * The entries have changed since the result was made from them. In a match of one phone it is
+   * said only while the result waits for the referee, and only when they make another one: then
+   * the match has to be finished again.
+   */
   resultStale: boolean;
   /** Why they make no valid result: an i18n key. The one before them stays. */
   resultProblem: string | null;

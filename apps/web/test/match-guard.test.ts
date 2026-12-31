@@ -132,15 +132,18 @@ describe('changeMatch', () => {
 
     it.each([
       ['a result from the events', scored, { events: true, stats: true, signOffs: false }],
-      ['signed off', { ...scored, signOffs: [referee] }, { stats: true, signOffs: true }],
+      ['signed off', { ...scored, signOffs: [captain] }, { signOffs: true, referee: false }],
+      // Once: it has a sentence of its own.
+      ['the referee', { ...scored, signOffs: [referee] }, { signOffs: false, referee: true }],
+      ['both', { ...scored, signOffs: [captain, referee] }, { signOffs: true, referee: true }],
       ['no lineups', { ...scored, players: false }, { events: true, stats: false }],
-      ['typed and signed', { ...typed, signOffs: [referee] }, { events: false, signOffs: true }],
+      ['typed and signed', { ...typed, signOffs: [captain] }, { events: false, signOffs: true }],
     ] as const)('%s: asks, and names what goes', async (_, match, loses) => {
       const asked = run('save', { seen }, match as Match);
       const question = await asked.go();
       expect(question).toMatchObject({ scorers: [], changed: false, loses });
       expect(asked.make).not.toHaveBeenCalled();
-      expect(JSON.stringify(question)).not.toContain('Ref Dube');
+      expect(JSON.stringify(question)).not.toMatch(/Dube|Ncube/);
       const agreed = run('save', { seen, confirm: question!.confirm }, match as Match);
       expect(await agreed.go()).toBeNull();
     });
@@ -157,7 +160,7 @@ describe('changeMatch', () => {
         loses: { signOffs: true },
       });
       // Also when it came between reading the match and saving.
-      const late = run('save', { seen }, typed, { ...typed, signOffs: [referee] });
+      const late = run('save', { seen }, typed, { ...typed, signOffs: [captain] });
       late.make.mockRejectedValueOnce(raced());
       expect(await late.go()).toMatchObject({ loses: { signOffs: true } });
     });

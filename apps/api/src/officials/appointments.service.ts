@@ -63,6 +63,11 @@ export class AppointmentsService {
       await lockFixture(tx, fixtureId);
       if (!ids.every(isId)) throw notFound(OFFICIAL_NOT_FOUND);
       const before = await readAppointments(tx, fixtureId);
+      // So that none is archived before this is written. In one order: two requests with the same
+      // officials then wait for each other instead of blocking each other.
+      for (const id of [...ids].sort()) {
+        await tx.official.updateMany({ where: { id }, data: { updatedAt: new Date() } });
+      }
       const known = await tx.official.findMany({
         where: {
           id: { in: ids },

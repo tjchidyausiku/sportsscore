@@ -1231,6 +1231,16 @@ describe('Scoring: the shared record and its signatures', () => {
       expect(await rowsOf(m)).toMatchObject([{ deviceId: 'phone-2' }]);
     });
 
+    it('names the side of the only phone of somebody who is linked to both teams', async () => {
+      const m = await mkMatch();
+      await ours(m, [...homeOps(m), done('home')]);
+      await theirs(m, [lineup(m, 'away')]);
+      await link(m.away, m.homeId);
+      const { state } = await theirs(m, [done('away')]);
+      const { body } = await refereeSign(m, m.away, 'R', state.recordHash).expect(200);
+      expect(refereeOf(body as StateBody)).toMatchObject({ side: 'away' });
+    });
+
     it('a change of the record removes the referee’s signature too', async () => {
       const { m, hash } = await ready(true);
       const { body } = await refereeSign(m, m.home, 'T Moyo', hash).expect(200);
@@ -1357,6 +1367,44 @@ describe('Scoring: the shared record and its signatures', () => {
       expect((await neutral(m, [goal(m, 'home')])).state).toMatchObject({
         ...{ verification: 'provisional', signOffs: [] },
       });
+    });
+
+    it('is not confirmed with a score that its entries no longer make, until a new finish', async () => {
+      const m = await mkMatch('football', true);
+      const before = (await neutral(m, homeOps(m))).state;
+      const { state } = await neutral(m, [goal(m, 'home')]);
+      expect(state).toMatchObject({
+        ...{ verification: 'provisional', officialScore: { home: 1, away: 0 }, homeScore: 2 },
+        ...{ resultStale: true, recordHash: null },
+      });
+      const body = { reason: 'No referee came', recordHash: before.recordHash };
+      await confirm(m, body).expect(409).expect(says('scoring.finishAgain'));
+      expect(await rowsOf(m)).toEqual([]);
+      const again = (await neutral(m, [op('finish')])).state;
+      expect(again).toMatchObject({ resultStale: false, officialScore: { home: 2, away: 0 } });
+      await confirm(m, { ...body, recordHash: again.recordHash }).expect(200);
+      expect(await verificationOf(m)).toBe('league');
+    });
+
+    it('nor when the entries make no result at all', async () => {
+      const m = await mkMatch('basketball', true);
+      const basket = (side: Side) => goal(m, side, { type: 'twoPointer' });
+      const { state } = await neutral(m, [
+        ...[lineup(m, 'home'), lineup(m, 'away'), clock(), basket('home'), op('finish')],
+      ]);
+      expect(state).toMatchObject({ verification: 'provisional', resultStale: false });
+      expect((await neutral(m, [basket('away')])).state).toMatchObject({ resultStale: true });
+      await confirm(m, { reason: 'Why', recordHash: state.recordHash })
+        .expect(409)
+        .expect(says('scoring.finishAgain'));
+    });
+
+    it('is confirmed when an entry came after the result that changes nothing of it', async () => {
+      const m = await mkMatch('football', true);
+      await neutral(m, homeOps(m));
+      const { state } = await neutral(m, [goal(m, 'home', { type: 'yellowCard' })]);
+      expect(state).toMatchObject({ resultStale: false, officialScore: { home: 1, away: 0 } });
+      await confirm(m, { reason: 'Why', recordHash: state.recordHash }).expect(200);
     });
 
     it('is as before without the setting, and cannot be confirmed', async () => {

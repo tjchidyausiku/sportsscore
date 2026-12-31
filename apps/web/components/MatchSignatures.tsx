@@ -13,7 +13,8 @@ const VERIFICATION = {
 
 /**
  * Who agreed to the match, for its staff: a captain may be a child. For a match of two teams also
- * on whose phone the referee signed, and for a provisional result what it waits for. `confirm`: only for who may confirm it in place of the teams.
+ * on whose phone the referee signed, and for a provisional result what it waits for. `confirm`:
+ * only for who may confirm it in place of the teams.
  */
 export function MatchSignatures(props: {
   locale: Locale;
@@ -29,7 +30,8 @@ export function MatchSignatures(props: {
   const waiting = waitingOf(state);
   const waits = isProvisional ? waitsFor(waiting, teams, t) : [];
   if (isProvisional && resultStale && state.resultProblem === null) {
-    waits.unshift(t('fixtures.waits.updating'));
+    // The result of one phone follows only when somebody finishes the match again.
+    waits.unshift(t(twoTeam ? 'fixtures.waits.updating' : 'scoring.finishAgain'));
   }
   const roleOf = (role: SignOff['role']): string => {
     switch (role) {

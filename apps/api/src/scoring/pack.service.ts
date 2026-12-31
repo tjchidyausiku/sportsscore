@@ -20,6 +20,7 @@ import {
 import { toEventView, type EventView } from '../matches/events.service';
 import { isStale, MatchStateService, type Score } from '../matches/match-state.service';
 import { ResultRenewalService } from '../matches/result-renewal.service';
+import { ResultsService } from '../matches/results.service';
 import { needsReferee } from '../matches/verification';
 import { readAppointments } from '../officials/appointments.service';
 import { teamAccessOf } from '../orgs/team-access';
@@ -105,7 +106,11 @@ export interface ScoringState {
    * otherwise when the match is finished again.
    */
   officialScore: Score | null;
-  /** The entries have changed since the result was made from them. */
+  /**
+   * The entries have changed since the result was made from them. In a match of one phone it is
+   * said only while the result waits for the referee, and only when they make another one: then
+   * the match has to be finished again.
+   */
   resultStale: boolean;
   /** Why they make no valid result: an i18n key. The one before them stays. */
   resultProblem: string | null;
@@ -169,6 +174,7 @@ export class PackService {
   constructor(
     private readonly states: MatchStateService,
     private readonly renewal: ResultRenewalService,
+    private readonly results: ResultsService,
   ) {}
 
   /**
@@ -412,6 +418,11 @@ export class PackService {
           shirtNumber,
           position,
         }));
+    const twoTeam = state?.twoTeam ?? false;
+    // Nobody marks a match of one phone as stale: it gets its result with the next finish.
+    const waits = !twoTeam && agreed?.verification === 'provisional';
+    const resultStale =
+      (state?.resultStale ?? false) || (waits && !(await this.results.isStillMade(tx, fixtureId)));
     const serverNow = new Date();
     return {
       revision: state?.revision ?? 0,
@@ -426,17 +437,17 @@ export class PackService {
       awayScore: score.away,
       resultSource: fixture.resultSource,
       officialScore: scoreOfResult(fixture.homeResult, fixture.awayResult),
-      resultStale: state?.resultStale ?? false,
+      resultStale,
       resultProblem: state?.resultProblem ?? null,
       recordHash: hashOfMatch({
         fixture: { ...fixture, homeTeamId: fixture.home.id, awayTeamId: fixture.away.id },
-        ...{ refereeMustSign, signOffs, state, lineups, events },
+        ...{ refereeMustSign, signOffs, state, resultStale, lineups, events },
       }),
       verification: agreed?.verification ?? null,
       refereeMustSign,
       seats,
       clockPhone,
-      twoTeam: state?.twoTeam ?? false,
+      twoTeam,
       lineups: { home: lineupOf(fixture.home.id), away: lineupOf(fixture.away.id) },
       events: events.map(toEventView),
       signOffs,
