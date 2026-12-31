@@ -12,6 +12,9 @@ import { parseArgs } from 'node:util';
 import * as platforms from './platforms.mjs';
 
 const HELP = `node e2e/run-e2e.mjs ios|android [options] [flow...]
+node e2e/run-e2e.mjs dry-run
+  plays the match of two-teams without the app: no simulator, no Maestro
+options:
   --device <id>   the simulator or emulator to use (or E2E_DEVICE)
   --build-only    only build the app
   --skip-build    use what the last run built`;
@@ -25,6 +28,8 @@ const LOGS = join(OUT, 'logs');
 const API_PORT = 4300;
 const WORKER_PORT = 4310;
 const API_URL = `http://localhost:${API_PORT}`;
+/** Catches the API's e-mails. As in seed.mjs, which is not loaded before the build. */
+const MAILPIT = 'http://localhost:8025';
 const SERVER_ENV = {
   PORT: String(API_PORT),
   API_URL,
@@ -169,7 +174,7 @@ async function listen(actions) {
     action().then(
       (said) => answer(200, said),
       (err) => {
-        console.error(err);
+        console.error(`${req.url.slice(1)} failed:`, err);
         answer(500, err.message);
       },
     );
@@ -182,13 +187,16 @@ async function listen(actions) {
   return `http://127.0.0.1:${http.address().port}`;
 }
 
-/** What each flow needs, what it may ask for, and what it must have asked for to count. */
+/**
+ * What each flow needs, what it may ask for, and what it must have asked for to count.
+ * `describe`: how its match stands, for a step that failed.
+ */
 const FLOWS = {
   async 'score-offline'({ matchToScore }, api) {
     const match = await matchToScore(API_URL);
     return {
-      env: { EMAIL: match.email, PASSWORD: match.password },
-      must: 'check-result',
+      env: { SCORE_EMAIL: match.email, SCORE_PASSWORD: match.password },
+      must: ['stop-api', 'start-api', 'check-result'],
       actions: {
         'stop-api': api.stop,
         'start-api': api.start,
@@ -196,12 +204,23 @@ const FLOWS = {
       },
     };
   },
+  async 'two-teams'({ matchForTwoTeams }) {
+    const match = await matchForTwoTeams(API_URL);
+    undo(match.close);
+    return {
+      match,
+      env: { TWO_EMAIL: match.email, TWO_PASSWORD: match.password },
+      must: Object.keys(match.actions),
+      describe: match.describe,
+      actions: match.actions,
+    };
+  },
   async 'fan-live'({ matchToWatch }) {
     const match = await matchToWatch(API_URL);
     let accepted = 0;
     return {
       env: { LEAGUE: match.league },
-      must: 'goal-seen',
+      must: ['log-goal', 'goal-seen'],
       actions: {
         async 'log-goal'() {
           await match.goal();
@@ -215,6 +234,19 @@ const FLOWS = {
   },
 };
 
+/** The invitations of `two-teams` go by e-mail. */
+async function checkMail() {
+  const answer = await fetch(`${MAILPIT}/readyz`).catch(() => null);
+  if (!answer?.ok)
+    throw new Error(`Mailpit does not answer on ${MAILPIT}: see docs/local-setup.md`);
+}
+
+/** Asks for an action as a flow does. */
+async function ask(url, action) {
+  const answer = await fetch(`${url}/${action}`, { method: 'POST' });
+  if (!answer.ok) throw new Error(`${action}: ${await answer.text()}`);
+}
+
 async function main() {
   const { values: options, positionals } = parseArgs({
     args: process.argv.slice(2).filter((arg) => arg !== '--'),
@@ -227,9 +259,11 @@ async function main() {
     },
   });
   const [name, ...chosen] = positionals;
-  const platform = platforms[name];
-  const flows = chosen.length > 0 ? chosen : Object.keys(FLOWS);
-  if (options.help || !platform || flows.some((flow) => !FLOWS[flow])) {
+  const isDry = name === 'dry-run';
+  const platform = isDry ? null : platforms[name];
+  const flows = isDry ? ['two-teams'] : chosen.length > 0 ? chosen : Object.keys(FLOWS);
+  const isKnown = platform || (isDry && chosen.length === 0);
+  if (options.help || !isKnown || flows.some((flow) => !FLOWS[flow])) {
     console.log(`${HELP}\nflows: ${Object.keys(FLOWS).join(', ')}`);
     process.exitCode = options.help ? 0 : 1;
     return;
@@ -254,17 +288,20 @@ async function main() {
       throw new Error('there is no .env: see docs/local-setup.md');
     }
     await checkPorts();
-    await read('maestro', ['--version']).catch(() => {
-      throw new Error('Maestro is missing: brew install mobile-dev-inc/tap/maestro');
-    });
-    device = await platform.device(sh, options.device);
+    if (flows.includes('two-teams')) await checkMail();
+    if (platform) {
+      await read('maestro', ['--version']).catch(() => {
+        throw new Error('Maestro is missing: brew install mobile-dev-inc/tap/maestro');
+      });
+      device = await platform.device(sh, options.device);
+    }
   }
 
   await run('pnpm', [
     ...['-w', 'exec', 'turbo', 'run', 'build'],
     ...['--filter=@ss/api', '--filter=@ss/worker', '--filter=@ss/mobile^...'],
   ]);
-  if (!options['skip-build']) await platform.build(sh, place);
+  if (platform && !options['skip-build']) await platform.build(sh, place);
   if (options['build-only']) return;
 
   rmSync(LOGS, { recursive: true, force: true });
@@ -281,20 +318,40 @@ async function main() {
   const env = {};
   const actions = new Map();
   const missing = new Set();
+  let twoTeams = null;
   for (const flow of flows) {
     const made = await FLOWS[flow](seed, api);
     Object.assign(env, made.env);
-    missing.add(made.must);
+    if (made.match) twoTeams = made.match;
+    for (const action of made.must) missing.add(`${flow}/${action}`);
     for (const [action, task] of Object.entries(made.actions)) {
-      actions.set(action, async () => {
-        const said = (await task()) ?? 'done';
-        missing.delete(action);
-        console.log(`${action}: ${said}`);
+      actions.set(`${flow}/${action}`, async () => {
+        let said;
+        try {
+          said = (await task()) ?? 'done';
+        } catch (err) {
+          const how = await made.describe?.().catch((why) => `unknown: ${why.message}`);
+          throw new Error([err.message, how].filter(Boolean).join('\n'), { cause: err });
+        }
+        missing.delete(`${flow}/${action}`);
+        console.log(`${flow}/${action}: ${said}`);
         return said;
       });
     }
   }
   env.CONTROL_URL = await listen(actions);
+  const checkAsked = () => {
+    if (missing.size > 0) throw new Error(`nobody asked for ${[...missing].join(', ')}`);
+  };
+
+  if (isDry) {
+    const { playHome } = await import('./dry-run.mjs');
+    const tell = (action) => ask(env.CONTROL_URL, `two-teams/${action}`);
+    await playHome(twoTeams, tell, (step) => console.log(`home phone: ${step}`));
+    checkAsked();
+    console.log('The dry run passed');
+    return;
+  }
 
   await platform.install(sh, device, place);
   console.log(`Playing ${flows.join(' and ')} on ${device.name}`);
@@ -304,7 +361,7 @@ async function main() {
     ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
     ...flows.map((flow) => join(import.meta.dirname, 'flows', `${flow}.yaml`)),
   ]);
-  if (missing.size > 0) throw new Error(`the flows never asked for ${[...missing].join(', ')}`);
+  checkAsked();
   console.log('All flows passed');
 }
 

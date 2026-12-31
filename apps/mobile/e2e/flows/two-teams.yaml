@@ -1,0 +1,260 @@
+# Each team records its own side, and both sign the match. The app is the home team's phone and
+# runs the clock. The away team's is a script (../away-phone.mjs), which has no signal in the
+# second half. Played by ../run-e2e.mjs, which gives TWO_EMAIL, TWO_PASSWORD and CONTROL_URL.
+# `node e2e/run-e2e.mjs dry-run` plays the same match without the app.
+appId: app.sportsscore.mobile
+name: two-teams
+---
+- runFlow:
+    file: open-match.yaml
+    env:
+      EMAIL: ${TWO_EMAIL}
+      PASSWORD: ${TWO_PASSWORD}
+
+# Somebody of one team is offered that one, or both when nobody else is there.
+- extendedWaitUntil:
+    visible: Record for Msasa Rovers
+    timeout: 30000
+- assertVisible: Kopje United has not joined yet.*
+- assertVisible: Kopje United has nobody here\? Record both
+- tapOn: Record for Msasa Rovers
+- extendedWaitUntil:
+    visible: Start the match
+    timeout: 20000
+# iOS says Back, Android says Navigate up.
+- tapOn: Back|Navigate up
+
+# The lineup of their own team only.
+- extendedWaitUntil:
+    visible: Lineups, Msasa Rovers.*not chosen yet.*
+    timeout: 20000
+- tapOn: Lineups, Msasa Rovers.*
+- extendedWaitUntil:
+    visible: 9 Tariro Example.*Not in the lineup
+    timeout: 20000
+- tapOn: 9 Tariro Example.*Not in the lineup
+- tapOn: 1 Farai Sample.*Not in the lineup
+- scrollUntilVisible:
+    element: Everyone else on the bench
+- tapOn: Everyone else on the bench
+- scrollUntilVisible:
+    element: Save lineups
+- tapOn: Save lineups
+- extendedWaitUntil:
+    visible: No changes to save.
+    timeout: 20000
+- tapOn: Back|Navigate up
+- extendedWaitUntil:
+    visible: Lineups, Msasa Rovers. 2 starting, 1 on the bench.*Kopje United. not chosen yet
+    timeout: 20000
+
+- tapOn: Record for Msasa Rovers
+- extendedWaitUntil:
+    visible: Start the match
+    timeout: 20000
+- tapOn: Start the match
+- extendedWaitUntil:
+    visible: 1st half
+    timeout: 20000
+- runFlow: log-goal.yaml
+- extendedWaitUntil:
+    visible: Msasa Rovers 1, Kopje United 0
+    timeout: 20000
+
+# The other phone joins while this page is open, and scores. Nobody touches this one. It asks
+# every 10 to 12 seconds, and every 30 to 36 when nothing changed for two minutes.
+- runScript:
+    file: tell.js
+    env:
+      DO: two-teams/away-joins
+- extendedWaitUntil:
+    visible: 'Kopje United: Away Scorer.*'
+    timeout: 90000
+- runScript:
+    file: tell.js
+    env:
+      DO: two-teams/away-scores
+- extendedWaitUntil:
+    visible: Msasa Rovers 1, Kopje United 1
+    timeout: 90000
+# With the name of a player whom this phone did not know when it opened the match.
+- scrollUntilVisible:
+    element: 'Disagree: Goal, 9 Rudo Example.*'
+    timeout: 60000
+
+# Half time. Then the away phone has no signal.
+- scrollUntilVisible:
+    element: End 1st half
+    direction: UP
+- tapOn: End 1st half
+- extendedWaitUntil:
+    visible: End 1st half\?
+    timeout: 20000
+- tapOn: Yes, end it
+- extendedWaitUntil:
+    visible: 1st half ended
+    timeout: 20000
+- extendedWaitUntil:
+    visible: Up to date
+    timeout: 60000
+- runScript:
+    file: tell.js
+    env:
+      DO: two-teams/away-loses-signal
+- tapOn: Start 2nd half
+- extendedWaitUntil:
+    visible: 2nd half
+    timeout: 20000
+- runFlow: log-goal.yaml
+- extendedWaitUntil:
+    visible: Msasa Rovers 2, Kopje United 1
+    timeout: 20000
+- extendedWaitUntil:
+    visible: Up to date
+    timeout: 60000
+- runScript:
+    file: tell.js
+    env:
+      DO: two-teams/away-plays-alone
+
+# Full time, without what the away phone could not send.
+- scrollUntilVisible:
+    element: End 2nd half
+    direction: UP
+- tapOn: End 2nd half
+- extendedWaitUntil:
+    visible: End 2nd half\?
+    timeout: 20000
+- tapOn: Yes, end it
+- extendedWaitUntil:
+    visible: 2nd half ended
+    timeout: 20000
+- tapOn: Finish match
+- extendedWaitUntil:
+    visible: Finish the match\?
+    timeout: 20000
+- tapOn: Yes, finish
+- extendedWaitUntil:
+    visible: This result is provisional until both teams have signed it.
+    timeout: 60000
+- assertVisible: Msasa Rovers 2, Kopje United 1
+- runScript:
+    file: tell.js
+    env:
+      DO: two-teams/check-provisional
+
+# The away phone is back: its goal and its card arrive, and then its flag.
+- runScript:
+    file: tell.js
+    env:
+      DO: two-teams/away-finds-signal
+- extendedWaitUntil:
+    visible: Msasa Rovers 2, Kopje United 2
+    timeout: 90000
+- scrollUntilVisible:
+    element: Check and sign
+- tapOn: Check and sign
+- extendedWaitUntil:
+    visible: There is nothing to settle.
+    timeout: 20000
+- scrollUntilVisible:
+    element: 'Disagree: Yellow Card, 1 Tendai Sample.*'
+- scrollUntilVisible:
+    element: Still to settle
+    direction: UP
+- runScript:
+    file: tell.js
+    env:
+      DO: two-teams/away-flags
+- extendedWaitUntil:
+    visible: 'Edit: Goal, 9 Tariro Example.*Kopje United says this is wrong: The whistle had gone'
+    timeout: 90000
+# For a moment after the rows have moved, the page ignores a tap.
+- tapOn:
+    text: 'Edit: Goal, 9 Tariro Example.*Kopje United says this is wrong: The whistle had gone'
+    retryTapIfNoChange: true
+- extendedWaitUntil:
+    visible: Correct this action
+    timeout: 20000
+- scrollUntilVisible:
+    element: Remove
+- tapOn: Remove
+- extendedWaitUntil:
+    visible: Remove this action\?
+    timeout: 20000
+- tapOn: Yes, remove it
+- extendedWaitUntil:
+    visible: There is nothing to settle.
+    timeout: 60000
+- scrollUntilVisible:
+    element: Msasa Rovers 1, Kopje United 2
+    direction: UP
+
+# Both say that everything is entered.
+- scrollUntilVisible:
+    element: We've entered everything
+- tapOn: We've entered everything
+- extendedWaitUntil:
+    visible: Msasa Rovers has entered everything
+    timeout: 60000
+- runScript:
+    file: tell.js
+    env:
+      DO: two-teams/away-done
+- extendedWaitUntil:
+    visible: Kopje United has entered everything
+    timeout: 90000
+
+# The referee first, on this phone, with the name of whoever was appointed.
+- scrollUntilVisible:
+    element: Sign as referee
+- extendedWaitUntil:
+    visible:
+      text: Sign as referee
+      enabled: true
+    timeout: 60000
+- tapOn: Sign as referee
+- extendedWaitUntil:
+    visible: Sign as the referee\?
+    timeout: 20000
+- assertVisible: 'T\. Moyo Example confirms this result: 1 – 2'
+- tapOn: Yes, sign
+- extendedWaitUntil:
+    notVisible: Sign as the referee\?
+    timeout: 60000
+- scrollUntilVisible:
+    element: "Referee: T. Moyo Example, typed on Msasa Rovers' phone.*"
+
+# Then the teams, each with its own account.
+- scrollUntilVisible:
+    element: Sign for Msasa Rovers
+- extendedWaitUntil:
+    visible:
+      text: Sign for Msasa Rovers
+      enabled: true
+    timeout: 60000
+- tapOn: Sign for Msasa Rovers
+- extendedWaitUntil:
+    visible: Sign this result\?
+    timeout: 20000
+- assertVisible: 'You confirm this result for Msasa Rovers: 1 – 2'
+- tapOn: Yes, sign
+- extendedWaitUntil:
+    visible: Msasa Rovers has already signed.
+    timeout: 60000
+- runScript:
+    file: tell.js
+    env:
+      DO: two-teams/away-signs
+# The page says so once this phone has heard of it.
+- extendedWaitUntil:
+    notVisible: Msasa Rovers has already signed.
+    timeout: 90000
+- scrollUntilVisible:
+    element: Both teams have signed this result. It is official.
+    direction: UP
+- assertVisible: Msasa Rovers 1, Kopje United 2
+- runScript:
+    file: tell.js
+    env:
+      DO: two-teams/check-result

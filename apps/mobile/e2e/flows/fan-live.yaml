@@ -60,14 +60,14 @@ name: fan-live
 - runScript:
     file: tell.js
     env:
-      DO: log-goal
+      DO: fan-live/log-goal
 - extendedWaitUntil:
     visible: Msasa Rovers 1, Kopje United 0
     timeout: 5000
 - runScript:
     file: tell.js
     env:
-      DO: goal-seen
+      DO: fan-live/goal-seen
 
 # What is followed is still there after a new start, and on the first page.
 - stopApp

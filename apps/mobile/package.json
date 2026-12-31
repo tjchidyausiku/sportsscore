@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test": "NODE_OPTIONS=--disable-warning=ExperimentalWarning jest",
     "e2e:ios": "node e2e/run-e2e.mjs ios",
-    "e2e:android": "node e2e/run-e2e.mjs android"
+    "e2e:android": "node e2e/run-e2e.mjs android",
+    "e2e:dry-run": "node e2e/run-e2e.mjs dry-run"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

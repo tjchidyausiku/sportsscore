@@ -1,0 +1,48 @@
+# A fresh app: somebody signs in with EMAIL and PASSWORD, and opens the match of today. Part of
+# the flows of those who score.
+appId: app.sportsscore.mobile
+---
+- launchApp:
+    clearState: true
+    permissions:
+      notifications: unset
+# The first start after an installation can take a minute.
+- extendedWaitUntil:
+    visible: Your teams will be here
+    timeout: 180000
+
+- tapOn: Score.*
+- extendedWaitUntil:
+    visible: Log in to score matches
+    timeout: 20000
+- tapOn: Log in
+- extendedWaitUntil:
+    visible: Show password
+    timeout: 20000
+- tapOn: Email
+- inputText: ${EMAIL}
+- tapOn: Password
+- inputText: ${PASSWORD}
+- pressKey: Enter
+# iOS itself offers to keep the password, a moment after the list is there. Not on every device.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: Save Password\?
+          timeout: 30000
+          optional: true
+      - runFlow:
+          when:
+            visible: Save Password\?
+          commands:
+            - tapOn: Not Now
+            - extendedWaitUntil:
+                notVisible: Save Password\?
+                timeout: 20000
+
+- extendedWaitUntil:
+    visible: Msasa Rovers v Kopje United.*
+    timeout: 60000
+- tapOn: Msasa Rovers v Kopje United.*
