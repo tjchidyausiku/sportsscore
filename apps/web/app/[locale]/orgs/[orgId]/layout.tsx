@@ -25,7 +25,12 @@ export default async function OrgWorkspaceLayout({
       // Seasons, divisions and fixtures are reached through a competition.
       also: [`${base}/seasons`, `${base}/divisions`, `${base}/fixtures`],
     },
-    ...(canManage(org.roles) ? [{ key: 'waiting', href: `${base}/waiting` }] : []),
+    ...(canManage(org.roles)
+      ? [
+          { key: 'officials', href: `${base}/officials` },
+          { key: 'waiting', href: `${base}/waiting` },
+        ]
+      : []),
     ...(canSeePeople(org.roles) ? [{ key: 'people', href: `${base}/people` }] : []),
     { key: 'website', href: `${base}/site` },
   ].map((item) => ({ ...item, label: t(`workspace.nav.${item.key}`) }));

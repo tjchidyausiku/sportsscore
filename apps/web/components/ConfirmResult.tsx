@@ -10,12 +10,14 @@ interface Props {
   action: (state: FormState, form: FormData) => Promise<FormState>;
   /** Of the match as this page shows it: nothing else is confirmed. */
   recordHash: string;
+  /** The match is on one phone, so only the referee's signature is missing. */
+  onePhone: boolean;
   /** "Dynamos 2 – 1 CAPS", of the same moment. */
   result: string;
 }
 
 /** An admin confirms the result in place of the teams, and says why. */
-export function ConfirmResult({ locale, action, recordHash, result }: Props) {
+export function ConfirmResult({ locale, action, recordHash, onePhone, result }: Props) {
   const t = createTranslator(locale);
   const [{ error, values }, formAction, pending] = useActionState(action, {});
   return (
@@ -26,7 +28,9 @@ export function ConfirmResult({ locale, action, recordHash, result }: Props) {
           {t(error)}
         </p>
       )}
-      <p className="text-sm">{t('fixtures.confirmText', { result })}</p>
+      <p className="text-sm">
+        {t(onePhone ? 'fixtures.confirmTextReferee' : 'fixtures.confirmText', { result })}
+      </p>
       <input type="hidden" name="recordHash" value={recordHash} />
       <label className="field">
         {t('fixtures.confirmReason')}

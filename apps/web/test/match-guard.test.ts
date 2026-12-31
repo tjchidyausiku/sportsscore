@@ -196,6 +196,20 @@ describe('changeMatch', () => {
     });
 
     it.each(['save', 'clear', 'abandon'] as const)(
+      '%s: names the signature of the referee, without the name',
+      async (change) => {
+        const match = { ...scored, signOffs: [referee, homeTeam] };
+        const question = await run(change, { seen }, match).go();
+        expect(question).toMatchObject({ loses: { referee: true, agreement: 'signed' } });
+        expect(JSON.stringify(question)).not.toContain('Dube');
+        const alone = await run(change, { seen }, { ...scored, signOffs: [referee] }).go();
+        expect(alone).toMatchObject({ loses: { referee: true, agreement: null } });
+        const without = await run(change, { seen }, { ...scored, signOffs: [captain] }).go();
+        expect(without?.loses.referee ?? false).toBe(false);
+      },
+    );
+
+    it.each(['save', 'clear', 'abandon'] as const)(
       '%s: says how many disagreements are open, and asks again when there is another',
       async (change) => {
         const match = { status: 'LIVE', flags: ['f1', 'f2'] };

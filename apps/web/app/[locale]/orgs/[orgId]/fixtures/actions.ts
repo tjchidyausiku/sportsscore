@@ -2,6 +2,7 @@
 
 import {
   FIXTURE_STATUSES,
+  OFFICIAL_ROLES,
   type ApiClient,
   type ExpectedMatch,
   type LogEventInput,
@@ -171,6 +172,34 @@ export async function confirmResult(
   revalidatePath(page);
   const error = CONFIRM_ERRORS[failed.error ?? ''] ?? failed.error;
   return { ...failed, error };
+}
+
+/**
+ * Appoints officials. Only the roles that were changed from how the form was filled change, so
+ * that an old page leaves another admin's appointments alone.
+ */
+export async function appointOfficials(
+  locale: string,
+  orgId: string,
+  fixtureId: string,
+  _prev: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const lang = langOf(locale);
+  const values = readForm(form);
+  const failed = await attempt(lang, values, async () => {
+    const api = await serverApi({ canSetCookies: true });
+    const now = await api.officials.ofFixture(orgId, fixtureId);
+    const appointments = OFFICIAL_ROLES.flatMap((role) => {
+      const officialId =
+        changedValue(values, role) ?? now.find((one) => one.role === role)?.officialId;
+      return officialId ? [{ role, officialId }] : [];
+    });
+    return api.officials.appoint(orgId, fixtureId, appointments);
+  });
+  if (failed) return failed;
+  revalidatePath(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}`);
+  return { saved: true };
 }
 
 /** Every other status move. Abandoning ends a match that a phone may be scoring: `abandonMatch`. */

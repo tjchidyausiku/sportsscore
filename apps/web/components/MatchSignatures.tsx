@@ -1,5 +1,5 @@
-import { formatInZone } from '@ss/core';
-import type { Locale, Translator } from '@ss/i18n';
+import { formatInZone, isStandIn } from '@ss/core';
+import { refereeSigned, type Locale, type Translator } from '@ss/i18n';
 import type { ScoringState, SideKey, SignOff } from '@ss/sdk';
 import type { FormState } from '@/lib/forms';
 import { waitingOf, waitsFor } from '@/lib/waiting';
@@ -13,7 +13,7 @@ const VERIFICATION = {
 
 /**
  * Who agreed to the match, for its staff: a captain may be a child. For a match of two teams also
- * what its result waits for. `confirm`: only for who may confirm it in place of the teams.
+ * on whose phone the referee signed, and for a provisional result what it waits for. `confirm`: only for who may confirm it in place of the teams.
  */
 export function MatchSignatures(props: {
   locale: Locale;
@@ -47,6 +47,19 @@ export function MatchSignatures(props: {
         return t('mobile.review.admin');
     }
   };
+  const lineOf = ({ role, name, side, signedAt }: SignOff): string => {
+    const time = formatInZone(new Date(signedAt), timezone);
+    // Each team is to see on whose phone the referee's name was typed.
+    if (twoTeam && role === 'REFEREE') {
+      const who = refereeSigned(t, { name, team: side && teams[side] });
+      return t('fixtures.refereeSigned', { who, time });
+    }
+    return t('fixtures.signed', {
+      role: roleOf(role),
+      name: name || t('mobile.review.noName'),
+      time,
+    });
+  };
   return (
     <section
       aria-labelledby="sign-offs"
@@ -55,17 +68,24 @@ export function MatchSignatures(props: {
       <h3 id="sign-offs" className="font-medium">
         {t(twoTeam ? 'mobile.review.signatures' : 'mobile.signOff.list')}
       </h3>
-      {verification && verification !== 'onePhone' && <p>{t(VERIFICATION[verification])}</p>}
+      {verification && verification !== 'onePhone' && (
+        <p>
+          {t(
+            isProvisional && !twoTeam ? 'mobile.report.refereeMissing' : VERIFICATION[verification],
+          )}
+        </p>
+      )}
       {signOffs.length > 0 ? (
         <ul className="flex flex-col gap-1 text-sm">
-          {signOffs.map(({ role, name, signedAt, reason }) => (
-            <li key={role}>
-              {t('fixtures.signed', {
-                role: roleOf(role),
-                name: name || t('mobile.review.noName'),
-                time: formatInZone(new Date(signedAt), timezone),
-              })}
-              {reason !== null && <p>{t('mobile.review.reason', { reason })}</p>}
+          {signOffs.map((signOff) => (
+            <li key={signOff.role}>
+              {lineOf(signOff)}
+              {isStandIn(signOff) && (
+                <p>{t('officials.signed.appointed', { name: signOff.appointedName ?? '' })}</p>
+              )}
+              {signOff.reason !== null && (
+                <p>{t('mobile.review.reason', { reason: signOff.reason })}</p>
+              )}
             </li>
           ))}
         </ul>
@@ -90,6 +110,7 @@ export function MatchSignatures(props: {
           locale={locale}
           action={confirm}
           recordHash={recordHash}
+          onePhone={!twoTeam}
           result={`${teams.home} ${t('fixtures.score', officialScore)} ${teams.away}`}
         />
       )}

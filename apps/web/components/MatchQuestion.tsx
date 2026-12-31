@@ -74,6 +74,7 @@ export function MatchQuestion({
           )}
         </p>
       )}
+      {loses.referee && <p>{t('fixtures.losesReferee')}</p>}
       {loses.agreement && (
         <p>{t(loses.agreement === 'league' ? 'fixtures.losesLeague' : 'fixtures.losesTeams')}</p>
       )}

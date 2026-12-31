@@ -30,6 +30,8 @@ export interface MatchLosses {
   stats: boolean;
   /** Names that were typed on the phone. */
   signOffs: boolean;
+  /** What the referee signed. Unlike the first three, for every change. */
+  referee: boolean;
   /** The signatures of the teams by account, or the confirmation of the league. */
   agreement: 'signed' | 'league' | null;
 }

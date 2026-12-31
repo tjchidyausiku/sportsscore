@@ -1,7 +1,7 @@
 'use client';
 
 import { createTranslator, type Locale } from '@ss/i18n';
-import { useActionState } from 'react';
+import { useActionState, useId } from 'react';
 import type { FormState } from '@/lib/forms';
 import { FilledInputs, useFilled } from './filled';
 import { FormSelect } from './FormSelect';
@@ -25,7 +25,7 @@ export type Field =
       options: { value: string; label: string }[];
       defaultValue?: string;
     }
-  | { kind: 'checkbox'; name: string; label: string; defaultChecked?: boolean };
+  | { kind: 'checkbox'; name: string; label: string; hint?: string; defaultChecked?: boolean };
 
 interface Props {
   locale: Locale;
@@ -48,6 +48,7 @@ interface Props {
 export function FieldsForm(props: Props) {
   const { locale, action, label, submitLabel, fields, hint, postFilled } = props;
   const t = createTranslator(locale);
+  const id = useId();
   const [state, formAction, pending] = useActionState(action, {});
   const typed = state.values;
   const drawn: Record<string, string> = {};
@@ -73,14 +74,22 @@ export function FieldsForm(props: Props) {
       {fields.map((field) => {
         if (field.kind === 'checkbox') {
           return (
-            <label key={field.name} className="flex items-center gap-2 text-sm font-medium">
-              <input
-                type="checkbox"
-                name={field.name}
-                defaultChecked={typed ? field.name in typed : field.defaultChecked}
-              />
-              {field.label}
-            </label>
+            <div key={field.name} className="flex flex-col gap-1">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  name={field.name}
+                  defaultChecked={typed ? field.name in typed : field.defaultChecked}
+                  aria-describedby={field.hint && `${id}-${field.name}`}
+                />
+                {field.label}
+              </label>
+              {field.hint && (
+                <p id={`${id}-${field.name}`} className="text-xs text-slate-500">
+                  {field.hint}
+                </p>
+              )}
+            </div>
           );
         }
         const value = typed?.[field.name] ?? defaults[field.name] ?? '';

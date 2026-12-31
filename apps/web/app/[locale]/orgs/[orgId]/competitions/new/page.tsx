@@ -3,6 +3,7 @@ import { FieldsForm } from '@/components/FieldsForm';
 import { serverApi } from '@/lib/api';
 import { orLogin } from '@/lib/guard';
 import { localeParams } from '@/lib/i18n';
+import { refereeField } from '@/lib/referee-field';
 import { canManage, loadOrg } from '@/lib/workspace';
 import { createCompetition } from '../actions';
 
@@ -34,6 +35,7 @@ export default async function NewCompetitionPage({
             label: t('competitions.sport'),
             options: sports.map((s) => ({ value: s.key, label: t(s.nameKey) })),
           },
+          refereeField(t),
         ]}
       />
     </section>

@@ -82,5 +82,5 @@ export async function twoTeams(tag: string) {
   };
   const page = `/en/orgs/${org.id}/fixtures/${fixture.id}`;
   const state = async () => (await api.scoring.pack(org.id, fixture.id)).state;
-  return { owner, org, fixture, home, away, send, players, awayGoal, page, state };
+  return { owner, org, competition, fixture, home, away, send, players, awayGoal, page, state };
 }

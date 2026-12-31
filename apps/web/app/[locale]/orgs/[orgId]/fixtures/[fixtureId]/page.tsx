@@ -5,6 +5,7 @@ import { Breadcrumb } from '@/components/Breadcrumb';
 import { FieldsForm } from '@/components/FieldsForm';
 import { MatchActionButton } from '@/components/MatchActionButton';
 import { MatchFlags } from '@/components/MatchFlags';
+import { MatchOfficials } from '@/components/MatchOfficials';
 import { MatchSignatures } from '@/components/MatchSignatures';
 import { ResultForm } from '@/components/ResultForm';
 import { Timeline } from '@/components/site/Timeline';
@@ -22,6 +23,7 @@ import { teamLabels } from '@/lib/team-names';
 import { canEnterResults, canManage, canSeeScoring, loadOrg } from '@/lib/workspace';
 import {
   abandonMatch,
+  appointOfficials,
   changeStatus,
   clearResult,
   confirmResult,
@@ -52,11 +54,13 @@ export default async function FixturePage({
     fixture.divisionId,
   );
   const manage = canManage(org.roles);
-  const [sports, venues, entries] = await orLogin(locale, () =>
+  const [sports, venues, entries, appointed, officials] = await orLogin(locale, () =>
     Promise.all([
       api.sports.list(),
       manage ? api.venues.list(org.id) : Promise.resolve([]),
       api.competitions.entries(org.id, division.id),
+      api.officials.ofFixture(org.id, fixture.id),
+      manage ? api.officials.list(org.id) : Promise.resolve([]),
     ]),
   );
   // Who scores and who signed off are people's names, which not every member may see.
@@ -187,6 +191,14 @@ export default async function FixturePage({
         )}
       </div>
 
+      <MatchOfficials
+        locale={locale}
+        appointed={appointed}
+        register={officials}
+        registerHref={`${base}/officials`}
+        save={manage ? appointOfficials.bind(null, locale, org.id, fixture.id) : null}
+        t={t}
+      />
       {scoring && (
         <section aria-labelledby="match-events" className="flex max-w-2xl flex-col gap-3">
           <h3 id="match-events" className="font-medium">

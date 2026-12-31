@@ -9,6 +9,7 @@ import {
 } from '@ss/sdk';
 import type { MatchLosses, MatchQuestion } from './forms';
 import { seenResult } from './seen-result';
+import { refereeOf } from './waiting';
 
 /** What somebody wants to do to a match that a phone may be scoring. */
 export type MatchChange = 'save' | 'clear' | 'abandon';
@@ -50,14 +51,17 @@ function agreementOf({ signOffs }: ScoringState): MatchLosses['agreement'] {
 
 function lossesOf(change: MatchChange, state: ScoringState): MatchLosses {
   const agreement = agreementOf(state);
+  const referee = refereeOf(state) !== undefined;
   // Clearing says what else it removes each time, and abandoning removes nothing else.
-  if (change !== 'save') return { events: false, stats: false, signOffs: false, agreement };
+  if (change !== 'save')
+    return { events: false, stats: false, signOffs: false, referee, agreement };
   const events = state.resultSource === 'EVENTS';
   const { home, away } = state.lineups;
   return {
     events,
     stats: events && home.length + away.length > 0,
     signOffs: state.signOffs.some(({ method }) => method === 'typed'),
+    referee,
     agreement,
   };
 }
@@ -75,7 +79,7 @@ function questionOf(
   const loses = lossesOf(change, state);
   const signed = state.signOffs.map(({ role, name, signedAt }) => [role, name, signedAt]);
   const open = state.flags.flatMap(({ id, outcome }) => (outcome === 'open' ? [id] : []));
-  const isLoss = loses.events || loses.signOffs || loses.agreement !== null;
+  const isLoss = loses.events || loses.signOffs || loses.referee || loses.agreement !== null;
   const lost = [...(isLoss ? [loses, signed] : []), ...open];
   const mark = markOf(recorders, lost);
   const nothing = recorders.length === 0 && lost.length === 0;
