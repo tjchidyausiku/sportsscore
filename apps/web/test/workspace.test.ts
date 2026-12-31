@@ -1,6 +1,6 @@
 import type { Role } from '@ss/sdk';
 import { describe, expect, it } from 'vitest';
-import { canEditSquad, canSeePeople, canSeeScoring } from '../lib/workspace';
+import { canEditSquad, canGiveCodes, canSeePeople, canSeeScoring } from '../lib/workspace';
 
 const org = (roles: Role[], teamIds: string[] = []) => ({ roles, teamIds });
 
@@ -42,5 +42,21 @@ describe('canSeeScoring', () => {
       expect(canSeeScoring(org([role], ['t3']), ['t1', 't2'])).toBe(false);
     }
     expect(canSeeScoring(org(['FAN'], ['t1']), ['t1', 't2'])).toBe(false);
+  });
+});
+
+describe('canGiveCodes', () => {
+  it('lets admins, and the team managers of the match, give out match codes', () => {
+    for (const role of ['OWNER', 'LEAGUE_ADMIN', 'CLUB_ADMIN'] as const) {
+      expect(canGiveCodes(org([role]), ['t1', 't2'])).toBe(true);
+    }
+    expect(canGiveCodes(org(['TEAM_MANAGER'], ['t2']), ['t1', 't2'])).toBe(true);
+    expect(canGiveCodes(org(['TEAM_MANAGER'], ['t3']), ['t1', 't2'])).toBe(false);
+  });
+
+  it('lets no scorer', () => {
+    for (const role of ['SCORER', 'TEAM_SCORER', 'REFEREE', 'FAN'] as const) {
+      expect(canGiveCodes(org([role], ['t1']), ['t1', 't2'])).toBe(false);
+    }
   });
 });

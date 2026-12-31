@@ -1,5 +1,20 @@
 @import 'tailwindcss';
 
+/* A page with something of its own for paper prints that alone, each on its own sheet. */
+@media print {
+  body:has(.print-only) :not(.print-only, .print-only *, :has(.print-only)) {
+    display: none;
+  }
+  .print-only:not(:has(~ .print-only)) {
+    break-after: auto;
+  }
+  .print-only {
+    break-inside: avoid;
+    break-after: page;
+    border: 0;
+  }
+}
+
 @layer components {
   .field {
     @apply flex flex-col gap-1 text-sm font-medium text-slate-700;

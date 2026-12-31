@@ -10,6 +10,7 @@ import {
 } from '@ss/sdk';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
+import type { CodeState } from '@/components/MatchCode';
 import { serverApi } from '@/lib/api';
 import {
   attempt,
@@ -25,6 +26,7 @@ import {
 } from '@/lib/forms';
 import { changeMatch, type MatchChange } from '@/lib/match-guard';
 import { missingEntry } from '@/lib/missing-entry';
+import { joinQr } from '@/lib/match-code';
 import { sportOf } from '@/lib/sports';
 
 /**
@@ -200,6 +202,31 @@ export async function appointOfficials(
   if (failed) return failed;
   revalidatePath(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}`);
   return { saved: true };
+}
+
+/**
+ * Makes a match code for a team, or ends the one there is with every access it gave. The code
+ * goes to who asked, in this answer only, with its QR code.
+ */
+export async function changeMatchCode(
+  locale: string,
+  orgId: string,
+  fixtureId: string,
+  teamId: string,
+  change: 'new' | 'cancel',
+): Promise<CodeState> {
+  const lang = langOf(locale);
+  const outcome = await attemptWith(lang, {}, async (): Promise<CodeState> => {
+    const { scoring } = await serverApi({ canSetCookies: true });
+    if (change === 'cancel') {
+      await scoring.cancelCode(orgId, fixtureId, teamId);
+      return {};
+    }
+    const { code } = await scoring.createCode(orgId, fixtureId, teamId);
+    return { made: { code, qr: joinQr(code) } };
+  });
+  revalidatePath(`/${lang}/orgs/${orgId}/fixtures/${fixtureId}`);
+  return 'failed' in outcome ? { error: outcome.failed.error } : outcome.result;
 }
 
 /** Every other status move. Abandoning ends a match that a phone may be scoring: `abandonMatch`. */

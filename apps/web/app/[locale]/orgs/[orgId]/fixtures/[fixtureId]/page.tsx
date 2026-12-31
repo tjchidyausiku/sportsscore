@@ -4,6 +4,7 @@ import { ActionButton } from '@/components/ActionButton';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { FieldsForm } from '@/components/FieldsForm';
 import { MatchActionButton } from '@/components/MatchActionButton';
+import { MatchCode } from '@/components/MatchCode';
 import { MatchFlags } from '@/components/MatchFlags';
 import { MatchOfficials } from '@/components/MatchOfficials';
 import { MatchSignatures } from '@/components/MatchSignatures';
@@ -20,10 +21,11 @@ import { recordersOf } from '@/lib/match-guard';
 import { scorerText } from '@/lib/scorer-text';
 import { seenResult } from '@/lib/seen-result';
 import { teamLabels } from '@/lib/team-names';
-import { canEnterResults, canManage, canSeeScoring, loadOrg } from '@/lib/workspace';
+import { canEnterResults, canGiveCodes, canManage, canSeeScoring, loadOrg } from '@/lib/workspace';
 import {
   abandonMatch,
   appointOfficials,
+  changeMatchCode,
   changeStatus,
   clearResult,
   confirmResult,
@@ -67,6 +69,11 @@ export default async function FixturePage({
   const scoring = canSeeScoring(org, [fixture.home.id, fixture.away.id])
     ? await orMissing(locale, () => api.scoring.pack(org.id, fixture.id))
     : null;
+  const codes = canGiveCodes(org, [fixture.home.id, fixture.away.id])
+    ? await orMissing(locale, () => api.scoring.codes(org.id, fixture.id))
+    : [];
+  // Moving the match may give it codes again.
+  const codesOver = codes.every(({ expiresAt }) => new Date(expiresAt).getTime() <= Date.now());
   const recorders = scoring ? recordersOf('save', scoring.state) : [];
   const labels = teamLabels(entries, t);
   const home = labels.get(fixture.home.id) ?? fixture.home.name;
@@ -199,6 +206,29 @@ export default async function FixturePage({
         save={manage ? appointOfficials.bind(null, locale, org.id, fixture.id) : null}
         t={t}
       />
+      {codes.length > 0 && (
+        <section aria-labelledby="match-codes" className="flex max-w-2xl flex-col gap-3">
+          <h3 id="match-codes" className="font-medium">
+            {t('matchCode.title')}
+          </h3>
+          <p className="text-sm text-slate-600">
+            {t(codesOver ? 'scoring.codeTooLate' : 'matchCode.hint')}
+          </p>
+          {!codesOver &&
+            codes.map(({ teamId, hasCode, joined, expiresAt }) => (
+              <MatchCode
+                key={teamId}
+                locale={locale}
+                action={changeMatchCode.bind(null, locale, org.id, fixture.id, teamId)}
+                team={teamId === fixture.home.id ? home : away}
+                match={versus}
+                until={formatInZone(new Date(expiresAt), org.timezone)}
+                hasCode={hasCode}
+                joined={joined}
+              />
+            ))}
+        </section>
+      )}
       {scoring && (
         <section aria-labelledby="match-events" className="flex max-w-2xl flex-col gap-3">
           <h3 id="match-events" className="font-medium">

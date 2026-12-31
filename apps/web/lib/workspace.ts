@@ -52,6 +52,19 @@ export function canSeePeople(roles: readonly Role[]): boolean {
 }
 
 /**
+ * Whether the match codes of a match between these teams are shown: a team manager has them for
+ * matches of linked teams, and gets those teams only. The API enforces it too.
+ */
+export function canGiveCodes(
+  { roles, teamIds }: Pick<OrgWithRoles, 'roles' | 'teamIds'>,
+  sides: readonly string[],
+): boolean {
+  return (
+    canManage(roles) || (roles.includes('TEAM_MANAGER') && sides.some((id) => teamIds.includes(id)))
+  );
+}
+
+/**
  * Whether the scorer, the events and the sign-offs of a match between these teams are shown:
  * a team role has them for the matches of linked teams only. The API enforces it too.
  */
