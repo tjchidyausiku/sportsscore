@@ -133,7 +133,7 @@ function Recording({ view, words }: { view: MatchView; words: Words }) {
         >
           {plan.header === 'page' && header}
           {closure !== null && <ClosedNotice view={view} />}
-          <OtherPhone view={view} />
+          <OtherPhone view={view} sides={opened.sides} />
           {closure === null && (
             <ClockZone view={view} words={words} quiet={quiet} layout={layout} />
           )}

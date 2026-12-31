@@ -30,8 +30,6 @@ export interface SyncView {
 /** Who records what, seen from this phone. */
 export interface SeatView {
   deviceId: string;
-  /** Whether the phone has a connection. */
-  online: boolean;
   /** The sides that the user records here; null until they chose. */
   sides: readonly Side[] | null;
   /** They chose them, rather than that nothing else was possible. */

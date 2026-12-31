@@ -49,7 +49,7 @@ export interface OpenMatchState {
   chosen: readonly Side[] | null;
   /** The clock that only this phone has, whether it is shown or not. */
   localClock: ClockState | null;
-  /** The scorer asked for the clock while nobody had it. */
+  /** The scorer asked for the clock while nobody had it, and the page with it is still open. */
   clockWanted: boolean;
   /** Something that they did to the clock was dropped, and they were not told yet. */
   clockLost: boolean;
@@ -230,7 +230,7 @@ function createOpenMatch(deps: {
     const givenAt = Date.parse(pack.state.serverNow) - pack.serverAheadMs;
     const heardAt = Math.max(next.heardAt, givenAt);
     // Another phone has it now, so asking for it is over.
-    const clockWanted = next.clockWanted && pack.state.clockPhone === null;
+    const clockWanted = next.clockWanted && recording > 0 && pack.state.clockPhone === null;
     if (pack.state.revision !== state.pack?.state.revision) follower.changed();
     set({
       ...change,
@@ -241,7 +241,7 @@ function createOpenMatch(deps: {
     squadOfCovered(pack);
   }
 
-  /** The covered sides whose squad this phone has asked for. */
+  /** The sides that this phone covers, as last shown. */
   const covered = new Set<Side>();
   /** The server gives the squad of another team only to who covers for it: fetches it, once. */
   function squadOfCovered(pack: StoredPack): void {
@@ -253,7 +253,10 @@ function createOpenMatch(deps: {
         isNew = true;
       }
     }
-    if (isNew && packs > 0) void fetchPack();
+    if (!isNew) return;
+    needs += 1;
+    // Before the first one, `load` is under way. If that began too early, `follow` sees to it.
+    if (packs > 0) void fetchPack();
   }
 
   /**
@@ -330,19 +333,34 @@ function createOpenMatch(deps: {
   /** How often the match was fetched, and when last. */
   let packs = 0;
   let packedAt = 0;
+  /** How often something made it necessary to fetch it again, and up to which of them it was. */
+  let needs = 0;
+  let served = 0;
+  let fetching = 0;
   async function savePack(): Promise<void> {
-    await scoring.savePack(orgId, fixtureId);
+    const serves = needs;
+    fetching += 1;
+    try {
+      await scoring.savePack(orgId, fixtureId);
+    } finally {
+      fetching -= 1;
+    }
+    served = Math.max(served, serves);
     known = true;
     packs += 1;
     packedAt = Date.now();
   }
-  /** The match again, because something in it depends on who asks. Without it, nothing stops. */
+  /**
+   * The match again, because something in it depends on who asks (`needs`). Nothing stops without
+   * it: `follow` tries again.
+   */
   async function fetchPack(): Promise<void> {
     try {
       await savePack();
       await refresh({ heardAt: Date.now() });
-    } catch {
-      // The next `load` brings it.
+    } catch (err) {
+      // It is not theirs to see, and asking again would not change that.
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) served = needs;
     }
   }
 
@@ -353,8 +371,8 @@ function createOpenMatch(deps: {
   let again = false;
   let take: readonly MatchPart[] = [];
   let joining: readonly Side[] = [];
-  /** Attempts that the server answered. */
-  let answers = 0;
+  /** The server answered the last attempt that was to take something. */
+  let answered = false;
   /** Pages with the buttons that are open. */
   let recording = 0;
   /** Free sides were to be got, and no answer came. */
@@ -388,16 +406,15 @@ function createOpenMatch(deps: {
       if (state.mine.length === 0 && !asks) return;
       try {
         const outcome = await scoring.sync(fixtureId, options);
+        if (options.take) answered = outcome !== 'offline' && outcome !== 'signedOut';
         let change: Partial<OpenMatchState>;
         let forbidden: readonly Side[] = [];
         if (outcome === 'offline') {
           if (options.join) unjoined = true;
           change = { unanswered: state.unanswered + 1, blocked: null };
         } else if (outcome === 'signedOut' || outcome === 'forbidden') {
-          if (outcome === 'forbidden') answers += 1;
           change = { unanswered: 0, blocked: outcome };
         } else {
-          answers += 1;
           if (typeof outcome === 'object') forbidden = outcome.forbidden;
           // The answer had the latest state too, with the names of who took what.
           const heardAt = Date.now();
@@ -405,7 +422,9 @@ function createOpenMatch(deps: {
         }
         await refresh(change);
         // Only a fetched match says what the user may still record.
-        if (forbidden.length > 0) void fetchPack();
+        if (forbidden.length === 0) continue;
+        needs += 1;
+        void fetchPack();
       } catch {
         set({ broken: true });
       }
@@ -472,9 +491,10 @@ function createOpenMatch(deps: {
     }
     await refresh({ heardAt: Date.now() });
     // The server is there again: what was not fetched or got without it can be now.
-    if (state.failure !== 'offline' && !unjoined) return;
-    unjoined = false;
-    void load();
+    if (state.failure === 'offline' || unjoined) {
+      unjoined = false;
+      void load();
+    } else if (served < needs && fetching === 0) void fetchPack();
   }
 
   // --- Actions -----------------------------------------------------------------
@@ -594,9 +614,9 @@ function createOpenMatch(deps: {
     state: () => state,
     async take(asked) {
       take = asked;
-      const before = answers;
+      answered = false;
       await send();
-      return answers > before;
+      return answered;
     },
     save: (ops) => save(ops, null),
   });
@@ -623,6 +643,7 @@ function createOpenMatch(deps: {
       else if (packs > 0) void load();
       return () => {
         recording -= 1;
+        if (recording === 0 && state.clockWanted) set({ clockWanted: false });
       };
     },
     async dismiss(opId) {

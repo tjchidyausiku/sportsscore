@@ -104,9 +104,11 @@ function Recording(props: { view: MatchView; over: boolean; onOpen: () => void }
   const covers = sides.some((of) => !pack.mySides.includes(of));
   return (
     <>
-      <OtherPhone view={view} />
+      <OtherPhone view={view} sides={sides} />
       {error}
-      <Button label={label} onPress={() => choose([...sides])} />
+      {/* Only the first time is it a choice. What another phone took since then is no reason to
+          keep anybody from the rest: the live page says what can be done about it. */}
+      <Button label={label} onPress={() => (seat.chosen ? onOpen() : choose([...sides]))} />
       {neutral || covers ? (
         <ChangeSide view={view} />
       ) : (

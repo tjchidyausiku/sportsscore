@@ -23,7 +23,7 @@ import {
   type OpenMatchState,
 } from './openMatch';
 import { closureOf, findEvent, type Side } from './rules';
-import { isClockElsewhere, isClockHere } from './seating';
+import { isClockHere, otherClockPhone } from './seating';
 import { MatchContext, type MatchView, type SeatView, type SyncView } from './useMatch';
 
 /** One attempt may fail for any reason. Only then is it worth a word. */
@@ -62,19 +62,18 @@ function Gate(props: { userId: string; orgId: string; fixtureId: string; childre
   return <MatchContext.Provider value={view}>{props.children}</MatchContext.Provider>;
 }
 
-function seatView(state: OpenMatchState, online: boolean): SeatView | null {
+function seatView(state: OpenMatchState): SeatView | null {
   const { pack, match, phone, stranded, localClock, clockLost, heardAt } = state;
   if (!pack || !match || !phone) return null;
   const { deviceId, sides } = phone;
-  const { clockPhone } = match;
   const denied = isDenied(state);
   const records = (side: Side) => sides !== null && !denied && recordsHere(pack, phone, side);
   return {
-    ...{ deviceId, online, sides, records, clockLost, denied, heardAt },
+    ...{ deviceId, sides, records, clockLost, denied, heardAt },
     chosen: (state.chosen ?? []).length > 0,
     setsLineup: (side) => pack.mySides.includes(side) || records(side),
     clock: !denied && sides !== null && isClockHere({ pack, phone }, state.clockWanted),
-    clockHolder: isClockElsewhere(pack, deviceId) ? (clockPhone?.name ?? '') : null,
+    clockHolder: otherClockPhone(pack, deviceId)?.name ?? null,
     alone: localClock !== null && match.clock === localClock,
     isTheirs: (event) =>
       findEvent(match, event)?.mine === false ||
@@ -85,7 +84,7 @@ function seatView(state: OpenMatchState, online: boolean): SeatView | null {
 
 function viewOf(open: OpenMatch, state: OpenMatchState, online: boolean): MatchView | null {
   const { pack, def, match, own, mine } = state;
-  const seat = seatView(state, online);
+  const seat = seatView(state);
   if (!pack || !def || !match || !own || !seat) return null;
   const waiting = seat.denied ? 0 : countsOf(state).length;
   const blocked = state.blocked === 'signedOut' ? state.blocked : null;

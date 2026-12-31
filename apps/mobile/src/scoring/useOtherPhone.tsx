@@ -4,7 +4,7 @@ import { useI18n } from '@/i18n';
 import { Icon, Text } from '@/ui';
 import { usePalette } from '@/theme';
 import { lineHeight } from './room';
-import { otherSide } from './rules';
+import { otherSide, type Side } from './rules';
 import { holderOf } from './seating';
 import type { MatchView } from './useMatch';
 
@@ -39,11 +39,11 @@ export function useQuiet({ seat: { heardAt } }: MatchView): boolean {
 }
 
 /** Who records the other team, and since when this phone may be behind. */
-function useOtherPhone({ seat, pack }: MatchView): string | null {
+function useOtherPhone({ seat, pack }: MatchView, sides: readonly Side[]): string | null {
   const { t } = useI18n();
   const now = useNow();
-  const [own] = seat.sides ?? [];
-  if (own === undefined || seat.sides?.length !== 1) return null;
+  const [own] = sides;
+  if (own === undefined || sides.length !== 1) return null;
   const side = otherSide(own);
   const team = pack.fixture[side].name;
   const holder = holderOf(pack, seat.deviceId, side);
@@ -67,10 +67,11 @@ function useOtherPhone({ seat, pack }: MatchView): string | null {
 
 /**
  * The line about the other phone, where this one records one team. It changes by itself all the
- * time, so it has one height, and is not read out unasked.
+ * time, so it has one height, and is not read out unasked. Whether it is there follows from
+ * `sides` alone: where nothing may move, they are those that the page was opened with.
  */
-export function OtherPhone({ view }: { view: MatchView }) {
-  const text = useOtherPhone(view);
+export function OtherPhone({ view, sides }: { view: MatchView; sides: readonly Side[] }) {
+  const text = useOtherPhone(view, sides);
   const c = usePalette();
   const { fontScale } = useWindowDimensions();
   if (text === null) return null;

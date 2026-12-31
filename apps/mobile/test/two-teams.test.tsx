@@ -27,7 +27,7 @@ import {
   start,
   SYNC,
 } from './play';
-import { ME, org, serve, STATE } from './server';
+import { ME, org, pair, serve, STATE } from './server';
 
 /** Two teams, each with its own phone. This one is the app; the other one is `phoneOf`. */
 
@@ -58,6 +58,14 @@ const cut = () =>
     network.down = true;
     network.change({ isConnected: false, isInternetReachable: false });
   });
+
+const PACK = 'GET /orgs/*/scoring/fixtures/*';
+/** The answers of this route are lost until the returned function is called. */
+function failing(route: string, status = 503): () => void {
+  const normal = network.routes.get(route) as never;
+  network.on(route, { status, body: { message: 'x' } });
+  return () => network.on(route, normal);
+}
 
 /** Linked to these teams, as a team scorer. */
 function linked(server: ReturnType<typeof football>, ...sides: SideKey[]) {
@@ -289,6 +297,42 @@ describe('covering for a team with nobody here', () => {
     expect(network.sent('GET /orgs/*/scoring/fixtures/*')).toHaveLength(packs);
   });
 
+  it('gets the squad later when the first request for it fails, and asks no more then', async () => {
+    const server = linked(football(running()), 'home');
+    server.state.lineups.away = [];
+    await start('', FOOTBALL, null);
+    const squad = async () => (await (await store()).pack(FOOTBALL.id, 'u1'))?.squads.away;
+    const heal = failing(PACK);
+    await press('CAPS has nobody here? Record both');
+    await advance(500);
+    expect(server.state.seats).toHaveLength(2);
+    expect(await squad()).toEqual([]);
+    heal();
+    await advance(12_500);
+    expect(await squad()).not.toEqual([]);
+    const packs = network.sent(PACK).length;
+    await advance(5 * MINUTE);
+    expect(network.sent(PACK)).toHaveLength(packs);
+  });
+
+  it('asks for the squad at the pace of the other questions, and not after a no', async () => {
+    linked(football(running()), 'home');
+    await start('', FOOTBALL, null);
+    failing(PACK);
+    await press('CAPS has nobody here? Record both');
+    await advance(500);
+    const packs = network.sent(PACK).length;
+    await advance(MINUTE);
+    const more = network.sent(PACK).length - packs;
+    expect(more).toBeGreaterThanOrEqual(4);
+    expect(more).toBeLessThanOrEqual(6);
+    failing(PACK, 403);
+    await advance(12_500);
+    const last = network.sent(PACK).length;
+    await advance(5 * MINUTE);
+    expect(network.sent(PACK)).toHaveLength(last);
+  });
+
   it('is taken over by the team itself in the middle of the match', async () => {
     const server = linked(football(running()), 'home');
     await start('', FOOTBALL, null);
@@ -324,8 +368,65 @@ describe('covering for a team with nobody here', () => {
     await act(async () => router.back());
     await press('Change team');
     await press('Record for Dynamos');
-    expect(alerts().join()).toMatch(/^Entries for CAPS/);
+    expect(alerts().join()).toMatch(/^Entries for CAPS.*you can delete them/);
     expect(await chosen()).toEqual(['home', 'away']);
+  });
+});
+
+describe('the button to the live page, once the choice is made', () => {
+  const main = /^(Record for Dynamos|Score this match)$/;
+  /** Home covers for CAPS, which then joins on a phone of its own. */
+  async function joined(unsent: boolean) {
+    const server = linked(football(running()), 'home');
+    await start('', FOOTBALL, null);
+    await press('CAPS has nobody here? Record both');
+    await advance(100);
+    await cut();
+    if (unsent) await goal('CAPS: Goal', /^4 Sibanda/);
+    server.phoneOf('Tendai', ['away'])([awayGoal]);
+    await back();
+    await advance(1000);
+    await act(async () => router.back());
+    await advance(100);
+    return server;
+  }
+
+  it.each([
+    ['with unsent entries', true],
+    ['without', false],
+  ])('opens it for a covering phone whose other team arrived, %s', async (_, unsent) => {
+    await joined(unsent);
+    await press(main);
+    expect(text(/^Take over/)).toBeNull();
+    expect(button('Dynamos: Goal').props.accessibilityState).toMatchObject({ disabled: false });
+    expect(text(/^Tendai now records CAPS/)).toBeOnTheScreen();
+    expect(find('Delete them') !== null).toBe(unsent);
+    expect(taken()).toEqual([]);
+  });
+
+  it('opens it for a neutral scorer who lost one of two sides', async () => {
+    const server = football(running());
+    await start('');
+    server.give('Farai Dube', 'home');
+    await advance(13_000);
+    await press(main);
+    expect(text(/^Take over/)).toBeNull();
+    expect(button('CAPS: Goal').props.accessibilityState).toMatchObject({ disabled: false });
+    expect(find('Take back')).not.toBeNull();
+    expect(taken()).toEqual([]);
+  });
+
+  it('entries that can no longer be sent do not keep somebody at a side', async () => {
+    await joined(true);
+    // Started again without a signal, the app knows the choice and who records CAPS now.
+    await screen.unmount();
+    offline();
+    await open('');
+    await press('Change team');
+    await press('Record for Dynamos');
+    expect(await chosen()).toEqual(['home']);
+    expect(await pending()).toHaveLength(1);
+    expect(find('Delete them')).not.toBeNull();
   });
 });
 
@@ -438,6 +539,99 @@ describe('the clock', () => {
     expect(text(/^Nobody runs the clock yet\. Dynamos usually does/)).toBeOnTheScreen();
   });
 
+  it('nobody has it: "Yes" takes nothing, and the first use of the clock gets it', async () => {
+    const server = linked(football(), 'away');
+    await start('/live', FOOTBALL, null);
+    await press('Run the clock here');
+    await press('Yes, run it here');
+    expect(find('Start the match')).not.toBeNull();
+    expect(taken()).toEqual([]);
+    expect(server.state.clockPhone).toBeNull();
+    await press('Start the match');
+    await advance(500);
+    expect(taken()).toEqual([]);
+    expect(server.state).toMatchObject({ status: 'LIVE', clockPhone: { name: ME.displayName } });
+  });
+
+  it('wanted here and started at the same moment on the home phone, it is theirs', async () => {
+    const server = linked(football(), 'away');
+    await start('/live', FOOTBALL, null);
+    await press('Run the clock here');
+    await press('Yes, run it here');
+    server.phoneOf('Farai Dube', ['home'])([clock()]);
+    await press('Start the match');
+    await advance(500);
+    expect(server.state.clockPhone).toMatchObject({ name: 'Farai Dube' });
+    expect(clocks(server.applied)).toHaveLength(1);
+    expect(await pending()).toEqual([]);
+    expect(text(/^Farai Dube runs the clock.*doesn't count/)).toBeOnTheScreen();
+    expect(find('Pause')).toBeNull();
+  });
+
+  it('somebody else got it while the question was open: asks again with the name', async () => {
+    const server = linked(football(), 'away');
+    await start('/live', FOOTBALL, null);
+    await press('Run the clock here');
+    server.phoneOf('Farai Dube', ['home'])([clock()]);
+    await advance(13_000);
+    expect(text(/^Nobody runs the clock yet/)).toBeOnTheScreen();
+    await press('Yes, run it here');
+    expect(taken()).toEqual([]);
+    expect(text(/^Farai Dube runs the clock/)).toBeOnTheScreen();
+    expect(alerts().join()).toMatch(/^This has changed/);
+    server.phoneOf('Tendai', ['home'], 'third')([], { take: ['clock'] });
+    await advance(13_000);
+    await press('Yes, run it here');
+    expect(taken()).toEqual([]);
+    expect(text(/^Tendai runs the clock/)).toBeOnTheScreen();
+    await press('Yes, run it here');
+    expect(taken()).toEqual(['clock']);
+    expect(find('Pause')).not.toBeNull();
+  });
+
+  it('only wanted, it is not kept when the live page is left', async () => {
+    linked(football(), 'away');
+    await start('', FOOTBALL, null);
+    await press('Record for CAPS');
+    await press('Run the clock here');
+    await press('Yes, run it here');
+    expect(find('Start the match')).not.toBeNull();
+    await act(async () => router.back());
+    await advance(100);
+    await press('Record for CAPS');
+    expect(find('Start the match')).toBeNull();
+    expect(find('Run the clock here')).not.toBeNull();
+  });
+
+  it('wanted by one user of the phone, it is not there for the next', async () => {
+    const server = linked(football(), 'away');
+    await start('/live', FOOTBALL, null);
+    await press('Run the clock here');
+    await press('Yes, run it here');
+    await cut();
+    await press('Start the match');
+    await screen.unmount();
+    const { session } = await boot();
+    await session.end();
+    await back();
+    const user = { ...ME, id: 'u2', displayName: 'Farai Dube' };
+    network.on('POST /auth/login', () => ({ status: 200, body: { user, ...pair('refresh-9') } }));
+    network.on('GET /me', { status: 200, body: user });
+    await session.signIn('farai@example.com', 'correct horse');
+    await open('/live');
+    expect(find('Run the clock here')).not.toBeNull();
+    expect(find('Pause')).toBeNull();
+    await press('Run the clock here');
+    await press('Yes, run it here');
+    expect(find('Pause')).not.toBeNull();
+    await press('Pause');
+    await advance(500);
+    // Each sends only what they did themselves.
+    expect(clocks(server.applied)).toMatchObject([{ running: false }]);
+    expect(clocks(await (await store()).pending(FOOTBALL.id, 'u1'))).toHaveLength(1);
+    expect(taken()).toEqual([]);
+  });
+
   it('nobody has it and there is no connection: the buttons come at once', async () => {
     const server = linked(football(), 'away');
     await start('/live', FOOTBALL, null);
@@ -530,6 +724,47 @@ describe('the clock', () => {
     expect(clockText()).toMatch(/^47:0/);
   });
 
+  it('taking it does not put an old clock of this phone over a newer one of the match', async () => {
+    const server = linked(football(), 'away');
+    const home = server.phoneOf('Farai Dube', ['home']);
+    home([clock()], { take: ['home'] });
+    await start('/live', FOOTBALL, null);
+    await cut();
+    await advance(60 * MINUTE);
+    home([clock({ period: 2 })]);
+    await advance(5 * MINUTE);
+    await press('Run the clock here');
+    await press('Start 2nd half on this phone only');
+    await press('Run the clock here');
+    // The signal is back, and the phone has not heard the match yet.
+    network.down = false;
+    const before = clocks(server.applied).length;
+    await press('Yes, run it here');
+    await advance(500);
+    expect(taken()).toEqual(['clock']);
+    expect(clocks(server.applied)).toHaveLength(before);
+    expect(clockText()).toMatch(/^50:0/);
+    expect(await (await store()).localClock(FOOTBALL.id)).toBeNull();
+  });
+
+  it('nobody has it: a later clock of this phone goes along, without taking anything', async () => {
+    const server = linked(football(running(40)), 'away');
+    await start('/live', FOOTBALL, null);
+    await cut();
+    await advance(20 * MINUTE);
+    await press('Run the clock here');
+    await press('Start 2nd half on this phone only');
+    await advance(2 * MINUTE);
+    await press('Run the clock here');
+    network.down = false;
+    await press('Yes, run it here');
+    await back();
+    await advance(1000);
+    expect(taken()).toEqual([]);
+    expect(server.state).toMatchObject({ period: 2, clockPhone: { name: ME.displayName } });
+    expect(clockText()).toMatch(/^47:0/);
+  });
+
   it('a correction after the end brings no finish while another phone has the clock', async () => {
     const server = linked(football({ ...ended(2, 46) }), 'home');
     server.apply({ ...homeGoal, opId: 'g1', at: 0 });
@@ -577,6 +812,60 @@ describe('when something is taken or removed', () => {
     expect(text(/^Dynamos: Farai Dube CAPS: Tendai The clock: Farai Dube /)).toBeOnTheScreen();
     await press('Yes, take over');
     expect(taken()).toEqual(['home', 'away', 'clock']);
+  });
+
+  it('a side that somebody else got while the question was open is asked for again', async () => {
+    const server = football(running());
+    server.give('Farai Dube', 'home');
+    await start('', FOOTBALL, null);
+    await press(/^Dynamos, Farai Dube/);
+    server.phoneOf('Tendai', ['home'], 'third')([], { take: ['home'] });
+    await advance(13_000);
+    expect(text('Take over from Farai Dube?')).toBeOnTheScreen();
+    await press('Yes, take over');
+    expect(taken()).toEqual([]);
+    expect(text('Take over from Tendai?')).toBeOnTheScreen();
+    expect(alerts().join()).toMatch(/^This has changed/);
+    await press('Yes, take over');
+    expect(taken()).toEqual(['home']);
+    expect(await chosen()).toEqual(['home']);
+  });
+
+  it('no answer to "Take back" is not a no, when something before it was answered', async () => {
+    const server = football(running());
+    await start();
+    server.give('Farai Dube', 'home');
+    await advance(13_000);
+    const normal = network.routes.get(SYNC) as (request: unknown) => never;
+    let answer = () => {};
+    network.on(SYNC, (request) => {
+      network.on(SYNC, { status: 503 });
+      return new Promise((resolve) => {
+        answer = () => resolve(normal(request));
+      });
+    });
+    await goal('CAPS: Goal', /^4 Sibanda/);
+    await press('Take back');
+    await press('Yes, take over');
+    await act(async () => answer());
+    await advance(500);
+    expect(taken()).toEqual(['home']);
+    expect(events(server.applied)).toHaveLength(1);
+    expect(alerts().join()).toMatch(/That did not work\. Check the signal/);
+  });
+
+  it('what is still theirs is fetched later when the first request for it fails', async () => {
+    const server = linked(football(running()), 'home', 'away');
+    await start('/live', FOOTBALL, ['home', 'away']);
+    Object.assign(server.pack, { mySides: ['home'], teamSides: ['home'] });
+    server.state.seats = server.state.seats.filter((s) => s.side === 'home');
+    const heal = failing(PACK);
+    await goal('CAPS: Goal', /^4 Sibanda/);
+    const mySides = async () => (await (await store()).pack(FOOTBALL.id, 'u1'))?.mySides;
+    expect(await mySides()).toEqual(['home', 'away']);
+    heal();
+    await advance(12_500);
+    expect(await mySides()).toEqual(['home']);
   });
 
   it('entries of a removed team link stay, do not count, and can be deleted', async () => {

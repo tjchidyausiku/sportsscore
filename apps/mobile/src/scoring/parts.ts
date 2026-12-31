@@ -1,26 +1,30 @@
 import { clockAt, sideOfOp, type ClockState, type NewOp, type ScoringStore } from '@ss/scoring';
-import type { MatchPart } from '@ss/sdk';
+import type { MatchPart, ScoringOp } from '@ss/sdk';
 import type { OpenMatchState } from './openMatch';
 import { nextPeriod, SIDES, type Side } from './rules';
-import { hasPart, isClockElsewhere, seatOf } from './seating';
+import { hasPart, otherClockPhone, seatOf } from './seating';
 import type { ScoringSync } from './sync';
 
 /**
  * What became of asking for a part of the match: `offline` without an answer, `refused` when the
- * server did not give it, `unsaved` when the phone could not save the choice.
+ * server did not give it, `unsaved` when the phone could not save the choice, `changed` when
+ * another phone has the clock than the one that the scorer was told about: nothing is done then.
  */
-export type Asked = 'done' | 'offline' | 'refused' | 'unsaved';
+export type Asked = 'done' | 'offline' | 'refused' | 'unsaved' | 'changed';
 
 /** Who records which side and who runs the clock, as the scorer decides it on this phone. */
 export interface Parts {
   /**
    * Records these sides from now on. `take`: what to take from other phones for it, and only
    * what the scorer agreed to. With `kept`, nothing changed: the covered side that is given up
-   * has unsent entries, which would then count no more.
+   * has entries that are still to be sent, and would then count no more.
    */
   choose(sides: readonly Side[], take: readonly MatchPart[]): Promise<Asked | { kept: Side }>;
-  /** Runs the clock here. `online`: whether the phone has a connection. */
-  runClock(online: boolean): Promise<Asked>;
+  /**
+   * Runs the clock here. `from`: the phone that the scorer agreed to take it from; null when they
+   * were told that nobody has it. A free clock is not taken: the first use of it gets it.
+   */
+  runClock(from: string | null): Promise<Asked>;
   /** Goes on with a clock that only this phone shows: with the next period, or with its end. */
   goAlone(to: 'start' | 'end'): Promise<boolean>;
   /** Deletes the user's unsent entries for a side, or for the whole match. False: it failed. */
@@ -36,7 +40,7 @@ export function createParts(deps: {
   fixtureId: string;
   state: () => OpenMatchState;
   refresh: (change?: Partial<OpenMatchState>) => Promise<boolean>;
-  /** Resolves with whether the server answered. */
+  /** Resolves with whether the server answered to this. */
   take: (parts: readonly MatchPart[]) => Promise<boolean>;
   load: () => Promise<void>;
   save: (ops: NewOp[]) => Promise<unknown>;
@@ -53,14 +57,16 @@ export function createParts(deps: {
 
   return {
     async choose(sides, wanted) {
-      const { pack, phone, mine, chosen } = state();
+      const { pack, phone, mine, stranded, chosen } = state();
+      const isStranded = ({ opId }: ScoringOp) =>
+        stranded.some(({ opIds }) => opIds.includes(opId));
       if (!pack || !phone) return 'unsaved';
       const kept = SIDES.find(
         (side) =>
           chosen?.includes(side) &&
           !sides.includes(side) &&
           !pack.mySides.includes(side) &&
-          mine.some((op) => sideOfOp(pack, op, mine) === side),
+          mine.some((op) => !isStranded(op) && sideOfOp(pack, op, mine) === side),
       );
       if (kept) return { kept };
       if (wanted.length > 0) {
@@ -90,16 +96,21 @@ export function createParts(deps: {
       return 'done';
     },
 
-    async runClock(online) {
-      const before = state();
-      if (!before.pack) return 'unsaved';
-      const isFree = before.pack.state.clockPhone === null;
-      const asked = !online && isFree ? 'offline' : await take(['clock']);
-      if (asked !== 'done' && !(asked === 'offline' && isFree)) return asked;
+    async runClock(from) {
+      const { pack: asked } = state();
+      if (!asked) return 'unsaved';
+      const holder = otherClockPhone(asked, deviceId);
+      if (holder && holder.deviceId !== from) return 'changed';
+      if (holder) {
+        const became = await take(['clock']);
+        if (became !== 'done') return became;
+      }
       scoring.clockLost.delete(fixtureId);
       await refresh({ clockWanted: true });
-      const { def, match, localClock } = before;
-      if (!def || !match || !localClock || match.clock !== localClock) return 'done';
+      // As the match is now: the answer may have brought a later clock than this phone knew.
+      const { def, pack, localClock } = state();
+      if (!def || !pack || !localClock) return 'done';
+      if (localClock.period <= (pack.state.period ?? 0)) return 'done';
       // The match goes on from where this phone is.
       const at = Date.now();
       const { period, running, periodEnded } = localClock;
@@ -158,4 +169,4 @@ export function createParts(deps: {
 
 /** Whether a correction may end the match again: only the phone that runs the clock ends it. */
 export const mayFinish = ({ pack }: Pick<OpenMatchState, 'pack'>, deviceId: string): boolean =>
-  pack !== null && !isClockElsewhere(pack, deviceId);
+  pack !== null && otherClockPhone(pack, deviceId) === null;

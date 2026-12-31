@@ -270,4 +270,59 @@ describe.each([1, 2])('on the live page, with text %i times its size', (fontScal
     expect(button(/^Undo/).props.accessibilityState).toMatchObject({ disabled: true });
     expect(screen.getByTestId('clockZone').children).toHaveLength(0);
   });
+
+  const cut = (down: boolean) =>
+    act(async () => {
+      network.down = down;
+      network.change({ isConnected: !down, isInternetReachable: !down });
+    });
+
+  it('a covered side that its team takes over moves nothing', async () => {
+    const server = football(running());
+    Object.assign(server.pack, { mySides: ['home'], teamSides: ['home'] });
+    await start('/live', FOOTBALL, ['home', 'away']);
+    await cut(true);
+    await goal('CAPS: Goal', /^4 Sibanda/);
+    const [before, buttons] = [above(), names()];
+    server.phoneOf('Tendai', ['away'])([], { take: ['away'] });
+    await cut(false);
+    await advance(1000);
+    expect(button('CAPS: Goal').props.accessibilityState).toMatchObject({ disabled: true });
+    expect(above()).toBe(before);
+    expect(names()).toEqual(buttons);
+  });
+
+  it('one of two team links that is removed moves nothing', async () => {
+    const server = football(running());
+    Object.assign(server.pack, { teamSides: ['home', 'away'] });
+    await start();
+    await goal('CAPS: Goal', /^4 Sibanda/);
+    const [before, buttons] = [above(), names()];
+    Object.assign(server.pack, { mySides: ['home'], teamSides: ['home'] });
+    server.state.seats = server.state.seats.filter((s) => s.side === 'home');
+    await goal('CAPS: Goal', /^4 Sibanda/);
+    await advance(1000);
+    expect(button('CAPS: Goal').props.accessibilityState).toMatchObject({ disabled: true });
+    expect(above()).toBe(before);
+    expect(names()).toEqual(buttons);
+  });
+
+  it('access that is removed altogether moves nothing', async () => {
+    const server = football(running());
+    Object.assign(server.pack, { mySides: ['home'], teamSides: ['home'] });
+    await start('/live', FOOTBALL, null);
+    const zone = () => screen.getByTestId('clockZone');
+    await act(async () =>
+      zone().props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 358, height: 160 } } }),
+    );
+    const buttons = names();
+    const line = () => flat(screen.getByTestId('otherPhone')).height;
+    const height = line();
+    network.on(STATE, { status: 403, body: { message: 'orgs.forbidden' } });
+    await advance(10_500);
+    expect(button('Dynamos: Goal').props.accessibilityState).toMatchObject({ disabled: true });
+    expect(line()).toBe(height);
+    expect(flat(zone()).minHeight).toBe(160);
+    expect(names()).toEqual(buttons);
+  });
 });

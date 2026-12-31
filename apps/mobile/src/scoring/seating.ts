@@ -78,10 +78,8 @@ export function strandedOf({ pack, phone }: Standpoint, known: readonly ScoringO
 }
 
 /** Who has a side on another phone. The name may be empty. Null: nobody. */
-export function holderOf(pack: StoredPack, deviceId: string, side: Side): string | null {
-  const seat = seatOf(pack, side);
-  return seat && seat.deviceId !== deviceId ? seat.name : null;
-}
+export const holderOf = (pack: StoredPack, deviceId: string, side: Side): string | null =>
+  otherPhoneOf(pack, deviceId, side)?.name ?? null;
 
 /** Whether to offer taking a side that another phone has. The server decides. */
 export const mayTake = (pack: StoredPack, side: Side): boolean =>
@@ -111,9 +109,16 @@ export function hasPart(pack: StoredPack, deviceId: string, part: MatchPart): bo
   return holder?.deviceId === deviceId;
 }
 
-/** Whether another phone runs the clock. Then this one neither changes it nor ends the match. */
-export const isClockElsewhere = ({ state: { clockPhone } }: StoredPack, deviceId: string) =>
-  clockPhone !== null && clockPhone.deviceId !== deviceId;
+/** The other phone that runs the clock. Then this one neither changes it nor ends the match. */
+export const otherClockPhone = ({ state: { clockPhone } }: StoredPack, deviceId: string) =>
+  clockPhone && clockPhone.deviceId !== deviceId ? clockPhone : null;
+
+/** The phone that has the part, other than this one: names alone can be the same, or empty. */
+export const otherPhoneOf = (pack: StoredPack, deviceId: string, part: MatchPart) => {
+  if (part === 'clock') return otherClockPhone(pack, deviceId);
+  const seat = seatOf(pack, part);
+  return seat && seat.deviceId !== deviceId ? seat : null;
+};
 
 /**
  * Whether the buttons of the clock are here. While nobody has it: on the phone of the home team,
