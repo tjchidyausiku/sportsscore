@@ -14,7 +14,8 @@ the same record. This page says who does what, from the appointment to "Confirme
    and choose the team. A team manager who is linked to the team can record too. The two teams need
    two different people: nobody can sign for both.
 2. **Decide about the referee.** If the referee has to agree to every result, tick **The referee
-   must sign** on the competition.
+   must sign** on the competition. It is off unless you tick it, and then the teams can sign
+   without a referee.
 3. **Appoint the referee** on the page of the match. The app then fills in the name.
 
 Everybody who records opens the match in the app once while they have a signal. After that it also
@@ -27,7 +28,8 @@ works until 24 hours after kickoff. A new code replaces the old one, and whoever
 in. **Cancel code** also ends the access of everybody who joined with one.
 
 If a team has nobody at the match at all, the other team can choose **Record both** in the app. The
-record says who stood in.
+record says who stood in. Nobody can sign for a team that they only stood in for. So unless
+somebody of that team signs later, the result stays provisional until the league confirms it.
 
 ## During the match: each team
 
@@ -54,22 +56,38 @@ the app, both teams open **Check and sign**:
 1. **Settle what is open.** The team that recorded an entry corrects or removes it, or the team that
    disagrees takes that back. If they cannot agree, an admin decides on the page of the match.
 2. **Both teams** tap **We've entered everything**.
-3. **The referee signs first**, on the phone of one of the teams. The name is filled in. Another
-   referee types their own name, and the record shows both.
+3. **The referee.** If the competition asks for it, the referee signs before the teams can.
+   Otherwise the referee can sign, but need not: tap **The referee is here to sign**. It is done on
+   the phone of one of the teams, and the name is filled in. Another referee types their own name,
+   and the record shows both.
 4. **Each team signs** on its own phone, with its own account. This needs a signal.
 
-When both have signed, the result is **Confirmed**. If an entry changes after somebody signed, the
-signatures go, and everybody signs the new record.
+When both have signed, the result is **Confirmed**. It can still be reopened, and is then provisional
+again:
+
+- if an entry or a lineup changes, all signatures go, and everybody signs the new record;
+- if a team says that an entry is wrong or missing, the teams' signatures go, and both sign again
+  once that is settled.
 
 ## When somebody does not sign
 
-On the website, admins find every open result under **Results to confirm**, with what each one waits
-for. An admin can:
+On the website, admins find every provisional result under **Results to confirm**, with what each one
+waits for. An admin can:
 
 - settle a disagreement: the entry is wrong, or it stands;
 - **Confirm for the league**, with a reason, once every disagreement is settled. The result is then
-  official without the missing signatures, and the teams can no longer change it. Both teams can
-  read the name and the reason.
+  official without the missing signatures. The teams can no longer change it. Only an admin or
+  somebody with the role **Scorer** can, and then it has to be confirmed again. Both teams can read
+  the name and the reason.
+
+**A match that nobody finished** has no result yet, so it is not on that list and cannot be confirmed.
+Either:
+
+- finish it in the app, which shows matches of the last seven days. The phone that runs the clock taps
+  **Finish match**. If that phone is not there, the other team, an admin or a Scorer opens the match,
+  taps **Run the clock here** and then **Finish match**. After that, check and sign as above;
+- or an admin or a Scorer enters the score under **Result** on the page of the match. It is official at
+  once and needs no signatures, but the match then gives no player statistics.
 
 ## Who sees what
 
