@@ -1,8 +1,9 @@
 import type { SideKey } from '@ss/sdk';
 import { router } from 'expo-router';
 import { act, fireEvent, screen } from 'expo-router/testing-library';
-import { AccessibilityInfo, Dimensions } from 'react-native';
+import { AccessibilityInfo, Dimensions, StyleSheet, type ViewStyle } from 'react-native';
 import { boot } from '@/boot';
+import { palettes } from '@/theme';
 import { network } from './fakes';
 import {
   advance,
@@ -254,6 +255,22 @@ describe('covering for a team with nobody here', () => {
     await advance(100);
     await team('CAPS');
     expect(find(/^4 Sibanda.*Not in the lineup/)).not.toBeNull();
+  });
+
+  it('is the way out, not the main button', async () => {
+    linked(football(running()), 'home');
+    await start('', FOOTBALL, null);
+    const groundOf = (name: string) =>
+      (StyleSheet.flatten(button(name).props.style) as ViewStyle).backgroundColor;
+    const { brand, background } = palettes.light;
+    expect(groundOf('Record for Dynamos')).toBe(brand);
+    expect(groundOf('CAPS has nobody here? Record both')).toBe(background);
+    await press('CAPS has nobody here? Record both');
+    await screen.unmount();
+    await open('');
+    await press('Change team');
+    // Back to their own team only: that is the main thing here.
+    expect(groundOf('Record for Dynamos')).toBe(brand);
   });
 
   it('chosen without a connection, its entries arrive later', async () => {

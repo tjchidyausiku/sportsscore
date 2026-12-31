@@ -93,11 +93,13 @@ export function SideOptions(props: {
   }
   return options.map((sides, i) => {
     const label = labelOf(sides);
+    // Standing in for the other team is for when nobody of it is here.
+    const covers = sides.some((side) => !mySides.includes(side));
     const held = heldBy(sides);
     return (
       <View key={sides.join()} style={{ gap: 4 }}>
         <Button
-          kind={i === 0 ? 'primary' : 'secondary'}
+          kind={i === 0 && !covers ? 'primary' : 'secondary'}
           label={label}
           accessibilityLabel={[label, held].filter(Boolean).join(', ')}
           onPress={() => onChoose(sides)}
