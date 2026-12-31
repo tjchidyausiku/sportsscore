@@ -40,6 +40,7 @@ const REASONS = new Set([
   'scoring.notFinished',
   'scoring.otherScore',
   'scoring.recordChanged',
+  'scoring.refereeFirst',
   'scoring.resultEntered',
   'scoring.sameSigner',
   'scoring.signOnline',

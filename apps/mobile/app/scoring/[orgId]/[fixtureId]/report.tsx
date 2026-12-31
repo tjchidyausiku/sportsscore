@@ -28,8 +28,8 @@ function Report({ fixtureId }: { fixtureId: string }) {
   const { match, closure, pack } = view;
   const standing = standingOf(view);
   const page = `/scoring/${pack.orgId}/${fixtureId}` as const;
-  // While the match waits for this person's signature, that is what to do next.
-  const isNext = owesSignature(view);
+  // While the match waits for this person's signature, or for the referee's, that is what to do next.
+  const isNext = owesSignature(view) || standing.kind === 'referee';
   const sign = (canReview(view) || canSign(standing, view)) && (
     <Button
       label={t(match.twoTeam ? 'mobile.review.title' : 'mobile.signOff.button')}

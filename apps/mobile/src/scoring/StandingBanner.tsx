@@ -15,6 +15,8 @@ export function StandingBanner({ standing, words }: { standing: Standing; words:
       return <Banner tone="info" text={t('mobile.review.league')} />;
     case 'provisional':
       return <Banner tone="warning" text={t('mobile.review.provisional')} />;
+    case 'referee':
+      return <Banner tone="warning" text={t('mobile.report.refereeMissing')} />;
     case 'updating':
       return <Banner tone="warning" text={t('mobile.review.updating')} />;
     case 'typed':

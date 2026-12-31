@@ -8,6 +8,8 @@ import { MatchNotices } from './MatchNotices';
 import { MissingEntries } from './MissingEntries';
 import { standingOf } from './report';
 import { SIDES, type Side } from './rules';
+import { Officials } from './Officials';
+import { RefereeStep } from './RefereeStep';
 import { seatOf } from './seating';
 import { Section } from './Section';
 import { Signatures } from './Signatures';
@@ -22,7 +24,8 @@ import type { Words } from './words';
 
 /**
  * The match of two teams as both of them sign it, in the order in which it is checked: the
- * score, what is still to settle, every entry, the lineups, and then who says what about it.
+ * score, what is still to settle, every entry, the lineups, and then who says what about it: the referee before
+ * the teams.
  */
 export function ReviewPage({ view, words }: { view: MatchView; words: Words }) {
   const { t } = useI18n();
@@ -57,6 +60,8 @@ export function ReviewPage({ view, words }: { view: MatchView; words: Words }) {
         <Numbers key={side} view={view} words={words} side={side} />
       ))}
       <Completeness view={view} words={words} />
+      <Officials view={view} />
+      <RefereeStep view={view} words={words} />
       <Signatures view={view} words={words} />
       <SignTeams view={view} words={words} />
       {question}

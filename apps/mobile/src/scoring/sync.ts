@@ -1,5 +1,13 @@
 import { syncMatch, type ScoringStore, type SyncOutcome } from '@ss/scoring';
-import { ApiError, createApiClient, type MatchPart, type SideKey, type SignInput } from '@ss/sdk';
+import {
+  ApiError,
+  createApiClient,
+  type MatchPart,
+  type RefereeSignInput,
+  type ScoringState,
+  type SideKey,
+  type SignInput,
+} from '@ss/sdk';
 import { limitedFetch, noAnswer } from '@/api/http';
 import type { Session } from '@/session/session';
 import { eachLimited } from './limited';
@@ -35,6 +43,8 @@ export interface ScoringSync {
    * may have arrived. Rejects never.
    */
   sign(orgId: string, fixtureId: string, input: SignInput): Promise<Signed>;
+  /** The same for the referee, whose name was typed here. */
+  refereeSign(orgId: string, fixtureId: string, input: RefereeSignInput): Promise<Signed>;
   /**
    * Sends what the signed-in user logged for the match. `take`: only what they asked for.
    * `join`: sides to get if nobody has them; see `syncMatch`.
@@ -255,6 +265,28 @@ export function createScoringSync(deps: {
     });
   }
 
+  /** One request that signs. The state that it answers with is kept. */
+  async function signing(fixtureId: string, request: () => Promise<ScoringState>): Promise<Signed> {
+    const user = userId();
+    try {
+      // First, so that the times are those of the request alone.
+      await session.accessToken();
+      const sentAt = Date.now();
+      const state = await request();
+      const receivedAt = Date.now();
+      if (state?.revision === undefined || user === null || userId() !== user) {
+        return 'unanswered';
+      }
+      await deps.store.settle(fixtureId, [], state, { sentAt, receivedAt });
+      return 'signed';
+    } catch (err) {
+      const status = err instanceof ApiError ? err.status : 0;
+      if (status === 429) isBusy();
+      const isRefused = [400, 403, 404, 409].includes(status);
+      return isRefused ? { refused: (err as ApiError).message } : 'unanswered';
+    }
+  }
+
   return {
     deviceId,
     clockLost,
@@ -281,26 +313,10 @@ export function createScoringSync(deps: {
       }
     },
 
-    async sign(orgId, fixtureId, input) {
-      const user = userId();
-      try {
-        // First, so that the times are those of the request alone.
-        await session.accessToken();
-        const sentAt = Date.now();
-        const state = await session.api.scoring.sign(orgId, fixtureId, input);
-        const receivedAt = Date.now();
-        if (state?.revision === undefined || user === null || userId() !== user) {
-          return 'unanswered';
-        }
-        await deps.store.settle(fixtureId, [], state, { sentAt, receivedAt });
-        return 'signed';
-      } catch (err) {
-        const status = err instanceof ApiError ? err.status : 0;
-        if (status === 429) isBusy();
-        const isRefused = [400, 403, 404, 409].includes(status);
-        return isRefused ? { refused: (err as ApiError).message } : 'unanswered';
-      }
-    },
+    sign: (orgId, fixtureId, input) =>
+      signing(fixtureId, () => session.api.scoring.sign(orgId, fixtureId, input)),
+    refereeSign: (orgId, fixtureId, input) =>
+      signing(fixtureId, () => session.api.scoring.refereeSign(orgId, fixtureId, input)),
 
     async syncAll(signal) {
       const user = userId();

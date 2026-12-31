@@ -1,10 +1,11 @@
 import type { Translator } from '@ss/i18n';
-import type { LocalEvent, LocalMatch } from '@ss/scoring';
-import type { SignOff } from '@ss/sdk';
+import { actsForAll, type LocalEvent, type LocalMatch } from '@ss/scoring';
+import type { ScoringState, SignOff } from '@ss/sdk';
 import { isAbout, openFlags } from './flags';
 import type { OpenMatchState } from './openMatch';
 import { SIDES, type Side } from './rules';
-import type { ScoringSync } from './sync';
+import { hasPart } from './seating';
+import type { ScoringSync, Signed } from './sync';
 import type { MatchView } from './useMatch';
 import { sentence, type Words } from './words';
 
@@ -17,6 +18,10 @@ export const signatureOf = (
   { signOffs }: Pick<LocalMatch, 'signOffs'>,
   side: Side,
 ): SignOff | undefined => signOffs.find(({ role }) => role === TEAM_ROLE[side]);
+
+/** Of the referee, by the name that was typed. */
+export const refereeOf = ({ signOffs }: Pick<LocalMatch, 'signOffs'>): SignOff | undefined =>
+  signOffs.find(({ role }) => role === 'REFEREE');
 
 /** Nothing more happens in the match but what is still to be entered. */
 export const isPlayed = ({ match, def }: Pick<MatchView, 'match' | 'def'>): boolean =>
@@ -43,11 +48,20 @@ export function owesSignature(view: MatchView): boolean {
 }
 
 /**
- * The first thing in the way of signing for this team, in words; null when there is none. The
- * server checks the same: see signing.service.ts of the API.
+ * Whether the referee can sign on this phone, as far as it knows: it records the match, or
+ * belongs to somebody who may act for every team.
  */
-export function whyNotSign(t: Translator, words: Words, view: MatchView, side: Side) {
-  const { match, sync, mine, old, userId } = view;
+export const isRefereeHere = ({ pack, seat }: MatchView): boolean =>
+  !seat.denied &&
+  (actsForAll(pack) ||
+    (pack.teamSides.length > 0 && SIDES.some((side) => hasPart(pack, seat.deviceId, side))));
+
+/**
+ * The first thing in the way of any signature, in words; null when there is none. The server
+ * checks the same: see signing.service.ts of the API.
+ */
+export function whyNotYet(t: Translator, words: Words, view: MatchView): string | null {
+  const { match, sync, mine, old } = view;
   const { problem, stale, hash } = match.record;
   if (!sync.online || old !== null) return t('mobile.review.why.offline');
   if (mine.length > 0) return t('mobile.review.why.unsent');
@@ -58,10 +72,19 @@ export function whyNotSign(t: Translator, words: Words, view: MatchView, side: S
   if (stale || hash === null) return t('mobile.review.why.updating');
   if (openFlags(match).length > 0) return words.reason('scoring.flagsOpen');
   const notDone = SIDES.find((s) => !match.done.includes(s));
-  if (notDone) return t('mobile.review.why.notDone', { team: words.team(notDone) });
+  return notDone ? t('mobile.review.why.notDone', { team: words.team(notDone) }) : null;
+}
+
+/** The same for this team. */
+export function whyNotSign(t: Translator, words: Words, view: MatchView, side: Side) {
+  const { match, pack, userId } = view;
+  const why = whyNotYet(t, words, view);
+  if (why !== null) return why;
   if (signatureOf(match, side)) return t('mobile.review.why.signed', { team: words.team(side) });
   const isOwn = match.signOffs.some((s) => s.method === 'account' && s.userId === userId);
-  return isOwn ? words.reason('scoring.sameSigner') : null;
+  if (isOwn) return words.reason('scoring.sameSigner');
+  const isFirst = pack.state.refereeMustSign && !refereeOf(match);
+  return isFirst ? words.reason('scoring.refereeFirst') : null;
 }
 
 /**
@@ -96,6 +119,8 @@ export interface Signing {
    * neither kept nor sent again: without an answer it asks how the match stands. Never rejects.
    */
   sign(side: Side, recordHash: string): Promise<SignAnswer>;
+  /** The same with the name of the referee, whoever signed as one before. */
+  refereeSign(name: string, recordHash: string): Promise<SignAnswer>;
 }
 
 export function createSigning(deps: {
@@ -107,24 +132,39 @@ export function createSigning(deps: {
   load: () => Promise<void>;
 }): Signing {
   const { scoring, orgId, fixtureId, state, refresh, load } = deps;
+  async function send(
+    request: () => Promise<Signed>,
+    /** Whether the signature is there. */
+    isThere: (state: ScoringState) => boolean,
+  ): Promise<SignAnswer> {
+    const answer = await request();
+    if (answer === 'signed') {
+      await refresh({ heardAt: Date.now() });
+      return answer;
+    }
+    const revision = state().pack?.state.revision ?? 0;
+    const asked = await scoring.follow(orgId, fixtureId, revision);
+    if (asked === 'heard') await refresh({ heardAt: Date.now() });
+    if (answer !== 'unanswered') {
+      // The rights of the user may have changed.
+      if (answer.refused === 'scoring.teamForbidden') void load();
+      return answer;
+    }
+    const { pack } = state();
+    if (asked !== 'heard' || !pack) return 'unknown';
+    return isThere(pack.state) ? 'signed' : 'lost';
+  }
   return {
-    async sign(side, recordHash) {
-      const answer = await scoring.sign(orgId, fixtureId, { side, recordHash });
-      if (answer === 'signed') {
-        await refresh({ heardAt: Date.now() });
-        return answer;
-      }
-      const revision = state().pack?.state.revision ?? 0;
-      const asked = await scoring.follow(orgId, fixtureId, revision);
-      if (asked === 'heard') await refresh({ heardAt: Date.now() });
-      if (answer !== 'unanswered') {
-        // The rights of the user may have changed.
-        if (answer.refused === 'scoring.teamForbidden') void load();
-        return answer;
-      }
-      const { pack } = state();
-      if (asked !== 'heard' || !pack) return 'unknown';
-      return signatureOf(pack.state, side) ? 'signed' : 'lost';
-    },
+    sign: (side, recordHash) =>
+      send(
+        () => scoring.sign(orgId, fixtureId, { side, recordHash }),
+        (now) => signatureOf(now, side) !== undefined,
+      ),
+    refereeSign: (name, recordHash) =>
+      send(
+        () => scoring.refereeSign(orgId, fixtureId, { name, recordHash }),
+        // What was signed for another record is gone, so the name says enough.
+        (now) => refereeOf(now)?.name === name,
+      ),
   };
 }

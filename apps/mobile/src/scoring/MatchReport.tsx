@@ -5,6 +5,7 @@ import { Text } from '@/ui';
 import { FlagLine } from './FlagLine';
 import { flagsNow, flagsOn, openFlags, tellFlag } from './flags';
 import { OthersNotice } from './MatchNotices';
+import { Officials } from './Officials';
 import { reportPlayers, scoreByPeriod, statsOf, type ReportPlayer, type Standing } from './report';
 import { otherSide, SIDES } from './rules';
 import { Fact, Section } from './Section';
@@ -111,6 +112,7 @@ export function MatchReport({ view, words, standing, next }: MatchReportProps) {
           ))}
         </Section>
       ))}
+      <Officials view={view} />
       <Signatures view={view} words={words} />
     </>
   );

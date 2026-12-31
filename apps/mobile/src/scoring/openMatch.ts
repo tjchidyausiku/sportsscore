@@ -418,6 +418,7 @@ function createOpenMatch(deps: {
         if (options.take) answered = outcome !== 'offline' && outcome !== 'signedOut';
         let change: Partial<OpenMatchState>;
         let forbidden: readonly Side[] = [];
+        let notAllowed = false;
         if (outcome === 'offline') {
           if (options.join) unjoined = true;
           change = { unanswered: state.unanswered + 1, blocked: null };
@@ -428,12 +429,16 @@ function createOpenMatch(deps: {
           // The answer had the latest state too, with the names of who took what.
           const heardAt = Date.now();
           change = { unanswered: 0, blocked: null, failure: null, forbidden, heardAt };
+          // Something else may wait as well.
+          notAllowed =
+            outcome === 'notAllowed' ||
+            (typeof outcome === 'object' && outcome.signOffs === 'notAllowed');
           if (outcome === 'synced') change.signOffsRefused = false;
-          if (outcome === 'notAllowed') change.signOffsRefused = true;
+          if (notAllowed) change.signOffsRefused = true;
         }
         await refresh(change);
         // Only a fetched match says what the user may still record.
-        if (forbidden.length === 0 && outcome !== 'notAllowed') continue;
+        if (forbidden.length === 0 && !notAllowed) continue;
         needs += 1;
         void fetchPack();
       } catch {

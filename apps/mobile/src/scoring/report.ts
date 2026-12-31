@@ -1,6 +1,6 @@
-import type { LocalMatch, Problem } from '@ss/scoring';
+import { actsForAll, type LocalMatch, type Problem } from '@ss/scoring';
 import { liveScore, type PlayerLine, type SportDefinition } from '@ss/sport-engine';
-import { engineEvents, isTyped, SIDES, type Side } from './rules';
+import { engineEvents, isTyped, type Side } from './rules';
 import type { MatchView } from './useMatch';
 
 /** What the report says about a match, without a screen. */
@@ -70,6 +70,8 @@ export type Standing =
   | { kind: 'official' }
   /** Of two teams. How far they, or the league, agree to it. */
   | { kind: 'provisional' | 'confirmed' | 'league' }
+  /** Of one phone: the referee must sign it, and has not. */
+  | { kind: 'referee' }
   /** Of two teams: the server is still to make it from what arrived last. */
   | { kind: 'updating' }
   /** An admin's result counts. */
@@ -112,13 +114,16 @@ export function standingOf({ match, own, mine, sync, seat }: MatchView): Standin
   }
   if (sync.others > 0) return { kind: 'others', score: official };
   if (official === null) return { kind: 'notFinished' };
-  return { kind: own.twoTeam ? agreementOf(own) : 'official' };
+  return { kind: agreementOf(own) };
 }
 
-/** What a result of two teams is. */
-function agreementOf({ record }: LocalMatch): 'provisional' | 'confirmed' | 'league' {
+/** What a result is that comes from the entries. */
+function agreementOf({ record, twoTeam }: LocalMatch) {
   const { verification } = record;
-  return verification === 'confirmed' || verification === 'league' ? verification : 'provisional';
+  if (verification === 'confirmed' || verification === 'league') return verification;
+  if (twoTeam) return 'provisional';
+  // That of one phone is official before anybody signs it, unless the referee must.
+  return verification === 'provisional' ? 'referee' : 'official';
 }
 
 /** Whether the score on screen is that of the official result now. */
@@ -126,14 +131,11 @@ export const isOfficial = (standing: Standing, { match, own }: MatchView): boole
   ['official', 'confirmed', 'league', 'typed'].includes(standing.kind) ||
   (standing.kind === 'others' &&
     isScore(standing.score, match) &&
-    !(own.twoTeam && agreementOf(own) === 'provisional'));
+    !['provisional', 'referee'].includes(agreementOf(own)));
 
-/**
- * Whether the user may type the names of who signs: only who may record both teams, unless the
- * server said otherwise.
- */
+/** Whether the user may type the names of who signs, unless the server said otherwise. */
 export const maySign = ({ pack, seat }: MatchView): boolean =>
-  pack.mySides.length === SIDES.length && seat.strandedOf('signOffs') === 0;
+  actsForAll(pack) && seat.strandedOf('signOffs') === 0;
 
 /**
  * Whether the score on screen can be signed with typed names: only as the official one, or what

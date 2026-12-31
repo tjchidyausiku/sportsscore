@@ -1,4 +1,4 @@
-import { recordsHere } from '@ss/scoring';
+import { actsForAll, recordsHere } from '@ss/scoring';
 import { useLocalSearchParams } from 'expo-router';
 import {
   useEffect,
@@ -70,7 +70,7 @@ function seatView(state: OpenMatchState): SeatView | null {
   if (!pack || !match || !phone) return null;
   const { deviceId, sides } = phone;
   const denied = isDenied(state);
-  const settled = isSettled(match, pack.mySides.length);
+  const settled = isSettled(match, actsForAll(pack));
   const records = (side: Side) =>
     sides !== null && !denied && !settled && recordsHere(pack, phone, side);
   return {
@@ -113,7 +113,7 @@ function viewOf(
     def,
     seat,
     userId,
-    closure: closureOf(match, mayRecord, pack.mySides.length),
+    closure: closureOf(match, mayRecord, actsForAll(pack)),
     choose: open.choose,
     runClock: open.runClock,
     goAlone: open.goAlone,
@@ -124,6 +124,7 @@ function viewOf(
     correct: open.correct,
     undo: open.undo,
     sign: open.sign,
+    refereeSign: open.refereeSign,
     last: lastAction(match, mine),
     undone: state.undone,
     unsaved: state.unsaved,

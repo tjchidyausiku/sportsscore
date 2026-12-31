@@ -61,7 +61,7 @@ export interface SeatView {
   heardAt: number;
 }
 
-export interface MatchView extends Parts, Pick<OpenMatch, 'record' | 'sign'> {
+export interface MatchView extends Parts, Pick<OpenMatch, 'record' | 'sign' | 'refereeSign'> {
   /** The signed-in user. */
   userId: string;
   match: LocalMatch;

@@ -7,6 +7,7 @@ import { useI18n } from '@/i18n';
 import { matchScreen } from '@/scoring/MatchGate';
 import { MatchNotices } from '@/scoring/MatchNotices';
 import { canSign, maySign, standingOf } from '@/scoring/report';
+import { appointedReferee } from '@/scoring/RefereeStep';
 import { ReviewPage } from '@/scoring/ReviewPage';
 import { useMatch, type MatchView } from '@/scoring/useMatch';
 import { useOnce } from '@/scoring/useOnce';
@@ -59,9 +60,11 @@ function Form({ view, words }: { view: MatchView; words: Words }) {
   const { t } = useI18n();
   const c = usePalette();
   const once = useOnce();
-  const { match, act } = view;
+  const { match, act, pack } = view;
   const [role, setRole] = useState<SignOffRole | null>(null);
-  const [name, setName] = useState('');
+  /** Null until they type one: then that of the appointed referee stands there. */
+  const [typed, setName] = useState<string | null>(null);
+  const name = typed ?? (role === 'REFEREE' ? appointedReferee(view) : null) ?? '';
   const [error, setError] = useState<string | null>(null);
 
   async function sign(): Promise<void> {
@@ -81,9 +84,11 @@ function Form({ view, words }: { view: MatchView; words: Words }) {
     );
     // For the next one.
     setRole(null);
-    setName('');
+    setName(null);
   }
 
+  const needed = (of: SignOffRole) =>
+    of === 'REFEREE' && pack.state.refereeMustSign ? t('mobile.signOff.mustSign') : undefined;
   return (
     <>
       <Text>{t('mobile.signOff.intro')}</Text>
@@ -94,7 +99,7 @@ function Form({ view, words }: { view: MatchView; words: Words }) {
             <ListRow
               key={of}
               title={words.role(of)}
-              subtitle={signed && t('mobile.signOff.signed', { name: signed.name })}
+              subtitle={signed ? t('mobile.signOff.signed', { name: signed.name }) : needed(of)}
               checked={role === of}
               onPress={() => setRole(of)}
               trailing={role === of && <Icon name="checkmark" color={c.link} />}
@@ -106,7 +111,7 @@ function Form({ view, words }: { view: MatchView; words: Words }) {
         label={t('mobile.signOff.name')}
         value={name}
         onChangeText={setName}
-        maxLength={80}
+        maxLength={120}
         autoCapitalize="words"
         autoComplete="off"
         autoCorrect={false}

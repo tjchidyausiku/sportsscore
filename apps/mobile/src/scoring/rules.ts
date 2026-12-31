@@ -254,13 +254,13 @@ export class CannotFinish extends Error {
 export type Closure =
   'role' | 'settled' | 'notPlayable' | 'abandoned' | 'typed' | 'finished' | null;
 
-/** `sides`: how many the user may record without covering. */
-export const isSettled = ({ record }: LocalMatch, sides: number): boolean =>
-  record.verification === 'league' && sides < SIDES.length;
+/** Only admins and neutral scorers (`all`) change what the league has confirmed. */
+export const isSettled = ({ record }: LocalMatch, all: boolean): boolean =>
+  record.verification === 'league' && !all;
 
-export function closureOf(match: LocalMatch, mayRecord: boolean, sides: number): Closure {
+export function closureOf(match: LocalMatch, mayRecord: boolean, all: boolean): Closure {
   if (!mayRecord) return 'role';
-  if (isSettled(match, sides)) return 'settled';
+  if (isSettled(match, all)) return 'settled';
   if (match.status === 'POSTPONED' || match.status === 'CANCELLED') return 'notPlayable';
   if (match.status === 'ABANDONED') return 'abandoned';
   if (isTyped(match)) return 'typed';

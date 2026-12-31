@@ -1,4 +1,5 @@
 import {
+  actsForAll,
   needsClock,
   recordsHere,
   sidesOfOp,
@@ -96,8 +97,7 @@ const isSignOff = ({ kind }: ScoringOp): boolean => kind === 'signOff';
  * Whether the user may type the names of who signs, as far as the match says. Two teams sign
  * with their accounts, and there the server answers for good.
  */
-const maySignFor = ({ mySides, state }: StoredPack): boolean =>
-  state.twoTeam || mySides.length === SIDES.length;
+const maySignFor = (pack: StoredPack): boolean => pack.state.twoTeam || actsForAll(pack);
 
 /** Who has a side on another phone. The name may be empty. Null: nobody. */
 export const holderOf = (pack: StoredPack, deviceId: string, side: Side): string | null =>
